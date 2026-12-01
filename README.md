@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="logo/logo_2.jpg" alt="TARA logo" width="600">
+  <img src="logo/logo_mod.png" alt="TARA Samples — Precomputed vibrational spectra" width="600">
 </div>
 
 # TARA_Samples
