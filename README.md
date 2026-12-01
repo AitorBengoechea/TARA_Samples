@@ -4,34 +4,28 @@
 
 # TARA_Samples
 
-TARA_Samples is the companion data repository for [TARA](https://github.com/AitorBengoechea/TARA). Each versioned moderator material dataset pairs thermal scattering law (TSL) templates with precomputed samples. Published bundles will be available through GitHub Releases and TARA’s download selector.
+TARA_Samples prepares subsets of precomputed material files for [TARA](https://github.com/AitorBengoechea/TARA). Version 0.2.0 selects a requested number of existing files at random, without replacement, and copies them into a ZIP. The selected files retain their names and contents.
 
-## Materials
+## Filter a material dataset
 
-| Material | Release status |
-| --- | --- |
-| Graphite | Pending publication approval |
+Use Python 3.10 or later. The filter uses the Python standard library.
 
-Published versions will be listed on the [GitHub Releases page][releases].
+Prepare one input directory containing only eligible stochastic sample files for one material, temperature, and format. The filter uses visible regular files directly inside that directory and skips symbolic links. Keep templates, reference files, manifests, and metadata outside the input directory.
 
-## Dataset structure
+```bash
+mkdir -p output
+python scripts/filter_samples.py datasets/my-material/my-temperature/my-format 10 output/my-material-10.zip --seed 42
+```
 
-Each material uses the same layout. The source templates live under `materials/<material>/` in Git. Each release provides the paired HDF5 files and a ZIP bundle containing those files and the templates from the release tag.
+Omit `--seed` for a fresh random selection. Use the same seed, input filenames, and Python version to reproduce the selection. The destination directory must exist. The filter requires a new ZIP path and writes exactly the requested number of files.
 
-| File | Contents | Distribution |
-| --- | --- | --- |
-| `tsl_<material>.leapr` | LEAPR input template | Git and ZIP bundle |
-| `tsl_<material>.ncmat` | NCMAT material template | Git and ZIP bundle |
-| `samples.h5` | Precomputed samples | Release asset and ZIP bundle |
-| `sample_information.h5` | Metadata associated with `samples.h5` | Release asset and ZIP bundle |
-| `<material>-v<version>.zip` | Both templates and both HDF5 files | Release asset |
-| `SHA256SUMS` | SHA-256 checksums for the ZIP and the individual HDF5 downloads | Release asset |
+## Verification
 
-## Using a release
+```bash
+python -m unittest discover -s tests -v
+```
 
-Download the ZIP for a complete dataset. If you download the HDF5 files individually, use `samples.h5` and `sample_information.h5` from the same release. Use `SHA256SUMS` to verify your downloads.
-
-Record the material and release tag in your analysis so others can retrieve the same dataset. The release notes will document provenance, compatible TARA versions, citation guidance, and applicable reuse terms.
+GitHub Actions runs the tests on pull requests and pushes to `main`. Bundle publication and selector catalog updates are separate from this filter.
 
 ## Acknowledgments and funding
 
@@ -40,17 +34,3 @@ The European Union’s Horizon Europe programme supported TARA through the **APR
 <div align="center">
   <img src="logo/aprende_logo.png" alt="APRENDE project logo" width="200">
 </div>
-
-[releases]: https://github.com/AitorBengoechea/TARA_Samples/releases
-
-<!--
-After publication approval, verify these proposed URLs against the published tag and assets before adding the direct links to the table above.
-
-[Graphite v0.1.0 release]: https://github.com/AitorBengoechea/TARA_Samples/releases/tag/graphite-v0.1.0
-[Complete graphite ZIP]: https://github.com/AitorBengoechea/TARA_Samples/releases/download/graphite-v0.1.0/graphite-v0.1.0.zip
-[LEAPR template]: https://github.com/AitorBengoechea/TARA_Samples/blob/graphite-v0.1.0/materials/graphite/tsl_graphite.leapr
-[NCMAT template]: https://github.com/AitorBengoechea/TARA_Samples/blob/graphite-v0.1.0/materials/graphite/tsl_graphite.ncmat
-[Samples HDF5]: https://github.com/AitorBengoechea/TARA_Samples/releases/download/graphite-v0.1.0/samples.h5
-[Sample information HDF5]: https://github.com/AitorBengoechea/TARA_Samples/releases/download/graphite-v0.1.0/sample_information.h5
-[SHA-256 checksums]: https://github.com/AitorBengoechea/TARA_Samples/releases/download/graphite-v0.1.0/SHA256SUMS
--->

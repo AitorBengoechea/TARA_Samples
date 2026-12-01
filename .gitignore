@@ -1,9 +1,11 @@
-# Generated datasets and release assets
+# Local inputs and filtered bundles
+/datasets/
+/output/
 *.h5
 *.hdf5
-*-v*.zip
+*.zip
 SHA256SUMS
 
-# Miscellaneous
-test_output.txt
-*:Zone.Identifier
+# Python
+__pycache__/
+*.pyc
