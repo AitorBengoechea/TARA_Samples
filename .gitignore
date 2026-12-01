@@ -1,0 +1,9 @@
+# Generated datasets and release assets
+*.h5
+*.hdf5
+*-v*.zip
+SHA256SUMS
+
+# Miscellaneous
+test_output.txt
+*:Zone.Identifier
