@@ -8,6 +8,6 @@ Opening, reopening, or updating a pull request targeting `main` runs **Verify pi
 
 ## Publishing
 
-A push to `main`, including a merged pull request, runs **Publish TARA runtime**. It builds and tests the image, pushes a candidate tag, then pulls and tests the candidate by digest. It advances the `verified` tag only after that check passes. The previous verified image stays available if the build or candidate verification fails.
+**Publish TARA runtime** is scheduled for 04:17 UTC on the first day of each month. Maintainers can also run it manually from the Actions tab. It builds and tests the image, pushes a candidate tag, then pulls and tests the candidate by digest. It advances the `verified` tag only after that check passes. The previous verified image stays available if the build or candidate verification fails.
 
 The first successful publish creates the GHCR package. Set its visibility to **Public** so pull requests from forks can pull it without credentials. A maintainer can run the publish workflow manually from `main` to bootstrap the package if needed.
