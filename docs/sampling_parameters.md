@@ -1,0 +1,7 @@
+# Sampling configuration
+
+The primary user guide is the commented `sampling_parameters.py` at the repository root. Read each parameter's explanation before changing it. The defaults and names are unchanged from v0.4.0; this release does not change scientific sampling.
+
+Start with a small pilot (large enough to allocate at least one sample to each case). `N_SAMPLES` counts stochastic samples per material, across all cases, excluding the reference. Energy shift limits are in meV and amplitude change limits in percent; energy-domain boundaries use eV. The amplitude limits constrain requested perturbations rather than every final density difference. Automatic valley prominence is a percentage of maximum reference density. Manual domains do not use that criterion. Correlation between domains and coupling between perturbation types are separate choices. The systematic strategy sweeps the available automatic partition and coarser native Top-K partitions; changes to the domain design change case allocation. Consult [scientific methodology](scientific_methodology.md) for numerical and memory implications.
+
+`BATCH_SIZE` affects transient processing memory, not sample count. `MAX_CASE_MATRIX_MIB` guards the estimated full density matrix only, not total RAM. `SHARED_GRID_STRUCTURE` and `FAST_AMPLITUDE_CONFIG` are compatibility metadata settings, not method selectors. Keep the scientifically reviewed parameter files with the released dataset provenance. Never change defaults merely to make tests pass.

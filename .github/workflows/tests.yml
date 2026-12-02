@@ -1,0 +1,62 @@
+name: Dataset tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -e .
+      - run: python -m pip check
+      - run: python -m unittest discover -s tests -p test_dataset_workflow.py -v
+      - run: PYTHONPATH=tests python -m unittest test_public_examples.MetadataExampleTests -v
+  replay:
+    runs-on: ubuntu-latest
+    env:
+      NUMBA_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install TARA main and project
+        shell: bash
+        run: |
+          python -m pip install "tara @ git+https://github.com/AitorBengoechea/TARA.git@main"
+          python -m pip install -e .
+          python -m pip check
+      - name: Report installed TARA revision
+        run: |
+          python - <<'PYCODE'
+          import json
+          from importlib.metadata import distribution
+          installed = distribution('tara')
+          origin = json.loads(installed.read_text('direct_url.json') or '{}')
+          print('TARA version:', installed.version)
+          print('TARA source:', origin['url'])
+          print('TARA commit:', origin['vcs_info']['commit_id'])
+          PYCODE
+      - name: Require actual TARA replay tests (no skipped tests)
+        run: |
+          python - <<'PY'
+          import unittest
+          from dataset_generation.tara_backend import check_replay_api
+          check_replay_api()
+          import sys
+          sys.path.insert(0, 'tests')
+          suite = unittest.defaultTestLoader.loadTestsFromNames([
+              'test_dataset_workflow', 'test_compact_storage',
+              'test_public_examples', 'test_tara_backend',
+          ])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped or not result.testsRun:
+              raise SystemExit(1)
+          PY

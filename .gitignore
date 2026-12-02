@@ -9,3 +9,40 @@ SHA256SUMS
 # Python
 __pycache__/
 *.pyc
+
+# Dataset generation rules
+# Python and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Generated datasets and material catalog
+*.h5
+*.hdf5
+/materials/manifest.json
+
+# Slurm logs
+/cluster_sampling/slurm_logs/
+*.out
+*.err
+
+# Local patches
+*.patch
+
+# Development tools and OS files
+.idea/
+.vscode/
+.DS_Store
+
+# Python packaging products
+/build/
+/dist/
+*.egg-info/
+
+# Original material inputs require an explicit redistribution review.
+# Already tracked inputs remain tracked; review the index and Git history.
+/source_materials/*
+!/source_materials/README.md
+!/source_materials/.gitkeep
