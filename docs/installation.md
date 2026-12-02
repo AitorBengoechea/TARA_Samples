@@ -2,24 +2,25 @@
 
 Use Python 3.13 (the supplied TARA 1.0.1 source requires >=3.13). Install the checkout in editable mode as described in the README. A standard Python virtual environment or a user-created Conda environment is suitable. The workflow currently targets a Linux workstation or HPC; Windows and macOS have not been qualified.
 
-## Install TARA from an approved immutable revision
+## Install the linked TARA scientific engine
 
-TARA is not bundled. The repository maintainer must choose and verify the exact upstream Git commit corresponding to the tested reconstruction API. A source ZIP does not establish a Git commit. Until that is done, use the reviewed local TARA checkout/archive with its own `pyproject.toml`:
+TARA is not bundled, but it is the scientific engine required for generation and reconstruction. Develop TARA and TARA_Samples together, maintaining the shared reconstruction contract. For coordinated development and new installations, use the TARA `main` branch (also used by replay CI):
 
 ```bash
-python -m pip install /path/to/verified/TARA
+python -m pip install "tara @ git+https://github.com/AitorBengoechea/TARA.git@main"
 python -m pip install -e .
 python -m pip check
 ```
 
-After an approved full commit ID (40 hexadecimal characters for SHA-1 or 64 for SHA-256) is published, substitute it below (do not use `main` for reproducible releases):
+Alternatively, install a compatible local TARA checkout (including when developing both repositories together):
 
 ```bash
-TARA_REVISION='<approved full commit SHA>'
-python -m pip install "tara @ git+https://github.com/AitorBengoechea/TARA.git@${TARA_REVISION}"
+python -m pip install /path/to/TARA
 python -m pip install -e .
 python -m pip check
 ```
+
+For historical scientific reproduction, install the exact recorded TARA commit using `python -m pip install "tara @ git+https://github.com/AitorBengoechea/TARA.git@<recorded-commit>"` (replace the placeholder with the actual commit). A source archive or local checkout may not expose a commit in installation metadata; retain the corresponding source and environment. CI tracking `main` is a compatibility check, not a guarantee of historical numerical equivalence.
 
 TARA's declared dependencies include NumPy, pandas, SciPy, Numba, PyTables, joblib, spglib, NCrystal, the NCrystal Liquids plugin, endf-parserpy and scikit-learn. The Liquids plugin is currently declared using a Git URL; record its resolved revision and freeze the tested environment for a release. The minimal catalog install intentionally does not resolve a name-only `tara` from PyPI. TARA is an explicit additional installation step for generation and replay. Network access is needed for upstream dependencies unless they have been installed through a local wheelhouse or approved environment.
 

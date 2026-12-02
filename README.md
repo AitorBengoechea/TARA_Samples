@@ -8,7 +8,7 @@ Compact, reproducible phonon-spectrum datasets for thermal neutron scattering re
 
 **Development status:** v0.5.0 — integration of dataset generation into the existing public sample-filtering project. Schema 6 is implemented; the existing file-based filter is preserved. Direct filtering of compact HDF5 datasets and a stable utilization interface are planned for v0.6.0. Development material inputs and generated datasets are test resources, not an official scientific dataset collection.
 
-TARA provides the scientific sampling, deterministic spectrum reconstruction and nuclear data algorithms. TARA_Samples manages sampling runs, stores compact material datasets, validates reconstruction, and selects and packages existing individual sample files.
+TARA provides the scientific sampling, deterministic spectrum reconstruction and nuclear data algorithms. TARA_Samples manages sampling runs, stores compact material datasets, validates reconstruction, and selects and packages existing individual sample files. The two repositories are developed together: changes to the sampling and reconstruction contract must preserve compatibility with supported compact datasets.
 
 ## Choose your workflow
 
@@ -32,7 +32,7 @@ source .venv/bin/activate
 python -m pip install -e .
 ```
 
-This installs metadata/catalog dependencies only. For generation or spectrum replay, install the approved TARA source separately using [installation instructions](docs/installation.md). Never install an unrelated package named `tara` from an index. The supplied development source identifies itself as TARA 1.0.1; the actual release revision must be recorded before public publication.
+This installs metadata/catalog dependencies only. For generation or spectrum replay, install TARA from its `main` branch or a compatible local checkout using [installation instructions](docs/installation.md). Never install an unrelated package named `tara` from an index. Record the actual TARA revision and environment when generating or reproducing scientific datasets.
 
 1. Place authorized LEAPR and/or NCMAT input files in `source_materials/<material>/`.
 2. Define each material in `dataset_parameters.py` using its actual source library, target atom, state and reference format.
@@ -122,13 +122,13 @@ Run the existing standalone filter tests without installing scientific dependenc
 python -m unittest discover -s tests -p test_filter_samples.py -v
 ```
 
-In the approved TARA environment, run the combined suite:
+In the compatible TARA environment, run the combined suite:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-GitHub Actions separates file-based filtering, dataset metadata and scientific replay tests. Set the repository Actions variable `TARA_REVISION` to the full approved upstream commit ID (40 hexadecimal characters for SHA-1 or 64 for SHA-256). Full replay CI rejects skipped tests. The tests use numerical replay and synthetic engine fixtures, not live NJOY or NCrystal calculations; real engine acceptance is a separate release check.
+GitHub Actions separates file-based filtering, dataset metadata and scientific replay tests. The scientific replay job installs TARA from `main` and logs the resolved commit to verify coordinated development. No repository variable is required. Dataset provenance retains the actual TARA installation identity; reproducing a historical dataset may require its original revision. Full replay CI rejects skipped tests. The tests use numerical replay and synthetic engine fixtures, not live NJOY or NCrystal calculations; real engine acceptance is a separate release check.
 
 Runtime image publication is separate from the filter and dataset generation. Its workflow is manual-only until the runtime build files and smoke test are restored and verified.
 
