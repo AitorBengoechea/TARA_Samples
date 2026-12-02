@@ -20,4 +20,4 @@ jobs:
         with:
           python-version: "3.13"
       - name: Test filtering and packaging
-        run: python -m unittest discover -s tests -p "test_filter_samples.py" -v
+        run: python -m unittest discover -s tests -v

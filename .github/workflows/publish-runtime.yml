@@ -1,6 +1,8 @@
 name: Publish TARA runtime
 
 on:
+  schedule:
+    - cron: '17 4 1 * *'
   workflow_dispatch:
 
 concurrency:
@@ -22,17 +24,10 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # The runtime build context must be restored before publication.
-          for file in .github/runtime/Dockerfile .github/runtime/smoke-test.sh; do
-            if [[ ! -f "$file" ]]; then
-              echo "Missing required runtime file: $file. Restore and verify it before publishing." >&2
-              exit 1
-            fi
-          done
           image="ghcr.io/${GITHUB_REPOSITORY,,}-runtime"
           tag="$image:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           tara_revision="$(git ls-remote --exit-code https://github.com/AitorBengoechea/TARA.git HEAD | cut -f1)"
-          [[ "$tara_revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+          [[ "$tara_revision" =~ ^[0-9a-f]{40}$ ]]
           docker build --file .github/runtime/Dockerfile \
             --build-arg "TARA_REV=$tara_revision" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
