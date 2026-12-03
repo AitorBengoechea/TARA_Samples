@@ -1,13 +1,11 @@
 # TARA runtime
 
-The runtime bundles Python 3.13, TARA and its Python dependencies, NCrystal with the Liquids plugin, and NJOY2016. Each publish run resolves the current public TARA default branch to one commit and records it in the image and workflow summary. The Dockerfile controls the Python version and NJOY release.
-
-## Pull requests
-
-Opening, reopening, or updating a pull request targeting `main` runs **Verify pinned TARA runtime**. The job resolves the `verified` GHCR tag to an exact digest and smoke-tests that image without installing dependencies. To check a specific older digest, run the workflow manually with that value.
+The public [TARA runtime image](https://github.com/AitorBengoechea/TARA_Samples/pkgs/container/tara_samples-runtime) bundles Python 3.13, TARA and its Python dependencies, NCrystal with the Liquids plugin, and NJOY2016. The existing `verified` image passed the runtime smoke tests at publication. Compatibility with compact HDF5 reconstruction and ENDF generation from those datasets still needs to be validated.
 
 ## Publishing
 
-**Publish TARA runtime** is scheduled for 04:17 UTC on the first day of each month. Maintainers can also run it manually from the Actions tab. It builds and tests the image, pushes a candidate tag, then pulls and tests the candidate by digest. It advances the `verified` tag only after that check passes. The previous verified image stays available if the build or candidate verification fails.
+**Publish TARA runtime** is configured to run at 04:17 UTC on the first day of each month and by manual dispatch. Rebuilding requires restoring `.github/runtime/Dockerfile` and `.github/runtime/smoke-test.sh`, which are missing from the current branch.
 
-The first successful publish creates the GHCR package. Set its visibility to **Public** so pull requests from forks can pull it without credentials. A maintainer can run the publish workflow manually from `main` to bootstrap the package if needed.
+The workflow resolves the TARA default branch to one commit. It is designed to build and smoke-test the image, publish a candidate tag, then pull and smoke-test that image by digest before updating `verified`. It records the image digest and TARA revision in the workflow summary.
+
+The historical **Verify pinned TARA runtime** pull request workflow is absent from the current branch. The active pull request check runs the standalone sample-filter tests.
