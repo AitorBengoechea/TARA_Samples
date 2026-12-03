@@ -1,0 +1,18 @@
+{
+  "materials": [
+    {
+      "material_id": "graphite",
+      "n_samples": 100000,
+      "has_reference": true,
+      "reference_format": "ncmat",
+      "available_engines": [
+        "ncrystal",
+        "njoy"
+      ],
+      "material_state": "solid",
+      "atom_label": "C",
+      "sampling_temperature_k": 293.6,
+      "nuclear_data_library": "JEFF-4.0"
+    }
+  ]
+}

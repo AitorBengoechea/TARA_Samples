@@ -1,0 +1,8 @@
+test_does_not_replace_existing_output (test_filter_samples.FilterSamplesTests.test_does_not_replace_existing_output) ... ok
+test_rejects_invalid_counts_without_writing (test_filter_samples.FilterSamplesTests.test_rejects_invalid_counts_without_writing) ... ok
+test_seeded_selection_preserves_files (test_filter_samples.FilterSamplesTests.test_seeded_selection_preserves_files) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.007s
+
+OK
