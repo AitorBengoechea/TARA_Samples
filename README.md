@@ -33,6 +33,8 @@ No liquid datasets are currently listed.
 
 Choose a material from the catalogue, a calculation temperature in kelvin, and the number of stochastic samples to include.
 
+[**Open the TARA_Samples web interface (preview)**](https://aitorbengoechea.github.io/TARA_Samples/) — simulation only; use the two routes below for real ENDF files.
+
 ### Option 1 — On your computer
 
 1. Clone this repository so the manifest and material HDF5 file are available together.
@@ -55,7 +57,7 @@ The hosted pilot uses the **graphite development dataset** and accepts **1–10 
 1. Sign in to GitHub and [open the Actions page](https://github.com/AitorBengoechea/TARA_Samples/actions) if you have write access. Otherwise, fork the repository and open the **Actions** tab in your fork. Enable workflows if GitHub prompts you.
 2. Choose **⚛️ Generate ENDF ZIP** in the sidebar and click **Run workflow**.
 3. Select the default branch and choose **graphite**. Enter a calculation temperature in kelvin and the sample count. To try the example, use **293.6 K** and **10** samples. Click **Run workflow** to submit.
-4. Open the new run, identified by its material, temperature and sample count. Follow the five stages: request validation, dataset selection (random selection for now), ENDF generation, ENDF validation, and results. Click the generation or validation job to see live percentages. When the run succeeds, review the validation results and use **Download ENDF samples** in the run summary (or **`endf-samples.zip`** under **Artifacts**). The final ZIP is retained for seven days. The one-day `INTERNAL-UNVALIDATED-ENDF-*` artifact is only for transferring files between jobs; do not use it as nuclear data.
+4. Open the new run, identified by its material, temperature and sample count. Click the **Generate thermal scattering data** job to follow the request validation, dataset selection (random selection for now), ENDF generation, ENDF validation, and publication steps. Expand the generation or validation step to see live percentages. When the run succeeds, review the validation results and use **Download ENDF samples** in the run summary (or **`endf-samples.zip`** under **Artifacts**). The final ZIP is retained for seven days.
 
 Both routes return a ZIP with one ENDF file per selected sample and a provenance manifest. TARA checks MF 7 / MT 4 and the encoded temperature on every file. NJOY converts one of the files to ACE as a final check before the ZIP is made available.
 
