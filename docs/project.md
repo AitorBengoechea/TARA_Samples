@@ -302,6 +302,27 @@ identical sample IDs, ordering and checked scientific provenance. This
 establishes equivalence for the tested configuration, not for every material
 or temperature.
 
+## Thermodynamic replay qualification
+
+Run the opt-in test from the repository root with the pinned TARA runtime and
+the published development dataset at `materials/graphite.h5`. Use
+`.tara-local/venv/bin/python` for a managed runtime or the Python interpreter
+from an active scientific environment on the compute node. The same test runs
+on a laptop and within a scheduler allocation on one HPC compute node.
+
+```bash
+TARA_SAMPLES_NATIVE_THERMO=1 NUMBA_NUM_THREADS=2 python -m unittest \
+  discover -s tests -p test_thermodynamic_replay.py -v
+```
+
+Choose a thread count within the CPUs allocated to the test process. With one
+thread the test compares scalar and batch thermodynamics. With two or more it
+also requires identical batch results with one thread and the configured thread
+count. It checks stored graphite IDs at 293.6 K and 600 K using heat capacity,
+effective temperature, entropy, and zero-point energy in TARA's native units.
+These are qualification features. The production selection policy is a separate
+development task.
+
 ## Hosted testing and further development
 
 The [GitHub Actions workflow](../.github/workflows/generate-endf.yml) remains
