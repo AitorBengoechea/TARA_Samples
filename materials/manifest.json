@@ -2,7 +2,7 @@
   "materials": [
     {
       "material_id": "graphite",
-      "n_samples": 100000,
+      "n_samples": 1000000,
       "has_reference": true,
       "reference_format": "ncmat",
       "available_engines": [
@@ -11,8 +11,37 @@
       ],
       "material_state": "solid",
       "atom_label": "C",
-      "sampling_temperature_k": 293.6,
-      "nuclear_data_library": "JEFF-4.0"
+      "temperature_model": "fixed_vdos",
+      "nuclear_data_library": "JEFF-4.0",
+      "sampling_configuration": {
+        "type": "default",
+        "basis": "graphite",
+        "scientific_justification": null,
+        "overrides": {}
+      },
+      "thermodynamic_validation": {
+        "temperature_k": 293.6,
+        "relative_tolerance": 1e-08,
+        "properties": [
+          "zero_point_energy",
+          "moment_minus_2",
+          "moment_minus_1",
+          "moment_1",
+          "moment_2",
+          "logarithmic_moment",
+          "heat_capacity",
+          "entropy",
+          "internal_energy",
+          "mean_square_displacement"
+        ],
+        "msd_mass_amu": 1.0,
+        "equality": "symmetric_relative",
+        "policy": "keep_first_no_replacement",
+        "includes_reference": true,
+        "candidate_samples": 1000000,
+        "accepted_samples": 1000000,
+        "rejected_duplicates": 0
+      }
     }
   ]
 }
