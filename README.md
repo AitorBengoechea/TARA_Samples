@@ -59,6 +59,8 @@ The hosted pilot uses the **graphite development dataset** and accepts **1–10 
 
 Both routes return a ZIP with one ENDF file per selected sample and a provenance manifest. TARA checks MF 7 / MT 4 and the encoded temperature on every file. NJOY converts one of the files to ACE as a final check before the ZIP is made available.
 
+[NCrystal command-line export and experimental writer](docs/mf7-export.md)
+
 [Project documentation and maintenance](docs/project.md)
 
 ## Acknowledgments and funding

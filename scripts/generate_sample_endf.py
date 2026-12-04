@@ -10,7 +10,13 @@ from bisect import bisect_left
 from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
+
+if __package__:
+    from . import ncrystal_mf7
+else:
+    import ncrystal_mf7
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,18 +64,27 @@ def _ids_in_range(sample_ids, first, stop):
     return sample_ids[bisect_left(sample_ids, first):bisect_left(sample_ids, stop)]
 
 
-def _reconstruct(data, metadata, sample_ids):
-    """Yield the selected ID and TARA spectrum using only the selected HDF5 rows."""
-    from core.config import TaraConfig
+def _read_reference(data, metadata):
+    """Restore the explicit sample-zero reference from its standardized eV arrays."""
     from core.data.input_pdos import PhononSpectra
-    from core.sampler.concrete_samplers import TaraSampler
 
     source = data.root.reference
-    reference = PhononSpectra.from_standardized(
+    if source._v_attrs.sample_id != 0:
+        raise ValueError("The schema-6 reference must have sample ID 0.")
+    return PhononSpectra.from_standardized(
         source.energy_ev.read(), source.density_per_ev.read(),
         original_starts_at_zero=bool(source._v_attrs.original_starts_at_zero),
         normalized=metadata["auto_normalize_reference"],
     )
+
+
+def _reconstruct(data, metadata, sample_ids, *, reference=None):
+    """Yield the selected ID and TARA spectrum using only the selected HDF5 rows."""
+    from core.config import TaraConfig
+    from core.sampler.concrete_samplers import TaraSampler
+
+    if reference is None:
+        reference = _read_reference(data, metadata)
     for row in data.root.case_index:
         case_ids = _ids_in_range(sample_ids, row["first_sample_id"], row["stop_sample_id"])
         if not case_ids:
@@ -203,18 +218,34 @@ def _dataset_path(material: str) -> Path:
     return materials / f"{material}.h5"
 
 
-def _publish_zip(output, archive, files, manifest):
+def _publish_zip(output, archive, files, manifest, *, reference=None):
     """Write a staged archive and publish it without replacing an existing ZIP."""
     with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
         for sample in manifest["samples"]:
             path, _ = files[sample["sample_id"]]
             bundle.write(path, arcname=path.name)
+        if reference is not None:
+            bundle.write(reference, arcname=manifest["reference"]["file"])
         bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
     output.hardlink_to(archive)
 
 
-def generate_bundle(material, temperature, count, output, *, seed, base_endf, njoy_exec):
+def _check_writer(backend, writer, elastic_mode):
+    """Validate the writer selection before opening or reconstructing a dataset."""
+    if backend not in ("njoy", "ncrystal") or writer not in ("native", "one_pass"):
+        raise ValueError("Choose a supported backend and sample writer.")
+    if backend == "njoy" and (writer != "native" or elastic_mode is not None):
+        raise ValueError("Use the native writer for NJOY, or select --backend ncrystal.")
+    if elastic_mode is not None and elastic_mode not in ("mixed", "greater", "scaled"):
+        raise ValueError("NCrystal elastic mode must be mixed, greater, or scaled.")
+
+
+def generate_bundle(material, temperature, count, output, *, seed, base_endf, njoy_exec,
+                    backend="njoy", sample_writer="native", elastic_mode=None):
     """Publish a new ZIP only after all ENDF files and the ACE spot check pass."""
+    _check_writer(backend, sample_writer, elastic_mode)
+    if sample_writer == "one_pass" and material != "graphite":
+        raise ValueError("one_pass is qualified for the solid graphite dataset. Choose the native writer.")
     import tables
 
     if output.suffix.lower() != ".zip" or output.exists():
@@ -224,6 +255,7 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
     dataset = _dataset_path(material)
     with TemporaryDirectory(dir=output.parent) as directory:
         work = Path(directory)
+        reference = None
         with tables.open_file(dataset, mode="r") as data:
             attrs = data.root._v_attrs
             if attrs.schema_version != 6:
@@ -232,32 +264,54 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
             if metadata["material"] != material:
                 raise ValueError("The dataset material differs from the catalogue.")
             _validate_temperature(metadata, temperature)
-            if "/reconstruction/njoy/parameters_json" not in data:
-                raise ValueError("The dataset has no NJOY reconstruction parameters.")
+            parameters_path = f"/reconstruction/{backend}/parameters_json"
+            if parameters_path not in data:
+                raise ValueError(f"The dataset has no {backend.upper()} reconstruction parameters.")
             sample_ids = _select_ids(count, metadata["n_samples"], seed)
-            files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work)
+            if backend == "njoy":
+                files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work)
+            else:
+                parameters = _read_json(data.get_node(parameters_path))
+                spectrum = _read_reference(data, metadata)
+                files, reference, records, writer_info = ncrystal_mf7.export_samples(
+                    parameters, spectrum, _reconstruct(data, metadata, sample_ids, reference=spectrum),
+                    sample_ids, temperature, work, sample_writer, elastic_mode or "mixed",
+                )
             dataset_id = str(attrs.dataset_id)
         ace_id = sample_ids[0]
+        ace_start = perf_counter()
         ace_hash = _validate_ace(files[ace_id][0], base_endf, temperature, njoy_exec, work)
+        ace_seconds = perf_counter() - ace_start
         manifest = {
             "material": material,
             "dataset_id": dataset_id,
             "dataset_sha256": _sha256(dataset),
             "reference_library": metadata["nuclear_data_library"],
-            "engine_source": metadata.get("sources", {}).get(".leapr"),
+            "engine_source": metadata.get("sources", {}).get(
+                ".leapr" if backend == "njoy" else ".ncmat"
+            ),
             "temperature_k": temperature,
-            "engine": "njoy",
+            "engine": backend,
             "runtime": _runtime_provenance(njoy_exec),
             "selection_seed": seed,
             "samples": [
                 {"sample_id": sample_id, "file": files[sample_id][0].name,
+                 "backend": backend, "writer": sample_writer, "role": "stochastic",
                  "encoded_temperature_k": files[sample_id][1]}
                 for sample_id in sample_ids
             ],
             "ace_validation": {"sample_id": ace_id, "ace_sha256": ace_hash,
                                "base_endf_sha256": _sha256(base_endf)},
         }
-        _publish_zip(output, work / "samples.zip", files, manifest)
+        reference_path = None
+        if reference is not None:
+            reference_path, ref_record = reference
+            manifest["reference"] = {**ref_record, "file": f"reference/{reference_path.name}"}
+            manifest["ncrystal"] = {**writer_info, "complete": True}
+            manifest["ace_validation"]["elapsed_seconds"] = ace_seconds
+            for record in manifest["samples"]:
+                record.update(records[record["sample_id"]])
+        _publish_zip(output, work / "samples.zip", files, manifest, reference=reference_path)
 
 
 def main() -> None:
@@ -270,12 +324,17 @@ def main() -> None:
     parser.add_argument("--base-endf", type=Path, required=True, help="Base neutron ENDF for ACE")
     parser.add_argument("--njoy", default="njoy", help="NJOY executable name or path")
     parser.add_argument("--seed", type=int, help="Seed for sample selection")
+    parser.add_argument("--backend", choices=("njoy", "ncrystal"), default="njoy")
+    parser.add_argument("--sample-writer", choices=("native", "one_pass"), default="native")
+    parser.add_argument("--elastic-mode", choices=("mixed", "greater", "scaled"),
+                        help="NCrystal elastic mode (default: mixed)")
     args = parser.parse_args()
     seed = secrets.randbits(64) if args.seed is None else args.seed
     try:
         generate_bundle(
             args.material, args.temperature, args.count, args.output, seed=seed,
             base_endf=args.base_endf, njoy_exec=args.njoy,
+            backend=args.backend, sample_writer=args.sample_writer, elastic_mode=args.elastic_mode,
         )
     except (OSError, ValueError, RuntimeError, ImportError, KeyError) as error:
         parser.exit(1, f"error: {error}\n")
