@@ -17,10 +17,12 @@ The graphite samples listed here are development fixtures for testing the distri
 <!-- BEGIN GENERATED SOLIDS -->
 | Material | Stochastic samples | Reference library | Sampling basis |
 | --- | ---: | --- | --- |
-| Graphite | 1,000,000 | JEFF-4.0 | Graphite |
+| Graphite | 1,000,000 | JEFF-4.0 | Default |
 <!-- END GENERATED SOLIDS -->
 
-*Graphite is the default sampling basis for solids.*
+**Default sampling.** The reference vibrational spectrum is split into energy domains using automatic valley detection with a **1% prominence threshold**. The ensemble covers the full partition and, where available, coarser Top-K partitions. Within each partition, **Latin hypercube sampling** draws independent energy shifts and amplitude changes for each domain, bounded by **±5 meV** and **±5%**, respectively. TARA applies diffeomorphic energy shifts and the fast amplitude operator, with the low-energy origin held fixed.
+
+The two bounds describe the input perturbations applied to each domain.
 
 ### Liquids
 
