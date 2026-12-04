@@ -146,7 +146,9 @@ compatible TARA installation (the hosted reference revision is pinned in
 run NJOY, qualify the dataset, or establish native numerical compatibility.
 
 The launcher binds to `127.0.0.1` on a free port, prints its URL and attempts
-to open your browser (the Windows default browser when running under WSL).
+to open Chrome, Edge or Chromium in a dedicated application window with a
+disposable profile (Windows Chrome or Edge under WSL). If no dedicated
+window is available, the launcher attempts to open the default browser.
 If browser opening is unavailable, the server remains running; paste its
 printed URL into a browser. Use `--no-browser` on a headless machine,
 `--port 8000` for a fixed port, or `--njoy /path/to/njoy` for a custom NJOY
@@ -160,7 +162,7 @@ available through that launcher's API. Completed validated ZIPs remain under
 `output/local-requests/<request-id>/endf-samples.zip`; the browser can also save
 a copy. Generated intermediate files are cleaned up. The browser downloads
 the small pilot ZIP as a blob; large-request handling is a later development.
-Press Ctrl+C to stop the server; any active calculation is allowed to finish.
+The Thermal Scattering Summary appears automatically after a successful validated export, using its manifest; the complete provenance remains in the ZIP. The interface is a prototype under development. Click **Close application** when idle to stop the local server and close its dedicated application window. Normal browser tabs opened as a fallback or manually must be closed manually. Other browser sessions are not affected. The button does not cancel active calculations. Press Ctrl+C in the terminal if needed; any active calculation is allowed to finish.
 No external network access or GitHub authentication is needed for execution
 once the required local inputs and dependencies are installed. The public
 Pages website remains in simulation mode.

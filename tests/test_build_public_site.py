@@ -46,6 +46,8 @@ class BuildPublicSiteTests(unittest.TestCase):
                              (ROOT / "docs/request-backend.mjs").read_bytes())
             self.assertIn("from './request-backend.mjs'", html)
             self.assertIn("simulation only", html)
+            self.assertNotIn("github.com/AitorBengoechea/TARA_Samples/actions", html)
+            self.assertIn("thermalScatteringRows(data)", html)
             self.assertIn('<meta name="tara-local-token" content="">', html)
             self.assertNotIn("../logo/", html)
 

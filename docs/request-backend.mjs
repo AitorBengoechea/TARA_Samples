@@ -12,6 +12,37 @@ export function validateRequest({material, temperature_k, count}) {
   return {material, temperature_k, count};
 }
 
+// Decimal SI units for the displayed ZIP size; the status retains exact bytes.
+export function formatArchiveSize(bytes) {
+  const units = ['bytes', 'kB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let index = 0;
+  while (value >= 1000 && index < units.length - 1) {
+    value /= 1000;
+    index++;
+  }
+  return index === 0 ? `${bytes} bytes` : `${value.toFixed(2)} ${units[index]}`;
+}
+
+// Presentation only: a summary is supplied after all scientific checks pass.
+export function thermalScatteringRows(data) {
+  return [
+    ['Material', data.material],
+    ['Requested temperature', `${data.temperature_k} K`],
+    ...(data.material_state === 'liquid'
+      ? [['Encoded temperature(s)', `${data.encoded_temperatures_k.join(', ')} K`]] : []),
+    ['Stochastic samples', data.sample_count],
+    ['Reference library', data.reference_library],
+    ['Processing engine', data.engine.toUpperCase()],
+    ['TARA version', data.tara_version],
+    null,
+    ['ENDF structure and temperature', 'Passed'],
+    ['NJOY ACE conversion', 'Passed'],
+    null,
+    ['ZIP size', formatArchiveSize(data.archive_bytes)],
+  ];
+}
+
 // These durations are illustrative, not performance estimates.
 const DURATIONS = [900, 900, 2200, 3100, 900];
 
@@ -82,6 +113,9 @@ export function createLocalBackend(token, {fetcher = globalThis.fetch.bind(globa
     },
     async getStatus(id) {
       return (await send(requestPath(id))).json();
+    },
+    async close() {
+      return (await send('/api/close', {method: 'POST'})).json();
     },
     async getDownload(id) {
       const status = await this.getStatus(id);

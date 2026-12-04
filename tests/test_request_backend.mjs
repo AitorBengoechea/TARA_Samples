@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {STAGES, createSimulationBackend, validateRequest} from '../docs/request-backend.mjs';
+import {STAGES, createSimulationBackend, validateRequest, thermalScatteringRows, formatArchiveSize} from '../docs/request-backend.mjs';
 
 const input = {material: 'graphite', temperature_k: 293.6, count: 10};
 
@@ -82,4 +82,50 @@ test('local adapter propagates server errors', async () => {
   const backend = createLocalBackend('test-token', {fetcher: async () => ({ok: false, status: 409,
     json: async () => ({error: 'A local calculation is already running.'})})});
   await assert.rejects(backend.submit(input), /already running/);
+});
+
+
+test('only the local adapter sends an authenticated shutdown request', async () => {
+  const {createLocalBackend} = await import('../docs/request-backend.mjs');
+  const backend = createLocalBackend('test-token', {fetcher: async (path, options) => {
+    assert.equal(path, '/api/close');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers['X-TARA-Session'], 'test-token');
+    return {ok: true, json: async () => ({closed: true})};
+  }});
+  assert.deepEqual(await backend.close(), {closed: true});
+  assert.equal(createSimulationBackend().close, undefined);
+});
+
+const resultSummary = {
+  material: 'graphite', material_state: 'solid', temperature_k: 293.6,
+  encoded_temperatures_k: [293.6], sample_count: 2, reference_library: 'JEFF-4.0',
+  engine: 'njoy', tara_version: '1.1.10', archive_bytes: 1044377,
+};
+
+test('solid summary matches the requested row order without encoded temperatures', () => {
+  assert.deepEqual(thermalScatteringRows(resultSummary), [
+    ['Material', 'graphite'], ['Requested temperature', '293.6 K'],
+    ['Stochastic samples', 2], ['Reference library', 'JEFF-4.0'],
+    ['Processing engine', 'NJOY'], ['TARA version', '1.1.10'], null,
+    ['ENDF structure and temperature', 'Passed'], ['NJOY ACE conversion', 'Passed'],
+    null, ['ZIP size', '1.04 MB'],
+  ]);
+});
+
+test('liquid summary includes encoded temperatures immediately after the request', () => {
+  const rows = thermalScatteringRows({...resultSummary, material: 'fixture-liquid',
+    material_state: 'liquid', temperature_k: 300, encoded_temperatures_k: [299.9, 300]});
+  assert.deepEqual(rows.slice(0, 3), [
+    ['Material', 'fixture-liquid'], ['Requested temperature', '300 K'],
+    ['Encoded temperature(s)', '299.9, 300 K'],
+  ]);
+  assert.equal(rows.length, thermalScatteringRows(resultSummary).length + 1);
+});
+
+test('ZIP sizes use readable decimal units', () => {
+  for (const [bytes, expected] of [[999, '999 bytes'], [1000, '1.00 kB'],
+      [1044377, '1.04 MB'], [2500000000, '2.50 GB']]) {
+    assert.equal(formatArchiveSize(bytes), expected);
+  }
 });

@@ -18,13 +18,15 @@ from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 if __package__:
     from . import hosted_endf as pipeline
-    from . import setup_local
+    from . import setup_local, application_window
 else:
     import hosted_endf as pipeline
     import setup_local
+    import application_window
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGES = ("validate_request", "filter_dataset", "generate_endf", "validate_endf", "publish_results")
@@ -155,6 +157,32 @@ def run_pipeline(request, directory, update, *, base_endf, njoy_exec):
         pipeline.publish(plan, work, receipt, directory / "endf-samples.zip")
 
 
+def thermal_scattering_summary(archive):
+    """Read the actual published manifest; do not recalculate scientific data."""
+    with ZipFile(archive) as source:
+        manifest = json.loads(source.read("manifest.json"))
+    samples = manifest["samples"]
+    catalogue = json.loads((ROOT / "materials/manifest.json").read_text(encoding="utf-8"))
+    entry = next(item for item in catalogue["materials"]
+                 if item["material_id"] == manifest["material"])
+    state = entry["material_state"]
+    if state not in {"solid", "liquid"}:
+        raise ValueError(f"Unsupported material state for summary: {state}")
+    return {
+        "material": manifest["material"],
+        "material_state": state,
+        "temperature_k": manifest["temperature_k"],
+        "encoded_temperatures_k": sorted({sample["encoded_temperature_k"] for sample in samples}),
+        "sample_count": len(samples),
+        "reference_library": manifest["reference_library"],
+        "engine": manifest["engine"],
+        "tara_version": manifest["runtime"]["tara_version"],
+        "dataset_id": manifest["dataset_id"],
+        "ace_sample_id": manifest["ace_validation"]["sample_id"],
+        "archive_bytes": archive.stat().st_size,
+    }
+
+
 class BusyError(Exception):
     """The local computational slot is occupied."""
 
@@ -168,10 +196,13 @@ class LocalRequests:
         self.lock = threading.Lock()
         self.current = None
         self.worker = None
+        self.closing = False
 
     def submit(self, value):
         request = validate_request(value)
         with self.lock:
+            if self.closing:
+                raise BusyError("The local application is closing.")
             if self.worker is not None and self.worker.is_alive():
                 raise BusyError("A local calculation is already running.")
             identifier = secrets.token_hex(16)
@@ -179,7 +210,7 @@ class LocalRequests:
             directory.mkdir(parents=True, exist_ok=False)
             self.current = {"id": identifier, "request": request, "mode": "execution", "state": "queued",
                             "stage": STAGES[0], "progress_percent": None, "phase": None,
-                            "error": None, "download_available": False}
+                            "error": None, "download_available": False, "summary": None}
             self.worker = threading.Thread(target=self._execute, args=(identifier, directory, dict(request)),
                                            name="tara-local-calculation")
             self.worker.start()
@@ -203,9 +234,15 @@ class LocalRequests:
             # Never serve a partial or failed result.
             archive.unlink(missing_ok=True)
         else:
+            # Presentation failure must not invalidate an already validated ZIP.
+            summary = None
+            try:
+                summary = thermal_scattering_summary(archive)
+            except Exception:
+                traceback.print_exc()
             with self.lock:
                 self.current.update(state="succeeded", stage=None, progress_percent=None,
-                                    phase=None, error=None, download_available=True)
+                                    phase=None, error=None, download_available=True, summary=summary)
             print(f"Validated ZIP: {archive}", flush=True)
 
     def status(self, identifier):
@@ -219,6 +256,13 @@ class LocalRequests:
         if status["state"] != "succeeded" or not status["download_available"]:
             raise BusyError("The validated ZIP is not available.")
         return self.output / identifier / "endf-samples.zip"
+
+    def begin_close(self):
+        """Atomically prevent new requests; never interrupt an active calculation."""
+        with self.lock:
+            if self.worker is not None and self.worker.is_alive():
+                raise BusyError("A calculation is still running. Close it after completion.")
+            self.closing = True
 
     def join(self):
         if self.worker is not None:
@@ -321,6 +365,18 @@ class LocalHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._allowed(api=True):
             return
+        if self.path == "/api/close":
+            try:
+                self.server.requests.begin_close()
+            except BusyError as error:
+                self._json(409, {"error": str(error)})
+                return
+            try:
+                self._json(200, {"closed": True})
+            finally:
+                # ThreadingHTTPServer handles requests outside serve_forever's thread.
+                self.server.shutdown()
+            return
         if self.path != "/api/requests":
             self._json(404, {"error": "Not found."})
             return
@@ -413,15 +469,23 @@ def main():
     with LocalServer(args.port, requests) as server:
         url = server.origin + "/"
         print(f"TARA_Samples local interface: {url}", flush=True)
-        print("Calculations run on this computer. Ctrl+C stops the server; active work is allowed to finish.", flush=True)
-        if not args.no_browser and not open_browser(url):
-            print("Could not open a browser automatically. Open the URL above manually.", flush=True)
+        print("Prototype — not fully operational and under development. Use Close application when idle, or Ctrl+C; active work is allowed to finish.", flush=True)
+        window = None
         try:
+            if not args.no_browser:
+                window = application_window.open_application_window(url)
+                if window is None:
+                    if open_browser(url):
+                        print("Using a normal browser tab; close it manually after shutdown.", flush=True)
+                    else:
+                        print("Could not open a browser automatically. Open the URL above manually.", flush=True)
             server.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:
             requests.join()
+            if window is not None:
+                window.close()
 
 
 if __name__ == "__main__":

@@ -4,11 +4,11 @@
 <link rel="icon" type="image/png" href="../logo/logo_mod.png">
 <style>
 :root{color-scheme:light;--ink:#172b3b;--muted:#607385;--line:#dce4e9;--green:#16774b;--blue:#245c84}*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:var(--ink);font:15px/1.5 system-ui,sans-serif}main{max-width:860px;margin:36px auto;padding:0 20px}header{border-top:5px solid var(--blue);background:white;padding:28px 32px;border-radius:12px 12px 0 0}h1{font-size:30px;margin:0}h2{font-size:17px;margin:0 0 18px}p{margin:5px 0;color:var(--muted)}section{background:white;border-top:1px solid var(--line);padding:24px 32px}.notice{background:#edf4fa;border:1px solid #d5e5f1;color:#30536d;padding:12px 15px;border-radius:8px;margin-top:16px;font-size:13px}.fields{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:14px}label{display:block;font-weight:600;font-size:13px}select,input{font:inherit;color:var(--ink);background:white;border:1px solid #b9c9d4;border-radius:7px;padding:10px;width:100%;margin-top:7px}button{font:inherit;font-weight:650;border:0;border-radius:8px;background:var(--green);color:white;padding:12px 20px;cursor:pointer}button:disabled{background:#a7b3bb;cursor:not-allowed}#run{margin-top:20px;width:100%}.stage{display:grid;grid-template-columns:26px 1fr auto;align-items:center;gap:10px;padding:14px 0;border-bottom:1px solid var(--line)}.stage:last-child{border:0}.state{color:var(--muted);font-size:13px}.mark{font-size:19px;color:#8998a3}.stage.active .mark,.stage.active .state{color:#986600}.stage.done .mark,.stage.done .state{color:var(--green)}.meter{height:8px;background:#e6edf1;border-radius:8px;overflow:hidden;margin-top:8px}.fill{height:100%;width:0;background:var(--green);transition:width .15s}.pct{font-size:13px;color:var(--muted)}.result{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}a{color:var(--blue)}footer{text-align:center;padding:20px;color:var(--muted);font-size:12px}#message{font-size:14px;color:#486075}@media(max-width:540px){main{margin:12px auto;padding:0 10px}section,header{padding:18px}.fields{grid-template-columns:1fr}.stage{gap:6px}.state{font-size:11px}}
-.samples-logo{display:block;width:min(100%,460px);height:auto;margin:0 auto 15px}header>p{text-align:center}.engine-brand{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}.engine-logo{display:block;width:180px;max-width:100%;height:auto}.engine-brand a{display:inline-block} .engine-label{font-size:13px;font-weight:600} .stage-engine{display:block;width:100px;height:auto;margin-bottom:7px}.stage-engine-wrap{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.stage-engine-wrap .stage-engine{margin:0;width:95px}</style></head><body><main><header><h1><img class="samples-logo" src="../logo/logo_mod.png" alt="TARA Samples — Precomputed vibrational spectra"></h1><p>Stochastic thermal scattering law data · ENDF</p><div class="notice" id="mode-notice"><strong>Interface prototype — simulation only.</strong> No GitHub workflow is launched, no credentials are requested, and no scientific data is generated.</div></header>
+#close-app{background:#526577}#close-app:disabled{background:#a7b3bb}#summary table{width:100%;border-collapse:collapse;font-size:14px}#summary th,#summary td{padding:9px 0;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:anywhere}#summary th{width:45%;padding-right:14px;font-weight:600}#summary[hidden],#close-app[hidden],#application-controls[hidden]{display:none}#application-controls{justify-content:flex-end}#summary .summary-gap td{height:16px;padding:0;border:0}.samples-logo{display:block;width:min(100%,460px);height:auto;margin:0 auto 15px}header>p{text-align:center}.engine-brand{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}.engine-logo{display:block;width:180px;max-width:100%;height:auto}.engine-brand a{display:inline-block} .engine-label{font-size:13px;font-weight:600} .stage-engine{display:block;width:100px;height:auto;margin-bottom:7px}.stage-engine-wrap{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.stage-engine-wrap .stage-engine{margin:0;width:95px}</style></head><body><main><header><h1><img class="samples-logo" src="../logo/logo_mod.png" alt="TARA Samples — Precomputed vibrational spectra"></h1><p>Stochastic thermal scattering law data · ENDF</p><div class="notice" id="mode-notice"><strong>Prototype — not fully operational and under development.</strong> Online preview: simulation only; no scientific data is generated.</div></header>
 <section><h2>Configure your request</h2><form id="form"><div class="fields"><label>⚛️ Material dataset<select id="material"><option value="graphite">Graphite (development)</option></select></label><label>🌡️ Temperature (K)<input id="temp" type="number" min="0" step="any" value="293.6" required></label><label>📦 Number of samples<input id="count" type="number" min="1" max="10" step="1" value="10" required></label></div><button id="run" type="submit">▶ Generate ENDF samples</button></form></section>
-<section><h2>Execution progress</h2><p id="request">Configure a request to begin.</p><div id="stages"></div><p id="message" role="status" aria-live="polite">Ready.</p></section><section class="result"><div><h2 style="margin-bottom:4px">Results and download</h2><p id="result">A real ZIP would be available here after validation.</p></div><button id="download" disabled title="Simulation does not generate ENDF files">↓ Download ENDF ZIP</button></section><section><a href="https://github.com/AitorBengoechea/TARA_Samples/actions" target="_blank" rel="noopener noreferrer">Open the real GitHub Actions page ↗</a></section><footer><div class="engine-brand"><span class="engine-label">Powered by</span><a href="https://github.com/AitorBengoechea/TARA" target="_blank" rel="noopener noreferrer"><img class="engine-logo" src="../logo/logo_2.jpg" alt="TARA — Thermal scattering law uncertainty Analysis using RAndom files"></a></div>Interface design preview · APRENDE · ASNR · Horizon Europe</footer></main>
+<section><h2>Execution progress</h2><p id="request">Configure a request to begin.</p><div id="stages"></div><p id="message" role="status" aria-live="polite">Ready.</p></section><section class="result"><div><h2 style="margin-bottom:4px">Results and download</h2><p id="result">A real ZIP would be available here after validation.</p></div><button id="download" disabled title="Simulation does not generate ENDF files">↓ Download ENDF ZIP</button></section><section id="summary" hidden><h2>Thermal Scattering Summary</h2><table><tbody id="summary-rows"></tbody></table><p>Full scientific and software provenance is included in manifest.json. The graphite ensemble is development data, not an official qualified dataset.</p></section><section class="result" id="application-controls" hidden><button type="button" id="close-app" hidden>Close application</button></section><footer><div class="engine-brand"><span class="engine-label">Powered by</span><a href="https://github.com/AitorBengoechea/TARA" target="_blank" rel="noopener noreferrer"><img class="engine-logo" src="../logo/logo_2.jpg" alt="TARA — Thermal scattering law uncertainty Analysis using RAndom files"></a></div>Interface design preview · APRENDE · ASNR · Horizon Europe</footer></main>
 <script type="module">
-import {STAGES, createSimulationBackend, createLocalBackend, validateRequest} from './request-backend.mjs';
+import {STAGES, createSimulationBackend, createLocalBackend, validateRequest, thermalScatteringRows} from './request-backend.mjs';
 
 // Only the local Python launcher injects a token. The hosted page remains a simulation.
 const localToken = document.querySelector('meta[name="tara-local-token"]').content;
@@ -20,16 +20,66 @@ const form = document.getElementById('form');
 const message = document.getElementById('message');
 const result = document.getElementById('result');
 const download = document.getElementById('download');
+const closeApp = document.getElementById('close-app');
+const summary = document.getElementById('summary');
 let readyId = null;
+let busy = false;
+let closing = false;
+let downloading = false;
+function syncClose() {
+  closeApp.disabled = busy || closing || downloading;
+}
+function showSummary(data) {
+  const body = document.getElementById('summary-rows');
+  body.replaceChildren();
+  summary.hidden = !data;
+  if (!data) return;
+  for (const item of thermalScatteringRows(data)) {
+    const row = body.insertRow();
+    if (item === null) {
+      row.className = 'summary-gap';
+      row.setAttribute('aria-hidden', 'true');
+      row.insertCell().colSpan = 2;
+      continue;
+    }
+    const [label, value] = item;
+    const heading = document.createElement('th');
+    heading.scope = 'row'; heading.textContent = label;
+    row.appendChild(heading);
+    row.insertCell().textContent = String(value);
+  }
+}
+closeApp.addEventListener('click', async () => {
+  if (!local || busy || closing || downloading) return;
+  closing = true;
+  syncClose();
+  const controls = [...form.querySelectorAll('input,select,button'), download];
+  const previous = controls.map(el => el.disabled);
+  controls.forEach(el => el.disabled = true);
+  try {
+    await backend.close();
+    message.textContent = 'Application closed. If this tab remains open, close it manually.';
+    closeApp.textContent = 'Application closed';
+  } catch (error) {
+    message.textContent = error.message;
+    closing = false;
+    controls.forEach((el, i) => el.disabled = previous[i]);
+    syncClose();
+  }
+});
 if (local) {
   document.title = 'TARA Samples — Local execution';
-  document.getElementById('mode-notice').textContent = 'Local execution — calculations run on this computer. Graphite is development data; no thermodynamic filtering is applied yet.';
-  document.querySelector('footer').lastChild.textContent = 'Local execution · APRENDE · ASNR · Horizon Europe';
+  document.getElementById('mode-notice').textContent = 'Prototype — not fully operational and under development. Graphite is development data; no thermodynamic filtering is applied yet.';
+  document.getElementById('application-controls').hidden = false;
+  closeApp.hidden = false;
+  document.querySelector('footer').lastChild.textContent = 'Prototype · APRENDE · ASNR · Horizon Europe';
   result.textContent = 'The validated ZIP will be available here and saved locally.';
   download.title = 'Download the validated local archive';
 }
 function startDownload() {
-  if (!readyId) return;
+  if (!readyId || closing || downloading) return;
+  downloading = true;
+  syncClose();
   download.disabled = true;
   backend.getDownload(readyId).then(url => {
     if (!url) throw new Error('The validated ZIP is not available.');
@@ -39,7 +89,9 @@ function startDownload() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }).catch(error => { message.textContent = error.message; }).finally(() => {
-    if (readyId) download.disabled = false;
+    downloading = false;
+    syncClose();
+    if (readyId && !closing) download.disabled = false;
   });
 }
 download.addEventListener('click', startDownload);
@@ -55,6 +107,7 @@ render();
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  if (busy || closing || downloading) return;
   const fields = [...form.querySelectorAll('input,select,button')];
   let request;
   try {
@@ -65,7 +118,10 @@ form.addEventListener('submit', async event => {
     message.textContent = error.message;
     return;
   }
+  busy = true;
+  syncClose();
   fields.forEach(el => el.disabled = true);
+  showSummary(null);
   readyId = null;
   download.disabled = true;
   document.getElementById('request').textContent = `Graphite · ${request.temperature_k} K · ${request.count} ${request.count===1?'sample':'samples'}`;
@@ -78,18 +134,23 @@ form.addEventListener('submit', async event => {
       render(status);
       if (status.state === 'failed') throw new Error(status.error || 'Request failed.');
       if (status.state === 'succeeded') {
-        if (local && status.download_available) { readyId = id; download.disabled = false; }
+        if (local && status.download_available) {
+          readyId = id; download.disabled = false;
+          showSummary(status.summary);
+        }
         break;
       }
       message.textContent = status.state === 'queued' ? 'Request queued.' : (local ? 'Running: ' : 'Simulating: ') + names[STAGES.indexOf(status.stage)];
       await delay(local ? 500 : 110);
     }
     message.textContent = local ? 'Local generation and validation complete.' : 'Simulation complete. All displayed stages are illustrative.';
-    result.textContent = local ? 'Your validated ENDF ZIP is ready and saved locally.' : 'Preview complete — download remains disabled because no scientific files were generated.';
+    result.textContent = local ? (summary.hidden ? 'Your validated ENDF ZIP is ready and saved locally. Summary unavailable; see manifest.json.' : 'Your validated ENDF ZIP is ready and saved locally.') : 'Preview complete — download remains disabled because no scientific files were generated.';
   } catch (error) {
     message.textContent = error.message;
     result.textContent = local ? 'No validated ZIP is available for this request. Check the launcher terminal for details.' : 'Preview unsuccessful. No scientific files were generated.';
   } finally {
+    busy = false;
+    syncClose();
     fields.forEach(el => el.disabled = false);
   }
 });

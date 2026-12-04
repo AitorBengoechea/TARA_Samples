@@ -38,7 +38,13 @@ class LocalLaunchTests(unittest.TestCase):
                 raise ValueError("ACE failed")
             update("publish_results")
             with ZipFile(directory / "endf-samples.zip", "w") as archive:
-                archive.writestr("manifest.json", json.dumps(request))
+                archive.writestr("manifest.json", json.dumps({
+                    **request, "samples": [{"sample_id": 9, "encoded_temperature_k": 293.6},
+                                            {"sample_id": 12, "encoded_temperature_k": 293.6}],
+                    "reference_library": "JEFF-4.0", "engine": "njoy",
+                    "runtime": {"tara_version": "1.1.10"}, "dataset_id": "fixture-id",
+                    "ace_validation": {"sample_id": 9},
+                }))
 
         self.requests = launch.LocalRequests(self.root, runner)
         self.server = launch.LocalServer(0, self.requests)
@@ -125,6 +131,13 @@ class LocalLaunchTests(unittest.TestCase):
         status = json.loads(self.http("GET", route)[1])
         self.assertEqual(status["state"], "succeeded")
         self.assertTrue(status["download_available"])
+        self.assertEqual(status["summary"], {
+            "material": "graphite", "material_state": "solid", "temperature_k": 293.6,
+            "encoded_temperatures_k": [293.6],
+            "sample_count": 2, "reference_library": "JEFF-4.0", "engine": "njoy",
+            "tara_version": "1.1.10", "dataset_id": "fixture-id", "ace_sample_id": 9,
+            "archive_bytes": (self.root / identifier / "endf-samples.zip").stat().st_size,
+        })
         code, data = self.http("GET", route + "/download")
         self.assertEqual(code, 200)
         self.assertEqual(data, (self.root / identifier / "endf-samples.zip").read_bytes())
@@ -146,8 +159,57 @@ class LocalLaunchTests(unittest.TestCase):
         self.assertEqual(status["state"], "failed")
         self.assertEqual(status["phase"], "ace")
         self.assertFalse(status["download_available"])
+        self.assertIsNone(status["summary"])
         self.assertEqual(self.http("GET", route + "/download")[0], 409)
         self.assertFalse((self.root / identifier / "endf-samples.zip").exists())
+
+    def test_close_rejects_unauthorized_and_active_requests(self):
+        self.assertEqual(self.http("POST", "/api/close", auth=False)[0], 403)
+        self.assertEqual(self.http("POST", "/api/close", headers={"Origin": "https://evil.example"})[0], 403)
+        identifier = self.submit()
+        self.assertEqual(self.http("POST", "/api/close")[0], 409)
+        self.assertFalse(self.requests.closing)
+        self.release.set()
+        self.requests.join()
+        self.assertEqual(self.http("POST", "/api/close")[0], 200)
+        self.thread.join(3)
+        self.assertFalse(self.thread.is_alive())
+        self.assertTrue(self.requests.closing)
+        self.assertTrue((self.root / identifier / "endf-samples.zip").is_file())
+        with self.assertRaises(launch.BusyError):
+            self.requests.submit(REQUEST)
+
+    def test_summary_uses_catalogue_material_state(self):
+        catalogue = self.root / "materials"
+        catalogue.mkdir()
+        (catalogue / "manifest.json").write_text(json.dumps({"materials": [
+            {"material_id": "fixture-liquid", "material_state": "liquid"},
+        ]}), encoding="utf-8")
+        archive = self.root / "fixture.zip"
+        with ZipFile(archive, "w") as source:
+            source.writestr("manifest.json", json.dumps({
+                "material": "fixture-liquid", "temperature_k": 300,
+                "samples": [{"encoded_temperature_k": 299.9}, {"encoded_temperature_k": 300}],
+                "reference_library": "fixture", "engine": "njoy",
+                "runtime": {"tara_version": "test"}, "dataset_id": "fixture-id",
+                "ace_validation": {"sample_id": 1},
+            }))
+        with patch.object(launch, "ROOT", self.root):
+            summary = launch.thermal_scattering_summary(archive)
+        self.assertEqual(summary["material_state"], "liquid")
+        self.assertEqual(summary["encoded_temperatures_k"], [299.9, 300])
+
+    def test_summary_failure_preserves_validated_zip(self):
+        identifier = self.submit()
+        with (patch.object(launch, "thermal_scattering_summary", side_effect=ValueError("summary unavailable")),
+              redirect_stderr(StringIO())):
+            self.release.set()
+            self.requests.join()
+        status = self.requests.status(identifier)
+        self.assertEqual(status["state"], "succeeded")
+        self.assertIsNone(status["summary"])
+        self.assertTrue(status["download_available"])
+        self.assertEqual(self.http("GET", f"/api/requests/{identifier}/download")[0], 200)
 
     def test_pipeline_wiring_and_cleanup(self):
         dataset = self.root / "graphite.h5"
@@ -260,6 +322,22 @@ class EnvironmentCheckTests(unittest.TestCase):
               redirect_stdout(StringIO())):
             launch.main()
         server.assert_not_called()
+
+    def test_owned_window_closes_after_server_stops(self):
+        with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env"]),
+              patch.object(launch, "check_environment", return_value=[]),
+              patch.object(launch, "LocalServer") as server,
+              patch.object(launch, "LocalRequests") as requests,
+              patch.object(launch.application_window, "open_application_window") as window,
+              patch.object(launch, "open_browser") as fallback,
+              redirect_stdout(StringIO())):
+            server.return_value.__enter__.return_value.origin = "http://127.0.0.1:37249"
+            launch.main()
+        window.assert_called_once_with("http://127.0.0.1:37249/")
+        server.return_value.__enter__.return_value.serve_forever.assert_called_once()
+        requests.return_value.join.assert_called_once()
+        window.return_value.close.assert_called_once()
+        fallback.assert_not_called()
 
     def test_failed_preflight_prevents_browser_and_server(self):
         with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env"]),
