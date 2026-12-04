@@ -2,7 +2,7 @@
 
 [Generate ENDF ZIP](../workflows/generate-endf.yml) runs in TARA’s public [CI runtime image](https://github.com/AitorBengoechea/TARA/pkgs/container/tara-ci), pinned by digest. The image provides Python, NJOY and its system libraries, NCrystal, endf-parserpy, and TARA’s scientific dependencies. TARA maintains the [Dockerfile](https://github.com/AitorBengoechea/TARA/blob/main/.github/ci/Dockerfile) and the image publication workflow.
 
-The selection job uses the shared runtime to read the dataset metadata. The generation and validation jobs each check out the same selected TARA commit and install it without resolving scientific dependencies. Validation uses that checkout’s neutron ENDF file for the ACE spot check. The jobs transfer the generated files as a one-day intermediate artifact explicitly marked unvalidated; only the final publication job creates the validated ZIP. Selection and validation records are passed as job outputs. Pip can fetch TARA’s build backend in its temporary build environment. The ZIP manifest records the image digest, TARA commit, and NJOY executable checksum.
+The export uses one runner and one shared runtime container. It checks out the selected TARA commit once, installs it without resolving scientific dependencies, and uses that checkout’s neutron ENDF file for the ACE spot check. Selection, generation, validation and packaging run as separate visible steps in the same job. Intermediate files stay in the shared workspace; selection and validation records pass through step outputs. Only the validated final ZIP is uploaded. Pip can fetch TARA’s build backend in its temporary build environment. The ZIP manifest records the image digest, TARA commit, and NJOY executable checksum.
 
 ## Updating the runtime
 
