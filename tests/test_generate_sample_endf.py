@@ -67,7 +67,7 @@ class GenerateSampleEndfTests(unittest.TestCase):
                 patch.object(pipeline, "_validate_ace") as validate,
             ):
                 request = ("graphite", 293.6, 10, output)
-                options = {"seed": 42, "base_endf": base, "njoy_exec": "njoy"}
+                options = {"seed": 42, "base_endf": base, "njoy_exec": "njoy", "n_jobs": 1}
                 validate.side_effect = RuntimeError("ACE conversion failed")
                 with self.assertRaisesRegex(RuntimeError, "ACE conversion failed"):
                     pipeline.generate_bundle(*request, **options)

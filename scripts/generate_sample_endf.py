@@ -15,10 +15,11 @@ from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
 
 if __package__:
-    from . import ncrystal_mf7, parallel_tasks
+    from . import ncrystal_mf7, parallel_tasks, performance
 else:
     import ncrystal_mf7
     import parallel_tasks
+    import performance
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -162,7 +163,8 @@ def _leapr_calls(data, metadata, sample_ids, temperature, work):
     template = _leapr_template(parameters)
     seen = set()
     expected = set(sample_ids)
-    for sample_id, spectrum in _reconstruct(data, metadata, sample_ids):
+    for sample_id, spectrum in performance.timed_iter(
+            "spectrum_reconstruction", _reconstruct(data, metadata, sample_ids)):
         if sample_id in seen or sample_id not in expected:
             raise ValueError(f"Unexpected or duplicate reconstructed sample ID {sample_id}.")
         path = work / f"sample_{sample_id:06d}.endf"
@@ -198,18 +200,21 @@ def _generate_raw_endf(data, metadata, sample_ids, temperature, njoy_exec, work,
     and HDF5 access remain in the parent; workers run isolated NJOY executions.
     """
     workers = parallel_tasks.worker_count(n_jobs, len(sample_ids))
-    calls = _leapr_calls(data, metadata, sample_ids, temperature, work)
+    calls = performance.timed_iter(
+        "reconstruction_and_deck_preparation", _leapr_calls(data, metadata, sample_ids, temperature, work))
     if workers == 1:
         from processing.backends.njoy_processor import NjoyProcessor
 
         njoy = NjoyProcessor(njoy_exec=njoy_exec)
         for sample_id, deck, path in calls:
-            yield _write_leapr(njoy, sample_id, deck, path)
+            with performance.measure("serial_njoy_execution"):
+                result = performance.call("njoy_generation", _write_leapr, njoy, sample_id, deck, path)
+            yield result
     else:
         yield from parallel_tasks.completed_calls(
             _execute_leapr_task,
             ((njoy_exec, sample_id, deck, path) for sample_id, deck, path in calls),
-            workers,
+            workers, stage="njoy_generation",
         )
 
 
@@ -239,27 +244,92 @@ def _validated_files(raw_files, temperature, *, n_jobs=1):
 
         validator = EndfValidator()
         for sample_id, path in raw_files.items():
-            yield sample_id, (path, _validate_endf_file(validator, sample_id, path, temperature))
+            with performance.measure("serial_endf_validation"):
+                encoded = performance.call("endf_validation", _validate_endf_file, validator, sample_id, path, temperature)
+            yield sample_id, (path, encoded)
     else:
         yield from parallel_tasks.completed_calls(
             _validate_endf_task,
             ((sample_id, path, temperature) for sample_id, path in raw_files.items()),
-            workers,
+            workers, stage="endf_validation",
         )
 
 
-def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, *, n_jobs=1):
-    """Generate and validate the selected NJOY files, retaining the serial path."""
-    if parallel_tasks.worker_count(n_jobs, len(sample_ids)) == 1:
+def _sample_batch(dataset, metadata, sample_ids, temperature, njoy_exec, work, profile):
+    """One read-only HDF5 handle per batch, opened inside its owning worker."""
+    import tables
+    from processing.backends.njoy_processor import NjoyProcessor
+    from processing.validators.endf_validator import EndfValidator
+
+    results = []
+    timings = []
+
+    def timed(stage, function, *args):
+        if not profile:
+            return function(*args)
+        result, info = performance.measured_call(function, args)
+        timings.append((stage, info))
+        return result
+
+    with tables.open_file(dataset, mode="r") as data:
+        njoy = NjoyProcessor(njoy_exec=njoy_exec)
+        validator = EndfValidator()
+        calls = iter(_leapr_calls(data, metadata, sample_ids, temperature, work))
+        while True:
+            call = timed("reconstruction_and_deck_preparation", next, calls, None)
+            if call is None:
+                if profile:
+                    timings.pop()  # Iterator exhaustion is not a sample.
+                break
+            sample_id, deck, path = call
+            timed("njoy_generation", _write_leapr, njoy, sample_id, deck, path)
+            encoded = timed("endf_validation", _validate_endf_file, validator, sample_id, path, temperature)
+            results.append((sample_id, (path, encoded)))
+    return results, timings
+
+
+def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, *, n_jobs=1, progress=None):
+    """Generate and validate the selected NJOY files in a single pool."""
+    workers = parallel_tasks.worker_count(n_jobs, len(sample_ids))
+    files = {}
+
+    def record(sample_id, result):
+        if sample_id in files or sample_id not in expected:
+            raise ValueError(f"Unexpected or duplicate generated sample ID {sample_id}.")
+        files[sample_id] = result
+        if progress is not None:
+            progress(len(files), len(sample_ids))
+
+    expected = set(sample_ids)
+    if workers == 1:
         from processing.validators.endf_validator import EndfValidator
 
         validator = EndfValidator()
-        return {sample_id: (path, _validate_endf_file(validator, sample_id, path, temperature))
-                for sample_id, path in _generate_raw_endf(
-                    data, metadata, sample_ids, temperature, njoy_exec, work)}
-    raw_files = dict(_generate_raw_endf(
-        data, metadata, sample_ids, temperature, njoy_exec, work, n_jobs=n_jobs))
-    return dict(_validated_files(raw_files, temperature, n_jobs=n_jobs))
+        for sample_id, path in performance.timed_iter(
+                "raw_generation", _generate_raw_endf(data, metadata, sample_ids, temperature, njoy_exec, work)):
+            with performance.measure("serial_endf_validation"):
+                encoded = performance.call("endf_validation", _validate_endf_file, validator, sample_id, path, temperature)
+            record(sample_id, (path, encoded))
+    else:
+        # Small contiguous batches amortize HDF5 opening/template setup while
+        # allowing dynamic scheduling. No HDF5 or scientific objects are pickled.
+        dataset = str(Path(data.filename).resolve())
+        batch_size = max(1, math.ceil(len(sample_ids) / (4 * workers)))
+        report = performance.current()
+        calls = ((dataset, metadata, sample_ids[i:i + batch_size], temperature,
+                  njoy_exec, work, report is not None)
+                 for i in range(0, len(sample_ids), batch_size))
+        with performance.measure("parallel_sample_pipeline"):
+            for results, timings in parallel_tasks.completed_calls(
+                    _sample_batch, calls, workers, stage="sample_pipeline_batch"):
+                if report is not None:
+                    for stage, info in timings:
+                        report.task(stage, info)
+                for sample_id, result in results:
+                    record(sample_id, result)
+    if set(files) != expected:
+        raise ValueError("One or more selected samples were not generated and validated.")
+    return files
 
 
 def _validate_ace(endf_path, base_endf, temperature, njoy_exec, work):
@@ -367,9 +437,11 @@ def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature
 
 
 def generate_bundle(material, temperature, count, output, *, seed, base_endf, njoy_exec,
-                    backend="njoy", sample_writer="native", elastic_mode=None, n_jobs=1):
+                    backend="njoy", sample_writer="native", elastic_mode=None, n_jobs=None):
     """Publish a new ZIP only after all ENDF files and the ACE spot check pass."""
     _check_writer(backend, sample_writer, elastic_mode)
+    if n_jobs is None:
+        n_jobs = -1 if backend == "njoy" else 1
     if backend != "njoy" and n_jobs != 1:
         raise ValueError("Parallel execution is currently supported only for NJOY.")
     workers = parallel_tasks.worker_count(n_jobs, count)
@@ -388,11 +460,13 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
         work = Path(directory)
         reference = None
         with tables.open_file(dataset, mode="r") as data:
-            metadata, dataset_id = _dataset_metadata(data, material, temperature, backend)
-            parameters_path = f"/reconstruction/{backend}/parameters_json"
-            sample_ids = _select_ids(count, metadata["n_samples"], seed)
+            with performance.measure("metadata_and_selection"):
+                metadata, dataset_id = _dataset_metadata(data, material, temperature, backend)
+                parameters_path = f"/reconstruction/{backend}/parameters_json"
+                sample_ids = _select_ids(count, metadata["n_samples"], seed)
             if backend == "njoy":
-                files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, n_jobs=n_jobs)
+                with performance.measure("generation_and_validation"):
+                    files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, n_jobs=n_jobs)
             else:
                 parameters = _read_json(data.get_node(parameters_path))
                 spectrum = _read_reference(data, metadata)
@@ -402,12 +476,17 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
                 )
         ace_id = sample_ids[0]
         ace_start = perf_counter()
-        ace_hash = _validate_ace(files[ace_id][0], base_endf, temperature, njoy_exec, work)
+        with performance.measure("ace_conversion_and_hash"):
+            ace_hash = _validate_ace(files[ace_id][0], base_endf, temperature, njoy_exec, work)
         ace_seconds = perf_counter() - ace_start
+        with performance.measure("dataset_checksum"):
+            dataset_sha256 = _sha256(dataset)
+        with performance.measure("runtime_and_base_checksum"):
+            runtime = _runtime_provenance(njoy_exec)
+            base_sha256 = _sha256(base_endf)
         manifest = _bundle_manifest(
-            material, dataset_id, _sha256(dataset), metadata, temperature, backend,
-            sample_writer, _runtime_provenance(njoy_exec), seed, sample_ids, files,
-            ace_hash, _sha256(base_endf),
+            material, dataset_id, dataset_sha256, metadata, temperature, backend,
+            sample_writer, runtime, seed, sample_ids, files, ace_hash, base_sha256,
         )
         reference_path = None
         if reference is not None:
@@ -417,7 +496,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
             manifest["ace_validation"]["elapsed_seconds"] = ace_seconds
             for record in manifest["samples"]:
                 record.update(records[record["sample_id"]])
-        _publish_zip(output, work / "samples.zip", files, manifest, reference=reference_path)
+        with performance.measure("zip_packaging"):
+            _publish_zip(output, work / "samples.zip", files, manifest, reference=reference_path)
 
 
 def main() -> None:
@@ -430,21 +510,46 @@ def main() -> None:
     parser.add_argument("--base-endf", type=Path, required=True, help="Base neutron ENDF for ACE")
     parser.add_argument("--njoy", default="njoy", help="NJOY executable name or path")
     parser.add_argument("--seed", type=int, help="Seed for sample selection")
-    parser.add_argument("--n-jobs", type=int, default=1,
-                        help="NJOY workers: 1 (default), -1 (TARA automatic), or a positive count")
+    parser.add_argument("--n-jobs", type=int,
+                        help="NJOY workers: -1 (default, TARA automatic), 1 (serial), or a positive count; NCrystal defaults to 1")
+    parser.add_argument("--profile", type=Path, help="Write an opt-in JSON performance report to a new file (NJOY only)")
     parser.add_argument("--backend", choices=("njoy", "ncrystal"), default="njoy")
     parser.add_argument("--sample-writer", choices=("native", "one_pass"), default="native")
     parser.add_argument("--elastic-mode", choices=("mixed", "greater", "scaled"),
                         help="NCrystal elastic mode (default: mixed)")
     args = parser.parse_args()
+    if args.n_jobs is None:
+        args.n_jobs = -1 if args.backend == "njoy" else 1
     seed = secrets.randbits(64) if args.seed is None else args.seed
-    try:
+
+    def run():
         generate_bundle(
             args.material, args.temperature, args.count, args.output, seed=seed,
             base_endf=args.base_endf, njoy_exec=args.njoy,
             backend=args.backend, sample_writer=args.sample_writer, elastic_mode=args.elastic_mode,
             n_jobs=args.n_jobs,
         )
+
+    try:
+        if args.profile is None:
+            run()
+        else:
+            if args.backend != "njoy":
+                raise ValueError("Performance profiling currently supports NJOY only.")
+            if args.profile.resolve() == args.output.resolve():
+                raise ValueError("The profile and ZIP must be different files.")
+            report = performance.Report(workers=parallel_tasks.worker_count(args.n_jobs, args.count),
+                request={"material": args.material, "temperature_k": args.temperature,
+                         "count": args.count, "seed": seed, "n_jobs": args.n_jobs})
+            with args.profile.open("x", encoding="utf-8") as stream:
+                try:
+                    with report.capture():
+                        run()
+                    report.write(stream)
+                except BaseException:
+                    stream.close()
+                    args.profile.unlink(missing_ok=True)
+                    raise
     except (OSError, ValueError, RuntimeError, ImportError, KeyError) as error:
         parser.exit(1, f"error: {error}\n")
 

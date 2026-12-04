@@ -18,6 +18,7 @@ test_changed_bytes_after_validation_prevent_publication (test_hosted_endf.Hosted
 test_changed_dataset_rejected_before_generation (test_hosted_endf.HostedEndfTests.test_changed_dataset_rejected_before_generation) ... ok
 test_changed_generation_record_prevents_publication (test_hosted_endf.HostedEndfTests.test_changed_generation_record_prevents_publication) ... ok
 test_changed_plan_rejected (test_hosted_endf.HostedEndfTests.test_changed_plan_rejected) ... ok
+test_combined_local_validation_reuses_checked_files_and_performs_ace (test_hosted_endf.HostedEndfTests.test_combined_local_validation_reuses_checked_files_and_performs_ace) ... ok
 test_failed_file_validation_never_reaches_ace (test_hosted_endf.HostedEndfTests.test_failed_file_validation_never_reaches_ace) ... ok
 test_job_output_round_trip (test_hosted_endf.HostedEndfTests.test_job_output_round_trip) ... ok
 test_missing_file_rejected (test_hosted_endf.HostedEndfTests.test_missing_file_rejected) ... ok
@@ -37,15 +38,16 @@ test_missing_files_and_dependency_are_reported (test_local_launch.EnvironmentChe
 test_missing_tara_api_reports_original_error (test_local_launch.EnvironmentCheckTests.test_missing_tara_api_reports_original_error) ... ok
 test_owned_window_closes_after_server_stops (test_local_launch.EnvironmentCheckTests.test_owned_window_closes_after_server_stops) ... ok
 test_ace_failure_never_enables_download (test_local_launch.LocalLaunchTests.test_ace_failure_never_enables_download) ... ok
-test_close_rejects_unauthorized_and_active_requests (test_local_launch.LocalLaunchTests.test_close_rejects_unauthorized_and_active_requests) ... Validated ZIP: /tmp/tmpn3sorfk0/bb61b9b36471e14d7462c853bd507956/endf-samples.zip
+test_close_rejects_unauthorized_and_active_requests (test_local_launch.LocalLaunchTests.test_close_rejects_unauthorized_and_active_requests) ... Validated ZIP: /tmp/tmpvm9ndxph/5930da1cc574a7b169bc63dbb1efc5b3/endf-samples.zip
 ok
+test_default_pipeline_combines_generation_and_validation (test_local_launch.LocalLaunchTests.test_default_pipeline_combines_generation_and_validation) ... ok
 test_only_local_page_and_allowlisted_assets_are_served (test_local_launch.LocalLaunchTests.test_only_local_page_and_allowlisted_assets_are_served) ... ok
 test_pipeline_wiring_and_cleanup (test_local_launch.LocalLaunchTests.test_pipeline_wiring_and_cleanup) ... ok
-test_progress_busy_and_validated_zip_retrieval (test_local_launch.LocalLaunchTests.test_progress_busy_and_validated_zip_retrieval) ... Validated ZIP: /tmp/tmpaujjdopo/ccbf104f95fb3b1f3015442588cf50b4/endf-samples.zip
-Validated ZIP: /tmp/tmpaujjdopo/ff2fa4e8087c01eda042d10890fc0062/endf-samples.zip
+test_progress_busy_and_validated_zip_retrieval (test_local_launch.LocalLaunchTests.test_progress_busy_and_validated_zip_retrieval) ... Validated ZIP: /tmp/tmpzg25o0ah/e4ab471c58eb916fcea5a459171ece18/endf-samples.zip
+Validated ZIP: /tmp/tmpzg25o0ah/bb2a602f8b3d6b4d678966e863c81ebc/endf-samples.zip
 ok
 test_reject_unauthorized_cross_origin_and_invalid_requests (test_local_launch.LocalLaunchTests.test_reject_unauthorized_cross_origin_and_invalid_requests) ... ok
-test_summary_failure_preserves_validated_zip (test_local_launch.LocalLaunchTests.test_summary_failure_preserves_validated_zip) ... Validated ZIP: /tmp/tmpp25lphob/bdcb5af16d05a73b54c8bd14c5b9f852/endf-samples.zip
+test_summary_failure_preserves_validated_zip (test_local_launch.LocalLaunchTests.test_summary_failure_preserves_validated_zip) ... Validated ZIP: /tmp/tmpf6a_ghvq/c13f474622fbc6085eab64d5aed4c986/endf-samples.zip
 ok
 test_summary_uses_catalogue_material_state (test_local_launch.LocalLaunchTests.test_summary_uses_catalogue_material_state) ... ok
 test_top_level_navigation_does_not_relax_api_security (test_local_launch.LocalLaunchTests.test_top_level_navigation_does_not_relax_api_security) ... ok
@@ -57,12 +59,22 @@ test_same_input_pairs_at_two_temperatures (test_ncrystal_mf7.NativeNCrystalWrite
 Verify stock NCrystal and one_pass on held-out published spectra. ... skipped 'Native MF7 validation is opt-in'
 test_generation_failure_propagates_from_child (test_parallel_endf.ParallelExportTests.test_generation_failure_propagates_from_child) ... ok
 test_parallel_validation_progress_and_ace_use_selected_order (test_parallel_endf.ParallelExportTests.test_parallel_validation_progress_and_ace_use_selected_order) ... ok
+test_profile_counts_generation_and_validation_tasks (test_parallel_endf.ParallelExportTests.test_profile_counts_generation_and_validation_tasks) ... ok
 test_serial_and_parallel_files_and_validation_match (test_parallel_endf.ParallelExportTests.test_serial_and_parallel_files_and_validation_match) ... ok
+test_unified_pool_propagates_failed_validation (test_parallel_endf.ParallelExportTests.test_unified_pool_propagates_failed_validation) ... ok
+test_unified_pool_reconstructs_and_validates_actual_hdf5_rows (test_parallel_endf.ParallelExportTests.test_unified_pool_reconstructs_and_validates_actual_hdf5_rows) ... ok
 test_validation_failure_blocks_ace (test_parallel_endf.ParallelExportTests.test_validation_failure_blocks_ace) ... ok
 test_bounded_lazy_submission (test_parallel_endf.ParallelTaskTests.test_bounded_lazy_submission) ... ok
 test_real_child_processes (test_parallel_endf.ParallelTaskTests.test_real_child_processes) ... ok
 test_worker_count_respects_tara_and_task_count (test_parallel_endf.ParallelTaskTests.test_worker_count_respects_tara_and_task_count) ... ok
 test_worker_failure_propagates (test_parallel_endf.ParallelTaskTests.test_worker_failure_propagates) ... ok
+test_compression_irrelevant_and_differences_detected (test_performance.BundleComparisonTests.test_compression_irrelevant_and_differences_detected) ... ok
+test_unexpected_member_rejected (test_performance.BundleComparisonTests.test_unexpected_member_rejected) ... ok
+test_cli_default_njoy_is_automatic_and_ncrystal_stays_serial (test_performance.PerformanceTests.test_cli_default_njoy_is_automatic_and_ncrystal_stays_serial) ... ok
+test_cli_profile_is_exclusive_and_removed_on_failed_export (test_performance.PerformanceTests.test_cli_profile_is_exclusive_and_removed_on_failed_export) ... ok
+test_failed_scope_clears_active_report (test_performance.PerformanceTests.test_failed_scope_clears_active_report) ... ok
+test_scoped_report_and_spawned_task_counts (test_performance.PerformanceTests.test_scoped_report_and_spawned_task_counts) ... ok
+test_tree_rss_excludes_unrelated_processes (test_performance.PerformanceTests.test_tree_rss_excludes_unrelated_processes) ... ok
 test_active_environment_bypasses_managed_installation (test_setup_local.ManagedLauncherTests.test_active_environment_bypasses_managed_installation) ... ok
 test_explicit_base_file_required (test_setup_local.ManagedLauncherTests.test_explicit_base_file_required) ... ok
 test_managed_njoy_and_explicit_override (test_setup_local.ManagedLauncherTests.test_managed_njoy_and_explicit_override) ... ok
@@ -82,6 +94,6 @@ test_dynamic_values_cannot_break_markdown (test_write_endf_summary.EndfSummaryTe
 test_summary_uses_manifest_and_catalogue (test_write_endf_summary.EndfSummaryTests.test_summary_uses_manifest_and_catalogue) ... ok
 
 ----------------------------------------------------------------------
-Ran 76 tests in 1.359s
+Ran 88 tests in 2.979s
 
 OK (skipped=1)

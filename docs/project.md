@@ -183,36 +183,76 @@ Use a new ZIP filename and adjust the base file path to your own evaluation.
 The seed reproduces sample selection; omit it for a fresh draw. With an
 existing compatible environment, use its Python and NJOY executable instead.
 
-### Experimental parallel NJOY processing
+### Parallel NJOY processing
 
-The default remains sequential while native performance and numerical
-compatibility are being qualified. To test independent NJOY generation and
-per-file validation concurrently, add `--n-jobs 2` (or another positive worker
-count) to the CLI or local launcher. `--n-jobs -1` uses TARA's default CPU
-allocation, capped by the number of requested samples. `--n-jobs 1` retains
-the sequential path. The current GitHub Actions workflow remains sequential,
-and the optional NCrystal backend is not changed by this development.
+Local NJOY CLI exports and the local launcher default to `--n-jobs -1`,
+TARA's automatic CPU allocation capped by the number of requested samples.
+Use `--n-jobs 1` for the sequential reference or a positive integer to override
+allocation. The optional NCrystal backend and the staged GitHub Actions workflow
+remain sequential by default.
 
-The exporter uses TARA's `parallel_execution.resolve_n_jobs()` and
-`create_executor()` APIs. Only prepared LEAPR deck text, file paths and sample
-identifiers are dispatched to the generation workers; the parent process owns
-all HDF5 reads, reconstruction and deck preparation. TARA provides the isolated
-NJOY workspaces. File validation uses separate worker calls after generation.
-The final native ACE check remains mandatory on the first selected ID, followed
-by packaging. Completed files drive the graphical percentage; sample IDs and
-manifest order do not depend on execution order. At most one unfinished task per
-worker is submitted. Errors propagate before ZIP publication, and running
-workers finish before temporary workspaces are removed.
+The local NJOY exporter uses TARA's `parallel_execution.resolve_n_jobs()` and
+`create_executor()` APIs. Each worker opens an independent read-only HDF5
+handle for a small batch of selected IDs. Reconstruction, LEAPR preparation,
+NJOY execution and MF 7 / MT 4 and temperature validation all run inside the
+same worker; no scientific objects or open HDF5 handles cross process boundaries.
+Small batches amortize opening and setup overhead and permit dynamic scheduling.
+The parent retains deterministic selection, the ordered manifest, checksum
+checks, the mandatory ACE check on the first selected ID and ZIP publication.
+The local interface reports generation and file validation together, then the
+ACE check. No incomplete or failed ZIP is published.
 
-Worker allocation respects TARA's CPU policy, not a measured memory budget.
-Begin with a small explicit worker count and monitor memory; automatic sizing
-must be qualified before becoming the default. TARA's thread defaults respect
-explicit user/scheduler settings. For controlled comparisons use the same
-runtime, inputs and thread settings, with no competing benchmark processes.
-For example, after the sequential benchmark finishes, run the same request
-with a different output filename and add `--n-jobs 2` or `--n-jobs -1`.
-Compare the selected IDs, provenance, encoded temperatures and the bytes of
-individual ENDF members, not the compressed ZIP archive itself. Differences
-must be investigated before claiming native numerical equivalence.
+Automatic allocation is our prototype standard, not a memory-aware policy or
+a guarantee of optimal performance on every computer. On the prototype laptop,
+six workers were fastest in the initial profiled runs; use `--n-jobs 6` for
+an explicit comparison. The unified pipeline requires fresh native equivalence
+and performance qualification. Use identical input, runtime, seed and thread
+settings, with no competing benchmarks. Compare individual ENDF members and
+provenance rather than the compressed archive itself.
+
+### Performance profiling and exact-output comparison
+
+Use `--profile PATH` on the NJOY export CLI to record a JSON sidecar after
+successful export. Both the profile and ZIP must be new paths. Profiling is
+opt-in and is not included in the ZIP or the GUI. Compare worker counts with
+identical seeds, inputs and runtime, without running benchmarks concurrently:
+
+```bash
+mkdir -p output/profile
+for jobs in 1 2 4 -1; do
+  .tara-local/venv/bin/python scripts/generate_sample_endf.py graphite 293.6 100 \
+    "output/profile/jobs_${jobs}.zip" --seed 42 --n-jobs "$jobs" \
+    --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff \
+    --njoy "$PWD/.tara-local/njoy-build/njoy" \
+    --profile "output/profile/jobs_${jobs}.json" || break
+done
+```
+
+Stage timings are inclusive; do not add them together. In the unified pool,
+`parallel_sample_pipeline` measures the complete parallel wall time. Individual
+reconstruction/deck, NJOY and validation timings are in `worker_tasks_by_pid`
+and overlap across workers. Worker task statistics are aggregated by PID and
+include process CPU time and, where
+supported, CPU time of waited-for children such as NJOY. Worker wall times
+may overlap. The Linux/WSL process-tree RSS sampler includes parent and
+observed descendants; shared pages may be counted multiple times and short
+peaks may be missed. These are diagnostic measurements, not exact aggregate
+physical-memory or CPU-utilization measurements. Timing excludes Python
+startup and report serialization. Profiling introduces some overhead.
+
+Compare the existing benchmark archives without regenerating them:
+
+```bash
+python scripts/compare_endf_bundles.py \
+  output/benchmark_sequential/graphite_100.zip \
+  output/benchmark_parallel/graphite_100.zip
+```
+
+This checks native NJOY sample IDs, order, manifest provenance (including the
+ACE digest), encoded temperatures and SHA-256 of the decompressed ENDF
+members. ZIP compression and timestamps do not enter the comparison.
+Exit 0 means exact agreement, 1 means differences, and 2 means invalid input.
+A difference requires investigation; it is not by itself proof of a numerical
+physics discrepancy. The comparison does not replace native validation.
 
 [Acknowledgments and funding](../README.md#acknowledgments-and-funding)

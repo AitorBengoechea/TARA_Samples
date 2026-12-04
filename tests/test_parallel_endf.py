@@ -1,6 +1,7 @@
 """Exercise bounded scheduling and the NJOY stage contract without native TARA."""
 
 import io
+import json
 import multiprocessing
 import os
 import sys
@@ -12,7 +13,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from scripts import generate_sample_endf as export, hosted_endf, parallel_tasks
+from scripts import generate_sample_endf as export, hosted_endf, parallel_tasks, performance
+
+# Load C-extension dependencies before any sys.modules fixture snapshots;
+# re-importing PyTables after a mock restores sys.modules can break Col identity.
+try:
+    import numpy as np
+    import tables
+except ImportError:
+    tables = None
 
 
 def _pid_and_value(value):
@@ -134,6 +143,109 @@ class ParallelExportTests(unittest.TestCase):
         actual = dict(export._validated_files(parallel, 293.6, n_jobs=2))
         self.assertEqual({i: item[1] for i, item in actual.items()},
                          {i: item[1] for i, item in expected.items()})
+
+    def test_profile_counts_generation_and_validation_tasks(self):
+        ids = [2, 9, 17, 100]
+        for workers in (1, 2):
+            report = performance.Report(workers=workers, request={})
+            with report.capture():
+                raw = self._raw(ids, self.root / f"profile-{workers}", workers)
+                checked = dict(export._validated_files(raw, 293.6, n_jobs=workers))
+            self.assertEqual(set(checked), set(ids))
+            for stage in ("njoy_generation", "endf_validation"):
+                self.assertEqual(sum(v["tasks"] for v in report.tasks[stage].values()), len(ids))
+            self.assertIn("reconstruction_and_deck_preparation", report.stages)
+
+    def _dataset_fixture(self):
+        """Use actual HDF5 reads and importable synthetic TARA scientific APIs."""
+        if tables is None:
+            self.skipTest("PyTables and NumPy required for HDF5 multiprocessing fixture")
+        packages = ("core", "core/data", "core/sampler", "input_output", "input_output/leapr",
+                    "processing/deck_builders")
+        for name in packages:
+            path = self.root / name
+            path.mkdir(parents=True, exist_ok=True)
+            (path / "__init__.py").touch()
+        modules = {
+            "core/config.py": "class TaraConfig:\n    def __init__(self, **kw): pass\n",
+            "core/data/input_pdos.py": "class PhononSpectra:\n    @staticmethod\n    def from_standardized(*a, **kw): return 1\n",
+            "core/sampler/concrete_samplers.py": "class TaraSampler:\n    def __init__(self, **kw): pass\n    def reconstruct_sample(self, **kw): return int(kw['spatial_multipliers'][0])\n",
+            "input_output/leapr/core.py": "class LeaprFile:\n    def __init__(self, *a): pass\n",
+            "input_output/leapr/workflows.py": "def serialize_leapr_spectrum(template, spectrum, **kw): return 'invalid' if spectrum == 99 else f'deck-{spectrum}'\n",
+            "processing/deck_builders/leapr_builder.py": "def build_leapr_deck_from_module(module): return module\n",
+        }
+        for name, source in modules.items():
+            (self.root / name).write_text(source, encoding="utf-8")
+        for name in list(sys.modules):
+            if name.split('.')[0] in ('core', 'input_output'):
+                del sys.modules[name]
+        dataset = self.root / "fixture.h5"
+        metadata = {"auto_normalize_reference": True}
+        with tables.open_file(dataset, 'w') as data:
+            def json_node(group, name, value):
+                data.create_array(group, name, np.frombuffer(json.dumps(value).encode(), dtype=np.uint8))
+            ref = data.create_group('/', 'reference')
+            ref._v_attrs.sample_id = 0
+            ref._v_attrs.original_starts_at_zero = True
+            data.create_array(ref, 'energy_ev', [0., 1.])
+            data.create_array(ref, 'density_per_ev', [0., 1.])
+            recon = data.create_group('/', 'reconstruction')
+            njoy = data.create_group(recon, 'njoy')
+            params = {key: None for key in ('module_call_line', 'file_units_line', 'title', 'run_control_params',
+                'material_info', 'principal_scatterer', 'secondary_scatterer', 'grid_params', 'alpha_grid',
+                'beta_grid', 'stop_card_found')}
+            params['temperature_block'] = {'nd': 0, 'ni': 2, 'delta': 1.}
+            json_node(njoy, 'parameters_json', params)
+            data.create_table('/', 'case_index', obj=np.array([(1, 1, 6), (2, 6, 11)], dtype=[
+                ('case_id', 'i4'), ('first_sample_id', 'i4'), ('stop_sample_id', 'i4')]))
+            samples = data.create_group('/', 'samples')
+            for case_id, first in ((1, 1), (2, 6)):
+                case = data.create_group(samples, f'case_{case_id:06d}')
+                case._v_attrs.evaluation_mode = 'fixture'
+                json_node(case, 'config_json', {})
+                json_node(case, 'generation_json', {'amplitude_method': 'fixture', 'spatial_method': 'fixture'})
+                block = data.create_group(case, 'block_000001')
+                block._v_attrs.first_sample_id = first
+                block._v_attrs.stop_sample_id = first + 5
+                data.create_array(block, 'boundaries_ev', [0., 1.])
+                data.create_array(block, 'sample_id', list(range(first, first + 5)))
+                data.create_array(block, 'spatial_multipliers', [[i] for i in range(first, first + 5)])
+        return dataset, metadata
+
+    def test_unified_pool_reconstructs_and_validates_actual_hdf5_rows(self):
+        dataset, metadata = self._dataset_fixture()
+        import tables
+        ids = [1, 2, 3, 4, 5, 6, 7, 9, 10]
+        serial, parallel = self.root / 'serial', self.root / 'parallel'
+        serial.mkdir(); parallel.mkdir()
+        updates = []
+        report = performance.Report(workers=2, request={})
+        with tables.open_file(dataset, 'r') as data:
+            expected = export._generate_endf(data, metadata, ids, 293.6, 'fake', serial, n_jobs=1)
+            with report.capture():
+                actual = export._generate_endf(data, metadata, ids, 293.6, 'fake', parallel,
+                    n_jobs=-1, progress=lambda done, total: updates.append((done, total)))
+        self.assertEqual(set(actual), set(ids))
+        for i in ids:
+            self.assertEqual(expected[i][0].read_bytes(), actual[i][0].read_bytes())
+            self.assertEqual(expected[i][1], actual[i][1])
+        self.assertEqual(updates, [(i, len(ids)) for i in range(1, len(ids) + 1)])
+        self.assertIn('parallel_sample_pipeline', report.stages)
+        for stage in ('reconstruction_and_deck_preparation', 'njoy_generation', 'endf_validation'):
+            self.assertEqual(sum(v['tasks'] for v in report.tasks[stage].values()), len(ids))
+            self.assertNotIn(str(os.getpid()), report.tasks[stage])
+        self.assertEqual(set(report.tasks['njoy_generation']), set(report.tasks['endf_validation']))
+
+    def test_unified_pool_propagates_failed_validation(self):
+        dataset, metadata = self._dataset_fixture()
+        import tables
+        with tables.open_file(dataset, 'a') as data:
+            data.root.samples.case_000001.block_000001.spatial_multipliers[1] = [99]
+        work = self.root / 'invalid-unified'
+        work.mkdir()
+        with tables.open_file(dataset, 'r') as data:
+            with self.assertRaisesRegex(ValueError, 'failed MF 7'):
+                export._generate_endf(data, metadata, [1, 2, 6], 293.6, 'fake', work, n_jobs=2)
 
     def test_generation_failure_propagates_from_child(self):
         with self.assertRaisesRegex(RuntimeError, "NJOY failed"):

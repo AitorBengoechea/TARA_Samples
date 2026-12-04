@@ -2,6 +2,11 @@
 
 from concurrent.futures import FIRST_COMPLETED, wait
 
+if __package__:
+    from . import performance
+else:
+    import performance
+
 
 def worker_count(n_jobs, count):
     """Resolve a worker request, capped by the number of independent tasks."""
@@ -16,16 +21,22 @@ def worker_count(n_jobs, count):
     return min(count, resolve_n_jobs(n_jobs))
 
 
-def completed_calls(worker, calls, workers):
+def completed_calls(worker, calls, workers, *, stage="tasks"):
     """Yield completed results without transferring open HDF5 objects.
 
     At most one submitted call per worker is retained. The producer and all
     progress callbacks stay in the parent; failures propagate to the caller.
     TARA supplies the safe process context and CPU allocation policy.
     """
+    report = performance.current()
     if workers == 1:
         for args in calls:
-            yield worker(*args)
+            if report is None:
+                yield worker(*args)
+            else:
+                result, info = performance.measured_call(worker, args)
+                report.task(stage, info)
+                yield result
         return
     from parallel_execution import create_executor
 
@@ -36,7 +47,8 @@ def completed_calls(worker, calls, workers):
         def submit_one():
             args = next(calls, None)
             if args is not None:
-                pending.add(executor.submit(worker, *args))
+                pending.add(executor.submit(worker, *args) if report is None else
+                            executor.submit(performance.measured_call, worker, args))
 
         try:
             for _ in range(workers):
@@ -46,6 +58,9 @@ def completed_calls(worker, calls, workers):
                 # Resolve every completed result before admitting further work.
                 results = [future.result() for future in done]
                 for result in results:
+                    if report is not None:
+                        result, info = result
+                        report.task(stage, info)
                     submit_one()
                     yield result
         finally:

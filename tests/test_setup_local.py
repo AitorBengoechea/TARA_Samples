@@ -132,7 +132,7 @@ class ManagedLauncherTests(unittest.TestCase):
         python = Path("/managed/venv/bin/python")
         njoy = Path("/managed/njoy-build/njoy")
         for extra, expected in (([], str(njoy)), (["--njoy", "custom-njoy"], "custom-njoy")):
-            with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", "base.endf", "--check", *extra]),
+            with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", "base.endf", "--check", "--n-jobs", "1", *extra]),
                   patch.object(launch.sys, "prefix", str(python.parent.parent)),
                   patch.object(setup, "installed_runtime", return_value=(python, njoy)),
                   patch.object(launch, "check_environment", return_value=[]) as check,
@@ -151,7 +151,7 @@ class ManagedLauncherTests(unittest.TestCase):
         self.assertIn("--base-endf", stderr.getvalue())
 
     def test_active_environment_bypasses_managed_installation(self):
-        with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", "base.endf", "--check", "--active-env"]),
+        with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", "base.endf", "--check", "--active-env", "--n-jobs", "1"]),
               patch.object(setup, "installed_runtime") as managed,
               patch.object(launch, "check_environment", return_value=[]) as check,
               patch.object(launch, "version", return_value="1.1.10"), redirect_stdout(StringIO())):

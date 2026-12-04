@@ -243,12 +243,32 @@ class LocalLaunchTests(unittest.TestCase):
               patch.object(launch.pipeline, "generate", side_effect=generate),
               patch.object(launch.pipeline, "validate", side_effect=validate),
               patch.object(launch.pipeline, "publish", side_effect=publish)):
-            launch.run_pipeline(REQUEST, output, lambda *args: updates.append(args), base_endf=base, njoy_exec="njoy")
+            launch.run_pipeline(REQUEST, output, lambda *args: updates.append(args), base_endf=base, njoy_exec="njoy", n_jobs=1)
         self.assertEqual(select.call_args.args[:3], ("graphite", 293.6, 2))
         self.assertEqual(updates, [("validate_request",), ("filter_dataset",), ("generate_endf", 0),
                                    ("generate_endf", 0, None), ("generate_endf", 100, None),
                                    ("validate_endf", 0), ("validate_endf", 100, "ace"), ("publish_results",)])
         self.assertEqual([p.name for p in output.iterdir()], ["endf-samples.zip"])
+
+    def test_default_pipeline_combines_generation_and_validation(self):
+        dataset = self.root / "graphite.h5"
+        dataset.touch()
+        base = self.root / "base.endf"
+        base.touch()
+        plan = {"sample_ids": [1, 2]}
+        checked = {1: (Path("sample_000001.endf"), 293.6)}
+        updates = []
+        with (patch.object(launch.pipeline.export, "_dataset_path", return_value=dataset),
+              patch.object(launch.pipeline, "select", return_value=plan),
+              patch.object(launch.pipeline, "generate", return_value=checked) as generate,
+              patch.object(launch.pipeline, "validate", return_value={}) as validate,
+              patch.object(launch.pipeline, "publish")):
+            launch.run_pipeline(REQUEST, self.root, lambda *args: updates.append(args),
+                                base_endf=base, njoy_exec="njoy")
+        self.assertEqual(generate.call_args.kwargs['n_jobs'], -1)
+        self.assertTrue(generate.call_args.kwargs['combine_validation'])
+        self.assertIs(validate.call_args.kwargs['checked'], checked)
+        self.assertEqual(validate.call_args.kwargs['n_jobs'], -1)
 
 
 class EnvironmentCheckTests(unittest.TestCase):
@@ -316,7 +336,7 @@ class EnvironmentCheckTests(unittest.TestCase):
         self.assertTrue(any("invalid HDF5" in error for error in errors))
 
     def test_check_mode_does_not_start_server(self):
-        with (patch.object(launch.sys, "argv", ["launch.py", "--check", "--base-endf", str(self.base), "--active-env"]),
+        with (patch.object(launch.sys, "argv", ["launch.py", "--check", "--base-endf", str(self.base), "--active-env", "--n-jobs", "1"]),
               patch.object(launch, "check_environment", return_value=[]),
               patch.object(launch, "LocalServer") as server,
               redirect_stdout(StringIO())):
@@ -324,7 +344,7 @@ class EnvironmentCheckTests(unittest.TestCase):
         server.assert_not_called()
 
     def test_owned_window_closes_after_server_stops(self):
-        with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env"]),
+        with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env", "--n-jobs", "1"]),
               patch.object(launch, "check_environment", return_value=[]),
               patch.object(launch, "LocalServer") as server,
               patch.object(launch, "LocalRequests") as requests,
@@ -340,7 +360,7 @@ class EnvironmentCheckTests(unittest.TestCase):
         fallback.assert_not_called()
 
     def test_failed_preflight_prevents_browser_and_server(self):
-        with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env"]),
+        with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env", "--n-jobs", "1"]),
               patch.object(launch, "check_environment", return_value=["Missing TARA"]),
               patch.object(launch, "LocalServer") as server,
               patch.object(launch, "open_browser") as browser,

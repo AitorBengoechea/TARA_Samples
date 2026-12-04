@@ -91,11 +91,40 @@ class HostedEndfTests(unittest.TestCase):
         with (patch.object(export, "_generate_endf", side_effect=local_endf),
               patch.object(export, "_validate_ace", return_value="ace-digest")):
             export.generate_bundle("graphite", 293.6, 4, local, seed=42,
-                                   base_endf=self.base, njoy_exec="njoy")
+                                   base_endf=self.base, njoy_exec="njoy", n_jobs=1)
         with ZipFile(output) as actual, ZipFile(local) as expected:
             self.assertEqual(actual.namelist(), expected.namelist())
             for name in expected.namelist():
                 self.assertEqual(actual.read(name), expected.read(name))
+
+    def test_combined_local_validation_reuses_checked_files_and_performs_ace(self):
+        def combined(_data, _metadata, ids, temperature, _njoy, work, *, n_jobs, progress):
+            self.assertEqual(n_jobs, -1)
+            result = {}
+            for i in reversed(ids):
+                path = work / f"sample_{i:06d}.endf"
+                path.write_bytes(f"fixture-{i}".encode())
+                result[i] = (path, temperature)
+                progress(len(result), len(ids))
+            return result
+
+        with (patch.object(export.parallel_tasks, "worker_count", return_value=2),
+              patch.object(export, "_generate_endf", side_effect=combined),
+              patch.object(export, "_validated_files") as duplicate_validation,
+              patch.object(export, "_validate_ace", return_value="ace-digest") as ace,
+              redirect_stdout(io.StringIO())):
+            checked = hosted.generate(self.plan, self.work, n_jobs=-1, combine_validation=True)
+            receipt = hosted.validate(self.plan, self.work, self.base, n_jobs=-1, checked=checked)
+            duplicate_validation.assert_not_called()
+            ace.assert_called_once()
+            self.assertEqual(ace.call_args.args[0], checked[self.plan['sample_ids'][0]][0])
+            output = self.root / "combined.zip"
+            hosted.publish(self.plan, self.work, receipt, output)
+            self.assertTrue(output.is_file())
+            # Changed bytes after in-process validation still fail the staged checksum check.
+            checked[self.plan['sample_ids'][0]][0].write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                hosted.validate(self.plan, self.work, self.base, n_jobs=-1, checked=checked)
 
     def test_progress_callbacks_follow_completed_files_and_ace(self):
         generation, validation = [], []

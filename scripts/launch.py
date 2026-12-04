@@ -135,7 +135,7 @@ def check_environment(base_endf, njoy_exec):
     return errors
 
 
-def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=1):
+def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=-1):
     """Run the existing staged NJOY pipeline in a single local workspace."""
     update(STAGES[0])
     request = validate_request(request)
@@ -149,10 +149,18 @@ def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=1):
     with TemporaryDirectory(dir=directory) as temporary:
         work = Path(temporary) / "generated"
         update(STAGES[2], 0)
-        pipeline.generate(plan, work, njoy_exec, n_jobs=n_jobs, progress=lambda p, phase: update(STAGES[2], p, phase))
-        update(STAGES[3], 0)
-        receipt = pipeline.validate(plan, work, base_endf, njoy_exec, n_jobs=n_jobs,
-                                    progress=lambda p, phase: update(STAGES[3], p, phase))
+        if n_jobs == 1:
+            pipeline.generate(plan, work, njoy_exec, n_jobs=n_jobs,
+                              progress=lambda p, phase: update(STAGES[2], p, phase))
+            update(STAGES[3], 0)
+            receipt = pipeline.validate(plan, work, base_endf, njoy_exec, n_jobs=n_jobs,
+                                        progress=lambda p, phase: update(STAGES[3], p, phase))
+        else:
+            checked = pipeline.generate(plan, work, njoy_exec, n_jobs=n_jobs, combine_validation=True,
+                                        progress=lambda p, phase: update(STAGES[2], p, "file_validation"))
+            update(STAGES[3], 0)
+            receipt = pipeline.validate(plan, work, base_endf, njoy_exec, n_jobs=n_jobs, checked=checked,
+                                        progress=lambda p, phase: update(STAGES[3], p, phase))
         update(STAGES[4])
         pipeline.publish(plan, work, receipt, directory / "endf-samples.zip")
 
@@ -419,8 +427,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-endf", type=Path, required=True,
                         help="Base neutron ENDF file for the mandatory ACE check")
-    parser.add_argument("--n-jobs", type=int, default=1,
-                        help="NJOY workers: 1 (default), -1 (TARA automatic), or a positive count")
+    parser.add_argument("--n-jobs", type=int, default=-1,
+                        help="NJOY workers: -1 (default, TARA automatic), 1 (serial), or a positive count")
     parser.add_argument("--njoy", help="Override the NJOY executable name or path")
     parser.add_argument("--active-env", action="store_true",
                         help="Use the current Python environment instead of the managed runtime")
