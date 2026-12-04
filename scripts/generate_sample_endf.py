@@ -152,21 +152,18 @@ def _leapr_template(parameters):
     return template
 
 
-def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work):
-    """Generate and validate one single-temperature MF 7 file per selected sample."""
+def _generate_raw_endf(data, metadata, sample_ids, temperature, njoy_exec, work):
+    """Yield generated NJOY files before the independent distribution checks."""
     from input_output.leapr.workflows import serialize_leapr_spectrum
     from processing.backends.njoy_processor import NjoyProcessor
     from processing.deck_builders.leapr_builder import build_leapr_deck_from_module
-    from processing.validators.endf_validator import EndfValidator
-    from processing.validators.tsl_temperature import read_tsl_temperatures
 
     parameters = _read_json(data.root.reconstruction.njoy.parameters_json)
     template = _leapr_template(parameters)
     njoy = NjoyProcessor(njoy_exec=njoy_exec)
-    validator = EndfValidator()
-    files = {}
+    seen = set()
     for sample_id, spectrum in _reconstruct(data, metadata, sample_ids):
-        if sample_id in files:
+        if sample_id in seen:
             raise ValueError(f"Sample ID {sample_id} occurs in multiple topology blocks.")
         path = work / f"sample_{sample_id:06d}.endf"
         module = serialize_leapr_spectrum(
@@ -174,14 +171,33 @@ def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work):
             material_state="solid",
         )
         njoy.execute_leapr(build_leapr_deck_from_module(module), str(path))
-        if not validator.validate_sab_tape(str(path)):
-            raise ValueError(f"Sample {sample_id} failed MF 7 / MT 4 validation.")
-        validator.validate_tsl_temperature(str(path), temperature, sample_id=str(sample_id))
-        encoded, = read_tsl_temperatures(path)
-        files[sample_id] = (path, encoded)
-    if files.keys() != set(sample_ids):
+        if not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f"No ENDF output for sample {sample_id}.")
+        seen.add(sample_id)
+        yield sample_id, path
+    if seen != set(sample_ids):
         raise ValueError("One or more selected sample IDs are missing from the dataset.")
-    return files
+
+
+def _validate_endf_file(validator, sample_id, path, temperature):
+    """Return the encoded temperature after the existing MF7 and temperature checks."""
+    from processing.validators.tsl_temperature import read_tsl_temperatures
+
+    if not validator.validate_sab_tape(str(path)):
+        raise ValueError(f"Sample {sample_id} failed MF 7 / MT 4 validation.")
+    validator.validate_tsl_temperature(str(path), temperature, sample_id=str(sample_id))
+    encoded, = read_tsl_temperatures(path)
+    return encoded
+
+
+def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work):
+    """Generate and validate each file in turn for the existing local CLI."""
+    from processing.validators.endf_validator import EndfValidator
+
+    validator = EndfValidator()
+    return {sample_id: (path, _validate_endf_file(validator, sample_id, path, temperature))
+            for sample_id, path in _generate_raw_endf(
+                data, metadata, sample_ids, temperature, njoy_exec, work)}
 
 
 def _validate_ace(endf_path, base_endf, temperature, njoy_exec, work):
@@ -246,6 +262,48 @@ def _check_writer(backend, writer, elastic_mode):
         raise ValueError("NCrystal elastic mode must be mixed, greater, or scaled.")
 
 
+def _dataset_metadata(data, material, temperature, backend):
+    """Check the schema, material, temperature and backend metadata."""
+    attrs = data.root._v_attrs
+    if attrs.schema_version != 6:
+        raise ValueError(f"Unsupported HDF5 schema version: {attrs.schema_version}.")
+    metadata = json.loads(attrs.metadata_json)
+    if metadata["material"] != material:
+        raise ValueError("The dataset material differs from the catalogue.")
+    _validate_temperature(metadata, temperature)
+    parameters_path = f"/reconstruction/{backend}/parameters_json"
+    if parameters_path not in data:
+        raise ValueError(f"The dataset has no {backend.upper()} reconstruction parameters.")
+    return metadata, str(attrs.dataset_id)
+
+
+def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature,
+                     backend, sample_writer, runtime, seed, sample_ids, files,
+                     ace_hash, base_endf_sha256):
+    """Construct the common local and hosted provenance manifest."""
+    return {
+        "material": material,
+        "dataset_id": dataset_id,
+        "dataset_sha256": dataset_sha256,
+        "reference_library": metadata["nuclear_data_library"],
+        "engine_source": metadata.get("sources", {}).get(
+            ".leapr" if backend == "njoy" else ".ncmat"
+        ),
+        "temperature_k": temperature,
+        "engine": backend,
+        "runtime": runtime,
+        "selection_seed": seed,
+        "samples": [
+            {"sample_id": sample_id, "file": files[sample_id][0].name,
+             "backend": backend, "writer": sample_writer, "role": "stochastic",
+             "encoded_temperature_k": files[sample_id][1]}
+            for sample_id in sample_ids
+        ],
+        "ace_validation": {"sample_id": sample_ids[0], "ace_sha256": ace_hash,
+                           "base_endf_sha256": base_endf_sha256},
+    }
+
+
 def generate_bundle(material, temperature, count, output, *, seed, base_endf, njoy_exec,
                     backend="njoy", sample_writer="native", elastic_mode=None):
     """Publish a new ZIP only after all ENDF files and the ACE spot check pass."""
@@ -263,16 +321,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
         work = Path(directory)
         reference = None
         with tables.open_file(dataset, mode="r") as data:
-            attrs = data.root._v_attrs
-            if attrs.schema_version != 6:
-                raise ValueError(f"Unsupported HDF5 schema version: {attrs.schema_version}.")
-            metadata = json.loads(attrs.metadata_json)
-            if metadata["material"] != material:
-                raise ValueError("The dataset material differs from the catalogue.")
-            _validate_temperature(metadata, temperature)
+            metadata, dataset_id = _dataset_metadata(data, material, temperature, backend)
             parameters_path = f"/reconstruction/{backend}/parameters_json"
-            if parameters_path not in data:
-                raise ValueError(f"The dataset has no {backend.upper()} reconstruction parameters.")
             sample_ids = _select_ids(count, metadata["n_samples"], seed)
             if backend == "njoy":
                 files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work)
@@ -283,32 +333,15 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
                     parameters, spectrum, _reconstruct(data, metadata, sample_ids, reference=spectrum),
                     sample_ids, temperature, work, sample_writer, elastic_mode or "mixed",
                 )
-            dataset_id = str(attrs.dataset_id)
         ace_id = sample_ids[0]
         ace_start = perf_counter()
         ace_hash = _validate_ace(files[ace_id][0], base_endf, temperature, njoy_exec, work)
         ace_seconds = perf_counter() - ace_start
-        manifest = {
-            "material": material,
-            "dataset_id": dataset_id,
-            "dataset_sha256": _sha256(dataset),
-            "reference_library": metadata["nuclear_data_library"],
-            "engine_source": metadata.get("sources", {}).get(
-                ".leapr" if backend == "njoy" else ".ncmat"
-            ),
-            "temperature_k": temperature,
-            "engine": backend,
-            "runtime": _runtime_provenance(njoy_exec),
-            "selection_seed": seed,
-            "samples": [
-                {"sample_id": sample_id, "file": files[sample_id][0].name,
-                 "backend": backend, "writer": sample_writer, "role": "stochastic",
-                 "encoded_temperature_k": files[sample_id][1]}
-                for sample_id in sample_ids
-            ],
-            "ace_validation": {"sample_id": ace_id, "ace_sha256": ace_hash,
-                               "base_endf_sha256": _sha256(base_endf)},
-        }
+        manifest = _bundle_manifest(
+            material, dataset_id, _sha256(dataset), metadata, temperature, backend,
+            sample_writer, _runtime_provenance(njoy_exec), seed, sample_ids, files,
+            ace_hash, _sha256(base_endf),
+        )
         reference_path = None
         if reference is not None:
             reference_path, ref_record = reference

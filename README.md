@@ -52,10 +52,10 @@ Use a new ZIP filename. Keep `--seed 42` to repeat the example selection or omit
 
 The hosted pilot uses the **graphite development dataset** and accepts **1–10 stochastic samples**.
 
-1. Sign in to GitHub. Open this repository if you have write access. Otherwise, fork it and open the **Actions** tab in your fork. Enable workflows if GitHub prompts you.
-2. Choose **Generate ENDF ZIP** in the sidebar and click **Run workflow**.
+1. Sign in to GitHub and [open the Actions page](https://github.com/AitorBengoechea/TARA_Samples/actions) if you have write access. Otherwise, fork the repository and open the **Actions** tab in your fork. Enable workflows if GitHub prompts you.
+2. Choose **⚛️ Generate ENDF ZIP** in the sidebar and click **Run workflow**.
 3. Select the default branch and choose **graphite**. Enter a calculation temperature in kelvin and the sample count. To try the example, use **293.6 K** and **10** samples. Click **Run workflow** to submit.
-4. Open the new run, identified by its material, temperature and sample count. When it succeeds, review the validation results and use **Download ENDF samples** in the run summary (or **`endf-samples.zip`** under **Artifacts**). The artifact is retained for seven days.
+4. Open the new run, identified by its material, temperature and sample count. Follow the five stages: request validation, dataset selection (random selection for now), ENDF generation, ENDF validation, and results. Click the generation or validation job to see live percentages. When the run succeeds, review the validation results and use **Download ENDF samples** in the run summary (or **`endf-samples.zip`** under **Artifacts**). The final ZIP is retained for seven days. The one-day `INTERNAL-UNVALIDATED-ENDF-*` artifact is only for transferring files between jobs; do not use it as nuclear data.
 
 Both routes return a ZIP with one ENDF file per selected sample and a provenance manifest. TARA checks MF 7 / MT 4 and the encoded temperature on every file. NJOY converts one of the files to ACE as a final check before the ZIP is made available.
 
