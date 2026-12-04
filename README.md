@@ -55,7 +55,7 @@ The hosted pilot uses the **graphite development dataset** and accepts **1–10 
 1. Sign in to GitHub. Open this repository if you have write access. Otherwise, fork it and open the **Actions** tab in your fork. Enable workflows if GitHub prompts you.
 2. Choose **Generate ENDF ZIP** in the sidebar and click **Run workflow**.
 3. Select the default branch and choose **graphite**. Enter a calculation temperature in kelvin and the sample count. To try the example, use **293.6 K** and **10** samples. Click **Run workflow** to submit.
-4. Open the new run. When it succeeds, download **`endf-samples.zip`** from **Artifacts** at the bottom of the run summary. The artifact is retained for seven days.
+4. Open the new run, identified by its material, temperature and sample count. When it succeeds, review the validation results and use **Download ENDF samples** in the run summary (or **`endf-samples.zip`** under **Artifacts**). The artifact is retained for seven days.
 
 Both routes return a ZIP with one ENDF file per selected sample and a provenance manifest. TARA checks MF 7 / MT 4 and the encoded temperature on every file. NJOY converts one of the files to ACE as a final check before the ZIP is made available.
 

@@ -1,4 +1,5 @@
 name: Generate ENDF ZIP
+run-name: "${{ inputs.material }} · ${{ inputs.temperature }} K · ${{ inputs.count }} stochastic sample(s)"
 
 on:
   workflow_dispatch:
@@ -10,12 +11,12 @@ on:
         default: graphite
         required: true
       temperature:
-        description: Calculation temperature in kelvin
+        description: Calculation temperature (K)
         type: string
         default: "293.6"
         required: true
       count:
-        description: Number of stochastic samples (1 to 10)
+        description: Number of stochastic samples (1–10)
         type: number
         default: 10
         required: true
@@ -28,6 +29,7 @@ env:
 
 jobs:
   generate:
+    name: Generate thermal scattering data
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:
@@ -35,10 +37,13 @@ jobs:
     env:
       TARA_SAMPLES_RUNTIME_IMAGE: *tara_runtime
     steps:
-      - uses: actions/checkout@v6
+      - name: Retrieve TARA_Samples and the material dataset
+        id: checkout_samples
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Validate the request
+      - name: Validate the material, temperature and sample count
+        id: validate_request
         env:
           MATERIAL: ${{ inputs.material }}
           TEMPERATURE: ${{ inputs.temperature }}
@@ -60,19 +65,23 @@ jobs:
           if not 1 <= count <= 10:
               raise SystemExit("Enter a sample count between 1 and 10.")
           PY
-      - uses: actions/checkout@v6
+      - name: Retrieve the selected TARA source
+        id: checkout_tara
+        uses: actions/checkout@v6
         with:
           repository: AitorBengoechea/TARA
           ref: ${{ env.TARA_REVISION }}
           path: tara-inputs
           persist-credentials: false
-      - name: Install the selected TARA revision
+      - name: Install TARA in the shared runtime
+        id: install_tara
         run: |
           revision="$(git -C tara-inputs rev-parse HEAD)"
           test "$revision" = "$TARA_REVISION"
           python -m pip install --no-deps ./tara-inputs
           printf 'TARA_SAMPLES_TARA_COMMIT=%s\n' "$revision" >> "$GITHUB_ENV"
-      - name: Generate and validate the ENDF ZIP
+      - name: Generate ENDF samples and validate with NJOY
+        id: export_endf
         env:
           MATERIAL: ${{ inputs.material }}
           TEMPERATURE: ${{ inputs.temperature }}
@@ -82,10 +91,42 @@ jobs:
           python scripts/generate_sample_endf.py "$MATERIAL" "$TEMPERATURE" "$SAMPLE_COUNT" \
             output/endf-samples.zip \
             --base-endf tara-inputs/tests/fixtures/n_6-C-012g.jeff
-      - name: Upload the validated ZIP
+      - name: Publish the validated ENDF ZIP
+        id: upload_zip
         uses: actions/upload-artifact@v7
         with:
           path: output/endf-samples.zip
           archive: false
           if-no-files-found: error
           retention-days: 7
+      - name: Display the results and download link
+        if: ${{ success() && steps.upload_zip.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          ARTIFACT_URL: ${{ steps.upload_zip.outputs.artifact-url }}
+        run: |
+          if ! python scripts/write_endf_summary.py output/endf-samples.zip; then
+            echo '::warning::Could not render the detailed ENDF results summary.'
+            printf '## ENDF files are ready\n\nDownload **endf-samples.zip** from **Artifacts** below.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Explain an unsuccessful request
+        if: ${{ failure() && !cancelled() }}
+        env:
+          FAILED_STAGE: >-
+            ${{ steps.checkout_samples.outcome == 'failure' && 'Retrieve TARA_Samples and the material dataset' ||
+            steps.validate_request.outcome == 'failure' && 'Validate the material, temperature and sample count' ||
+            steps.checkout_tara.outcome == 'failure' && 'Retrieve the selected TARA source' ||
+            steps.install_tara.outcome == 'failure' && 'Install TARA in the shared runtime' ||
+            steps.export_endf.outcome == 'failure' && 'Generate ENDF samples and validate with NJOY' ||
+            steps.upload_zip.outcome == 'failure' && 'Publish the validated ENDF ZIP' ||
+            'Workflow setup or execution' }}
+        run: |
+          {
+            printf '## ❌ TARA_Samples — Request unsuccessful\n\n'
+            printf 'The workflow did not complete successfully.\n\n'
+            printf '**Failed stage:** %s\n\n' "$FAILED_STAGE"
+            if [ "$FAILED_STAGE" = 'Validate the material, temperature and sample count' ]; then
+              printf 'Select graphite, enter a finite positive temperature in kelvin, and request 1–10 whole samples.\n\n'
+            fi
+            printf 'Open the failed step in the job log for the original error.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
