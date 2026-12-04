@@ -4,20 +4,7 @@
 
 # TARA_Samples
 
-Generate ENDF thermal scattering files (MF 7) at a chosen temperature from existing stochastic samples.
-
-## Get an ENDF ZIP
-
-- **On your computer.** Follow the [command-line setup](docs/get-endf.md#on-your-computer), then run the graphite example below from this repository.
-- **GitHub Actions — planned.** See the [request and download workflow](docs/get-endf.md#github-actions).
-
-```bash
-mkdir -p output
-python scripts/generate_sample_endf.py graphite 293.6 10 output/graphite-10.zip \
-  --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
-```
-
-This requests **10 graphite samples at 293.6 K**.
+TARA_Samples lets you generate ENDF thermal scattering files (MF 7) at a chosen temperature from published stochastic vibrational spectra. It uses [TARA](https://github.com/AitorBengoechea/TARA) to reconstruct the selected spectra and run the nuclear data calculations.
 
 ## Material datasets
 
@@ -40,4 +27,44 @@ This requests **10 graphite samples at 293.6 K**.
 No liquid datasets are currently listed.
 <!-- END GENERATED LIQUIDS -->
 
-[Dataset and sampling notes](docs/materials.md) · [Project documentation and acknowledgments](docs/project.md)
+[Dataset and sampling notes](docs/materials.md)
+
+## Get an ENDF ZIP
+
+Choose a material from the catalogue, a calculation temperature in kelvin, and the number of stochastic samples to include.
+
+### Option 1 — On your computer
+
+1. Clone this repository so the manifest and material HDF5 file are available together.
+2. Set up Python 3.13 or later with [TARA and its dependencies](https://github.com/AitorBengoechea/TARA), including PyTables. Install [NJOY2016](https://github.com/njoy/NJOY2016) and put the executable on your PATH, or pass its path with `--njoy`.
+3. Use a matching base neutron ENDF evaluation for the ACE check. The example uses the C-12 evaluation in TARA’s fixtures. Adjust the path if your TARA checkout is elsewhere.
+4. From the TARA_Samples checkout, run this example for **10 graphite samples at 293.6 K**.
+
+```bash
+mkdir -p output
+python scripts/generate_sample_endf.py graphite 293.6 10 output/graphite-10.zip \
+  --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+```
+
+Use a new ZIP filename. Keep `--seed 42` to repeat the example selection or omit it to draw a new subset.
+
+### Option 2 — GitHub Actions
+
+The hosted pilot uses the **graphite development dataset** and accepts **1–10 stochastic samples**.
+
+1. Sign in to GitHub. Open this repository if you have write access. Otherwise, fork it and open the **Actions** tab in your fork. Enable workflows if GitHub prompts you.
+2. Choose **Generate ENDF ZIP** in the sidebar and click **Run workflow**.
+3. Select the default branch and choose **graphite**. Enter a calculation temperature in kelvin and the sample count. To try the example, use **293.6 K** and **10** samples. Click **Run workflow** to submit.
+4. Open the new run. When it succeeds, download **`endf-samples.zip`** from **Artifacts** at the bottom of the run summary. The artifact is retained for seven days.
+
+Both routes return a ZIP with one ENDF file per selected sample and a provenance manifest. TARA checks MF 7 / MT 4 and the encoded temperature on every file. NJOY converts one of the files to ACE as a final check before the ZIP is made available.
+
+[Project documentation and maintenance](docs/project.md)
+
+## Acknowledgments and funding
+
+The European Union’s Horizon Europe programme supported TARA through the **APRENDE** project (Grant Agreement No. 101061262). The **Autorité de Sûreté Nucléaire et de Radioprotection (ASNR)** develops TARA within APRENDE’s Task 4.2 (Thermal Neutron Scattering).
+
+<div align="center">
+  <img src="logo/aprende_logo.png" alt="APRENDE project logo" width="200">
+</div>
