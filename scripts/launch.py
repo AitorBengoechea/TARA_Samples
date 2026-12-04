@@ -135,7 +135,7 @@ def check_environment(base_endf, njoy_exec):
     return errors
 
 
-def run_pipeline(request, directory, update, *, base_endf, njoy_exec):
+def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=1):
     """Run the existing staged NJOY pipeline in a single local workspace."""
     update(STAGES[0])
     request = validate_request(request)
@@ -149,9 +149,9 @@ def run_pipeline(request, directory, update, *, base_endf, njoy_exec):
     with TemporaryDirectory(dir=directory) as temporary:
         work = Path(temporary) / "generated"
         update(STAGES[2], 0)
-        pipeline.generate(plan, work, njoy_exec, progress=lambda p, phase: update(STAGES[2], p, phase))
+        pipeline.generate(plan, work, njoy_exec, n_jobs=n_jobs, progress=lambda p, phase: update(STAGES[2], p, phase))
         update(STAGES[3], 0)
-        receipt = pipeline.validate(plan, work, base_endf, njoy_exec,
+        receipt = pipeline.validate(plan, work, base_endf, njoy_exec, n_jobs=n_jobs,
                                     progress=lambda p, phase: update(STAGES[3], p, phase))
         update(STAGES[4])
         pipeline.publish(plan, work, receipt, directory / "endf-samples.zip")
@@ -419,6 +419,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-endf", type=Path, required=True,
                         help="Base neutron ENDF file for the mandatory ACE check")
+    parser.add_argument("--n-jobs", type=int, default=1,
+                        help="NJOY workers: 1 (default), -1 (TARA automatic), or a positive count")
     parser.add_argument("--njoy", help="Override the NJOY executable name or path")
     parser.add_argument("--active-env", action="store_true",
                         help="Use the current Python environment instead of the managed runtime")
@@ -451,6 +453,14 @@ def main():
         njoy_exec = str(Path(njoy_exec).expanduser().resolve())
     print(f"Checking local runtime (Python {platform.python_version()}, {sys.executable})...", flush=True)
     errors = check_environment(base_endf, njoy_exec)
+    try:
+        pipeline.export.parallel_tasks.worker_count(args.n_jobs, 10)
+        if args.n_jobs != 1:
+            from parallel_execution import create_executor
+            if not callable(create_executor):
+                raise TypeError("parallel_execution.create_executor is not callable")
+    except (ImportError, ValueError, TypeError) as error:
+        errors.append(f"Parallel runtime unavailable: {error}")
     if errors:
         print("Local runtime check failed:", file=sys.stderr)
         for error in errors:
@@ -465,7 +475,8 @@ def main():
         return
     requests = LocalRequests(args.output.expanduser(),
                              lambda request, directory, update: run_pipeline(
-                                 request, directory, update, base_endf=base_endf, njoy_exec=njoy_exec))
+                                 request, directory, update, base_endf=base_endf, njoy_exec=njoy_exec,
+                                 n_jobs=args.n_jobs))
     with LocalServer(args.port, requests) as server:
         url = server.origin + "/"
         print(f"TARA_Samples local interface: {url}", flush=True)

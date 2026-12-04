@@ -222,13 +222,13 @@ class LocalLaunchTests(unittest.TestCase):
         plan = {"sample_ids": [1, 2]}
         receipt = {"manifest": {}}
 
-        def generate(selected, work, njoy, *, progress):
+        def generate(selected, work, njoy, *, progress, n_jobs=1):
             self.assertEqual(selected, plan)
             work.mkdir()
             progress(0, None)
             progress(100, None)
 
-        def validate(selected, work, base_endf, njoy, *, progress):
+        def validate(selected, work, base_endf, njoy, *, progress, n_jobs=1):
             self.assertEqual(base_endf, base)
             self.assertTrue(work.is_dir())
             progress(100, "ace")

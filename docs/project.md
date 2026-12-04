@@ -183,4 +183,36 @@ Use a new ZIP filename and adjust the base file path to your own evaluation.
 The seed reproduces sample selection; omit it for a fresh draw. With an
 existing compatible environment, use its Python and NJOY executable instead.
 
+### Experimental parallel NJOY processing
+
+The default remains sequential while native performance and numerical
+compatibility are being qualified. To test independent NJOY generation and
+per-file validation concurrently, add `--n-jobs 2` (or another positive worker
+count) to the CLI or local launcher. `--n-jobs -1` uses TARA's default CPU
+allocation, capped by the number of requested samples. `--n-jobs 1` retains
+the sequential path. The current GitHub Actions workflow remains sequential,
+and the optional NCrystal backend is not changed by this development.
+
+The exporter uses TARA's `parallel_execution.resolve_n_jobs()` and
+`create_executor()` APIs. Only prepared LEAPR deck text, file paths and sample
+identifiers are dispatched to the generation workers; the parent process owns
+all HDF5 reads, reconstruction and deck preparation. TARA provides the isolated
+NJOY workspaces. File validation uses separate worker calls after generation.
+The final native ACE check remains mandatory on the first selected ID, followed
+by packaging. Completed files drive the graphical percentage; sample IDs and
+manifest order do not depend on execution order. At most one unfinished task per
+worker is submitted. Errors propagate before ZIP publication, and running
+workers finish before temporary workspaces are removed.
+
+Worker allocation respects TARA's CPU policy, not a measured memory budget.
+Begin with a small explicit worker count and monitor memory; automatic sizing
+must be qualified before becoming the default. TARA's thread defaults respect
+explicit user/scheduler settings. For controlled comparisons use the same
+runtime, inputs and thread settings, with no competing benchmark processes.
+For example, after the sequential benchmark finishes, run the same request
+with a different output filename and add `--n-jobs 2` or `--n-jobs -1`.
+Compare the selected IDs, provenance, encoded temperatures and the bytes of
+individual ENDF members, not the compressed ZIP archive itself. Differences
+must be investigated before claiming native numerical equivalence.
+
 [Acknowledgments and funding](../README.md#acknowledgments-and-funding)

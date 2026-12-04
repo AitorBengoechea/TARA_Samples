@@ -46,7 +46,7 @@ class HostedEndfTests(unittest.TestCase):
         self.work = self.root / "generated"
 
     def generate_fixture(self, progress=None):
-        def raw(_data, _metadata, ids, _temperature, _njoy, work):
+        def raw(_data, _metadata, ids, _temperature, _njoy, work, *, n_jobs=1):
             # Completion order need not match ID order.
             for sample_id in reversed(ids):
                 path = work / f"sample_{sample_id:06d}.endf"
@@ -80,7 +80,7 @@ class HostedEndfTests(unittest.TestCase):
         hosted.publish(self.plan, self.work, receipt, output)
         local = self.root / "local.zip"
 
-        def local_endf(_data, _metadata, ids, temperature, _njoy, work):
+        def local_endf(_data, _metadata, ids, temperature, _njoy, work, *, n_jobs=1):
             result = {}
             for sample_id in ids:
                 path = work / f"sample_{sample_id:06d}.endf"
@@ -187,7 +187,7 @@ class HostedEndfTests(unittest.TestCase):
                 hosted.main()
             return dict(line.split("=", 1) for line in step_output.read_text().splitlines())
 
-        def raw(_data, _metadata, ids, _temperature, _njoy, work):
+        def raw(_data, _metadata, ids, _temperature, _njoy, work, *, n_jobs=1):
             for sample_id in reversed(ids):
                 path = work / f"sample_{sample_id:06d}.endf"
                 path.write_bytes(f"fixture-{sample_id}".encode())

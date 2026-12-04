@@ -42,8 +42,9 @@ def select(material, temperature, count, seed):
             "dataset_sha256": export._sha256(dataset)}
 
 
-def generate(plan, work, njoy_exec="njoy", *, progress=None):
+def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1):
     """Generate ENDF files and record their identities before validation."""
+    export.parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]))
     import tables
 
     work = work.resolve()
@@ -60,7 +61,8 @@ def generate(plan, work, njoy_exec="njoy", *, progress=None):
                 len(ids), metadata["n_samples"], plan["selection_seed"]):
             raise ValueError("The selected sample IDs or dataset identity changed.")
         _progress("ENDF generation", 0, len(ids), progress)
-        for sample_id, path in export._generate_raw_endf(data, metadata, ids, temperature, njoy_exec, work):
+        for sample_id, path in export._generate_raw_endf(
+                data, metadata, ids, temperature, njoy_exec, work, n_jobs=n_jobs):
             if sample_id not in ids or sample_id in files:
                 raise ValueError("Unexpected or duplicate generated sample ID.")
             files[sample_id] = export._sha256(path)
@@ -92,10 +94,9 @@ def _read_generation(work, plan):
     return record, files
 
 
-def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None):
+def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None, n_jobs=1):
     """Validate every ENDF file and perform the mandatory native ACE spot check."""
-    from processing.validators.endf_validator import EndfValidator
-
+    export.parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]))
     work = work.resolve()
     base_endf = base_endf.resolve()
     if not base_endf.is_file():
@@ -103,15 +104,17 @@ def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None):
     record, raw_files = _read_generation(work, plan)
     if record["runtime"] != export._runtime_provenance(njoy_exec):
         raise ValueError("Generation and validation runtimes differ.")
-    validator = EndfValidator()
     ids = plan["sample_ids"]
     temperature = plan["temperature_k"]
     files = {}
     _progress("ENDF file validation", 0, len(ids), progress)
-    for sample_id in ids:
-        path = raw_files[sample_id]
-        files[sample_id] = (path, export._validate_endf_file(validator, sample_id, path, temperature))
+    for sample_id, result in export._validated_files(raw_files, temperature, n_jobs=n_jobs):
+        if sample_id not in raw_files or sample_id in files:
+            raise ValueError("Unexpected or duplicate validated sample ID.")
+        files[sample_id] = result
         _progress("ENDF file validation", len(files), len(ids), progress)
+    if set(files) != set(ids):
+        raise ValueError("One or more selected samples were not validated.")
     print("Final NJOY ACE conversion: running", flush=True)
     if progress is not None:
         progress(100, "ace")

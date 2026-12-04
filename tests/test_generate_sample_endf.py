@@ -44,7 +44,7 @@ class GenerateSampleEndfTests(unittest.TestCase):
 
         tables = SimpleNamespace(open_file=lambda *args, **kwargs: nullcontext(FakeDataset()))
 
-        def fake_endf(_data, _metadata, sample_ids, temperature, _njoy, work):
+        def fake_endf(_data, _metadata, sample_ids, temperature, _njoy, work, *, n_jobs=1):
             results = {}
             for sample_id in sample_ids:
                 path = work / f"sample_{sample_id:06d}.endf"

@@ -15,9 +15,10 @@ from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
 
 if __package__:
-    from . import ncrystal_mf7
+    from . import ncrystal_mf7, parallel_tasks
 else:
     import ncrystal_mf7
+    import parallel_tasks
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -152,31 +153,64 @@ def _leapr_template(parameters):
     return template
 
 
-def _generate_raw_endf(data, metadata, sample_ids, temperature, njoy_exec, work):
-    """Yield generated NJOY files before the independent distribution checks."""
+def _leapr_calls(data, metadata, sample_ids, temperature, work):
+    """Reconstruct spectra and build decks in the process owning the HDF5 file."""
     from input_output.leapr.workflows import serialize_leapr_spectrum
-    from processing.backends.njoy_processor import NjoyProcessor
     from processing.deck_builders.leapr_builder import build_leapr_deck_from_module
 
     parameters = _read_json(data.root.reconstruction.njoy.parameters_json)
     template = _leapr_template(parameters)
-    njoy = NjoyProcessor(njoy_exec=njoy_exec)
     seen = set()
+    expected = set(sample_ids)
     for sample_id, spectrum in _reconstruct(data, metadata, sample_ids):
-        if sample_id in seen:
-            raise ValueError(f"Sample ID {sample_id} occurs in multiple topology blocks.")
+        if sample_id in seen or sample_id not in expected:
+            raise ValueError(f"Unexpected or duplicate reconstructed sample ID {sample_id}.")
         path = work / f"sample_{sample_id:06d}.endf"
         module = serialize_leapr_spectrum(
             template, spectrum, temperature=temperature, export_full_spectra=True,
             material_state="solid",
         )
-        njoy.execute_leapr(build_leapr_deck_from_module(module), str(path))
-        if not path.is_file() or path.stat().st_size == 0:
-            raise ValueError(f"No ENDF output for sample {sample_id}.")
         seen.add(sample_id)
-        yield sample_id, path
-    if seen != set(sample_ids):
+        yield sample_id, build_leapr_deck_from_module(module), path
+    if seen != expected:
         raise ValueError("One or more selected sample IDs are missing from the dataset.")
+
+
+def _write_leapr(njoy, sample_id, deck, path):
+    """Execute a prepared deck using TARA's isolated NJOY processor."""
+    njoy.execute_leapr(deck, str(path))
+    if not path.is_file() or path.stat().st_size == 0:
+        raise ValueError(f"No ENDF output for sample {sample_id}.")
+    return sample_id, path
+
+
+def _execute_leapr_task(njoy_exec, sample_id, deck, path):
+    """Run one independent, pickleable NJOY task in a TARA worker."""
+    from processing.backends.njoy_processor import NjoyProcessor
+
+    return _write_leapr(NjoyProcessor(njoy_exec=njoy_exec), sample_id, deck, path)
+
+
+def _generate_raw_endf(data, metadata, sample_ids, temperature, njoy_exec, work, *, n_jobs=1):
+    """Yield generated NJOY files before independent distribution checks.
+
+    Only plain deck text, IDs and paths cross process boundaries. Reconstruction
+    and HDF5 access remain in the parent; workers run isolated NJOY executions.
+    """
+    workers = parallel_tasks.worker_count(n_jobs, len(sample_ids))
+    calls = _leapr_calls(data, metadata, sample_ids, temperature, work)
+    if workers == 1:
+        from processing.backends.njoy_processor import NjoyProcessor
+
+        njoy = NjoyProcessor(njoy_exec=njoy_exec)
+        for sample_id, deck, path in calls:
+            yield _write_leapr(njoy, sample_id, deck, path)
+    else:
+        yield from parallel_tasks.completed_calls(
+            _execute_leapr_task,
+            ((njoy_exec, sample_id, deck, path) for sample_id, deck, path in calls),
+            workers,
+        )
 
 
 def _validate_endf_file(validator, sample_id, path, temperature):
@@ -190,14 +224,42 @@ def _validate_endf_file(validator, sample_id, path, temperature):
     return encoded
 
 
-def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work):
-    """Generate and validate each file in turn for the existing local CLI."""
+def _validate_endf_task(sample_id, path, temperature):
+    """Validate one independent tape in a TARA worker."""
     from processing.validators.endf_validator import EndfValidator
 
-    validator = EndfValidator()
-    return {sample_id: (path, _validate_endf_file(validator, sample_id, path, temperature))
-            for sample_id, path in _generate_raw_endf(
-                data, metadata, sample_ids, temperature, njoy_exec, work)}
+    return sample_id, (path, _validate_endf_file(EndfValidator(), sample_id, path, temperature))
+
+
+def _validated_files(raw_files, temperature, *, n_jobs=1):
+    """Yield file validation results, independently of their completion order."""
+    workers = parallel_tasks.worker_count(n_jobs, len(raw_files))
+    if workers == 1:
+        from processing.validators.endf_validator import EndfValidator
+
+        validator = EndfValidator()
+        for sample_id, path in raw_files.items():
+            yield sample_id, (path, _validate_endf_file(validator, sample_id, path, temperature))
+    else:
+        yield from parallel_tasks.completed_calls(
+            _validate_endf_task,
+            ((sample_id, path, temperature) for sample_id, path in raw_files.items()),
+            workers,
+        )
+
+
+def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, *, n_jobs=1):
+    """Generate and validate the selected NJOY files, retaining the serial path."""
+    if parallel_tasks.worker_count(n_jobs, len(sample_ids)) == 1:
+        from processing.validators.endf_validator import EndfValidator
+
+        validator = EndfValidator()
+        return {sample_id: (path, _validate_endf_file(validator, sample_id, path, temperature))
+                for sample_id, path in _generate_raw_endf(
+                    data, metadata, sample_ids, temperature, njoy_exec, work)}
+    raw_files = dict(_generate_raw_endf(
+        data, metadata, sample_ids, temperature, njoy_exec, work, n_jobs=n_jobs))
+    return dict(_validated_files(raw_files, temperature, n_jobs=n_jobs))
 
 
 def _validate_ace(endf_path, base_endf, temperature, njoy_exec, work):
@@ -305,9 +367,14 @@ def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature
 
 
 def generate_bundle(material, temperature, count, output, *, seed, base_endf, njoy_exec,
-                    backend="njoy", sample_writer="native", elastic_mode=None):
+                    backend="njoy", sample_writer="native", elastic_mode=None, n_jobs=1):
     """Publish a new ZIP only after all ENDF files and the ACE spot check pass."""
     _check_writer(backend, sample_writer, elastic_mode)
+    if backend != "njoy" and n_jobs != 1:
+        raise ValueError("Parallel execution is currently supported only for NJOY.")
+    workers = parallel_tasks.worker_count(n_jobs, count)
+    if n_jobs != 1:
+        print(f"NJOY worker allocation: {workers}", flush=True)
     if sample_writer == "one_pass" and material != "graphite":
         raise ValueError("one_pass is qualified for the solid graphite dataset. Choose the native writer.")
     import tables
@@ -325,7 +392,7 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
             parameters_path = f"/reconstruction/{backend}/parameters_json"
             sample_ids = _select_ids(count, metadata["n_samples"], seed)
             if backend == "njoy":
-                files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work)
+                files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, n_jobs=n_jobs)
             else:
                 parameters = _read_json(data.get_node(parameters_path))
                 spectrum = _read_reference(data, metadata)
@@ -363,6 +430,8 @@ def main() -> None:
     parser.add_argument("--base-endf", type=Path, required=True, help="Base neutron ENDF for ACE")
     parser.add_argument("--njoy", default="njoy", help="NJOY executable name or path")
     parser.add_argument("--seed", type=int, help="Seed for sample selection")
+    parser.add_argument("--n-jobs", type=int, default=1,
+                        help="NJOY workers: 1 (default), -1 (TARA automatic), or a positive count")
     parser.add_argument("--backend", choices=("njoy", "ncrystal"), default="njoy")
     parser.add_argument("--sample-writer", choices=("native", "one_pass"), default="native")
     parser.add_argument("--elastic-mode", choices=("mixed", "greater", "scaled"),
@@ -374,6 +443,7 @@ def main() -> None:
             args.material, args.temperature, args.count, args.output, seed=seed,
             base_endf=args.base_endf, njoy_exec=args.njoy,
             backend=args.backend, sample_writer=args.sample_writer, elastic_mode=args.elastic_mode,
+            n_jobs=args.n_jobs,
         )
     except (OSError, ValueError, RuntimeError, ImportError, KeyError) as error:
         parser.exit(1, f"error: {error}\n")
