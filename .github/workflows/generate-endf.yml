@@ -25,19 +25,19 @@ permissions:
 
 env:
   TARA_REVISION: 42bae4168597cb7be3f504256512cb0fe73ceb92
-  NJOY_IMAGE: ghcr.io/aitorbengoechea/tara_samples-runtime@sha256:7d37a83ac9ea2ee055759639cccdef5a385fe254f6e2c5af31271765eaed4094
 
 jobs:
   generate:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    container:
+      image: &tara_runtime ghcr.io/aitorbengoechea/tara-ci@sha256:bc592be913635bc4c1cefa93f0900b23066ae08fa5ae1e34aadc3338cd5f3cf6
+    env:
+      TARA_SAMPLES_RUNTIME_IMAGE: *tara_runtime
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
       - name: Validate the request
         env:
           MATERIAL: ${{ inputs.material }}
@@ -66,17 +66,12 @@ jobs:
           ref: ${{ env.TARA_REVISION }}
           path: tara-inputs
           persist-credentials: false
-      - name: Set up TARA and NJOY
+      - name: Install the selected TARA revision
         run: |
-          python -m pip install numpy scipy pandas numba scikit-learn spglib ncrystal endf-parserpy tables
-          python -m pip install --no-deps "tara @ git+https://github.com/AitorBengoechea/TARA.git@${TARA_REVISION}"
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgfortran5
-          # Extract the validated NJOY binary. The image's TARA version is older.
-          container="$(docker create "$NJOY_IMAGE" /bin/true)"
-          trap 'docker rm "$container" >/dev/null' EXIT
-          docker cp "$container:/usr/local/bin/njoy" "$RUNNER_TEMP/njoy"
-          chmod +x "$RUNNER_TEMP/njoy"
+          revision="$(git -C tara-inputs rev-parse HEAD)"
+          test "$revision" = "$TARA_REVISION"
+          python -m pip install --no-deps ./tara-inputs
+          printf 'TARA_SAMPLES_TARA_COMMIT=%s\n' "$revision" >> "$GITHUB_ENV"
       - name: Generate and validate the ENDF ZIP
         env:
           MATERIAL: ${{ inputs.material }}
@@ -85,7 +80,7 @@ jobs:
         run: |
           mkdir -p output
           python scripts/generate_sample_endf.py "$MATERIAL" "$TEMPERATURE" "$SAMPLE_COUNT" \
-            output/endf-samples.zip --njoy "$RUNNER_TEMP/njoy" \
+            output/endf-samples.zip \
             --base-endf tara-inputs/tests/fixtures/n_6-C-012g.jeff
       - name: Upload the validated ZIP
         uses: actions/upload-artifact@v7
