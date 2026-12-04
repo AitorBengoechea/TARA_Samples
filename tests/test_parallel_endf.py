@@ -1,5 +1,6 @@
 """Exercise bounded scheduling and the NJOY stage contract without native TARA."""
 
+import hashlib
 import io
 import json
 import multiprocessing
@@ -13,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from scripts import generate_sample_endf as export, hosted_endf, parallel_tasks, performance
+from scripts import compare_endf_bundles, generate_sample_endf as export, hosted_endf, parallel_tasks, performance
 
 # Load C-extension dependencies before any sys.modules fixture snapshots;
 # re-importing PyTables after a mock restores sys.modules can break Col identity.
@@ -99,10 +100,21 @@ class ParallelExportTests(unittest.TestCase):
             (path / "__init__.py").touch()
         (self.root / "processing/backends/njoy_processor.py").write_text(
             "from pathlib import Path\n"
+            "import os, time\n"
             "class NjoyProcessor:\n"
             "    def __init__(self, njoy_exec): pass\n"
             "    def execute_leapr(self, deck, path):\n"
             "        if deck == 'fail': raise RuntimeError('NJOY failed')\n"
+            "        parent = Path(path).parent\n"
+            "        if (parent / '.overlap-required').exists():\n"
+            "            from threadpoolctl import threadpool_info\n"
+            "            assert os.environ['OPENBLAS_NUM_THREADS'] == '1'\n"
+            "            assert all(p['num_threads'] == 1 for p in threadpool_info())\n"
+            "            if deck == 'deck-6':\n"
+            "                deadline = time.monotonic() + 10\n"
+            "                while not (parent / '.ace-start').exists():\n"
+            "                    if time.monotonic() > deadline: raise RuntimeError('ACE did not overlap')\n"
+            "                    time.sleep(.01)\n"
             "        Path(path).write_text(deck, encoding='utf-8')\n", encoding="utf-8")
         (self.root / "processing/validators/endf_validator.py").write_text(
             "from pathlib import Path\n"
@@ -113,6 +125,28 @@ class ParallelExportTests(unittest.TestCase):
             encoding="utf-8")
         (self.root / "processing/validators/tsl_temperature.py").write_text(
             "def read_tsl_temperatures(path): return (293.6,)\n", encoding="utf-8")
+        ace_package = self.root / "processing/pipelines"
+        ace_package.mkdir()
+        (ace_package / "__init__.py").touch()
+        (ace_package / "ace_pipeline.py").write_text(
+            "from pathlib import Path\n"
+            "import time\n"
+            "class UniversalAcePipeline:\n"
+            "    def __init__(self, njoy_exec, n_jobs): assert n_jobs == 1\n"
+            "    def run_from_directory(self, base_endf_path, temperature, tsl_directory, output_dir):\n"
+            "        source = Path(tsl_directory)\n"
+            "        parent = source.parent\n"
+            "        if Path(base_endf_path).read_bytes() == b'fail': raise RuntimeError('ACE failed')\n"
+            "        if (parent / '.overlap-required').exists():\n"
+            "            with (parent / '.ace-start').open('x') as marker: marker.write(source.name)\n"
+            "            deadline = time.monotonic() + 10\n"
+            "            while not (parent / 'sample_000006.endf').exists():\n"
+            "                if time.monotonic() > deadline: raise RuntimeError('ACE did not overlap')\n"
+            "                time.sleep(.01)\n"
+            "        out = Path(output_dir) / (source.stem + '.ace')\n"
+            "        out.parent.mkdir(parents=True, exist_ok=True)\n"
+            "        out.write_bytes(source.read_bytes() + Path(base_endf_path).read_bytes())\n"
+            "        return {source.stem: str(out)}\n", encoding="utf-8")
         fake = SimpleNamespace(resolve_n_jobs=lambda n: 2, create_executor=_spawn_executor)
         # Preserve any installed TARA modules and ensure the fixture takes precedence.
         modules = patch.dict(sys.modules, {"parallel_execution": fake})
@@ -160,6 +194,10 @@ class ParallelExportTests(unittest.TestCase):
         """Use actual HDF5 reads and importable synthetic TARA scientific APIs."""
         if tables is None:
             self.skipTest("PyTables and NumPy required for HDF5 multiprocessing fixture")
+        try:
+            import threadpoolctl
+        except ImportError:
+            self.skipTest("threadpoolctl required for the unified worker fixture")
         packages = ("core", "core/data", "core/sampler", "input_output", "input_output/leapr",
                     "processing/deck_builders")
         for name in packages:
@@ -235,6 +273,78 @@ class ParallelExportTests(unittest.TestCase):
             self.assertEqual(sum(v['tasks'] for v in report.tasks[stage].values()), len(ids))
             self.assertNotIn(str(os.getpid()), report.tasks[stage])
         self.assertEqual(set(report.tasks['njoy_generation']), set(report.tasks['endf_validation']))
+
+    def test_small_batches_prioritize_the_first_selected_ace_sample(self):
+        ids = list(range(1, 101))
+        base = Path("base.endf")
+        for workers in (6, 10):
+            batches = list(export._sample_batches(ids, workers, base))
+            self.assertEqual(batches[0], ([1], base))
+            self.assertEqual([i for batch, _ in batches for i in batch], ids)
+            self.assertTrue(all(b is None for _, b in batches[1:]))
+            self.assertLessEqual(max(map(lambda item: len(item[0]), batches)), 2)
+
+    def test_ace_overlaps_with_other_samples_in_spawned_workers(self):
+        dataset, metadata = self._dataset_fixture()
+        work = self.root / 'overlap'
+        work.mkdir()
+        (work / '.overlap-required').touch()
+        base = self.root / 'base.endf'
+        base.write_bytes(b'base')
+        receipts = []
+        report = performance.Report(workers=2, request={})
+        with patch.dict(os.environ, {'OPENBLAS_NUM_THREADS': '4', 'OMP_NUM_THREADS': '4'}):
+            with tables.open_file(dataset, 'r') as data, report.capture():
+                checked = export._generate_endf(data, metadata, [1, 6, 7, 9], 293.6, 'fake', work,
+                                                n_jobs=2, ace_base=base, ace_results=receipts)
+            self.assertEqual(os.environ['OPENBLAS_NUM_THREADS'], '4')
+        self.assertEqual(set(checked), {1, 6, 7, 9})
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual((work / '.ace-start').read_text(), 'sample_000001.endf')
+        digest = export._accept_ace_receipt(receipts[0], 1, checked[1][0], base)
+        self.assertEqual(digest, hashlib.sha256(b'deck-1base').hexdigest())
+        self.assertEqual(sum(v['tasks'] for v in report.tasks['ace_conversion_and_hash'].values()), 1)
+        self.assertNotIn(str(os.getpid()), report.tasks['ace_conversion_and_hash'])
+        self.assertLessEqual(len(report.tasks['sample_pipeline_batch']), 2)
+        checked[1][0].write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'receipt does not match'):
+            export._accept_ace_receipt(receipts[0], 1, checked[1][0], base)
+
+    def test_overlapping_ace_failure_blocks_bundle_publication(self):
+        dataset, metadata = self._dataset_fixture()
+        metadata.update(material='graphite', state='solid', temperature_model='fixed_vdos',
+                        n_samples=10, nuclear_data_library='JEFF-4.0')
+        with tables.open_file(dataset, 'a') as data:
+            data.root._v_attrs.schema_version = 6
+            data.root._v_attrs.metadata_json = json.dumps(metadata)
+            data.root._v_attrs.dataset_id = 'fixture'
+        base = self.root / 'base.endf'
+        base.write_bytes(b'fail')
+        output = self.root / 'result.zip'
+        with (patch.object(export, '_dataset_path', return_value=dataset),
+              patch.object(export, '_runtime_provenance', return_value={}),
+              redirect_stdout(io.StringIO())):
+            with self.assertRaisesRegex(RuntimeError, 'ACE failed'):
+                export.generate_bundle('graphite', 293.6, 4, output, seed=42,
+                                       base_endf=base, njoy_exec='fake', n_jobs=2)
+            self.assertFalse(output.exists())
+            base.write_bytes(b'base')
+            serial = self.root / 'serial.zip'
+            for jobs, target in ((1, serial), (2, output)):
+                export.generate_bundle('graphite', 293.6, 4, target, seed=42,
+                                       base_endf=base, njoy_exec='fake', n_jobs=jobs)
+            self.assertTrue(compare_endf_bundles.compare(serial, output)['exact_match'])
+            output.unlink()
+            # Successful early ACE must not allow publication if another tape fails.
+            bad_id = export._select_ids(4, 10, 42)[-1]
+            with tables.open_file(dataset, 'a') as data:
+                case_id = 1 if bad_id <= 5 else 2
+                block = data.get_node(f'/samples/case_{case_id:06d}/block_000001')
+                block.spatial_multipliers[bad_id - block._v_attrs.first_sample_id] = [99]
+            with self.assertRaisesRegex(ValueError, 'failed MF 7'):
+                export.generate_bundle('graphite', 293.6, 4, output, seed=42,
+                                       base_endf=base, njoy_exec='fake', n_jobs=2)
+            self.assertFalse(output.exists())
 
     def test_unified_pool_propagates_failed_validation(self):
         dataset, metadata = self._dataset_fixture()

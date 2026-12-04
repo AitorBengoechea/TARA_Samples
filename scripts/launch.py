@@ -156,10 +156,13 @@ def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=-1)
             receipt = pipeline.validate(plan, work, base_endf, njoy_exec, n_jobs=n_jobs,
                                         progress=lambda p, phase: update(STAGES[3], p, phase))
         else:
+            ace_results = []
             checked = pipeline.generate(plan, work, njoy_exec, n_jobs=n_jobs, combine_validation=True,
+                                        ace_base=base_endf, ace_results=ace_results,
                                         progress=lambda p, phase: update(STAGES[2], p, "file_validation"))
             update(STAGES[3], 0)
             receipt = pipeline.validate(plan, work, base_endf, njoy_exec, n_jobs=n_jobs, checked=checked,
+                                        ace_receipt=ace_results[0] if ace_results else None,
                                         progress=lambda p, phase: update(STAGES[3], p, phase))
         update(STAGES[4])
         pipeline.publish(plan, work, receipt, directory / "endf-samples.zip")

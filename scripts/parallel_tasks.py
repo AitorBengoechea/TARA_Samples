@@ -1,5 +1,7 @@
 """Stream bounded independent tasks through TARA's CPU and process policy."""
 
+import os
+import sys
 from concurrent.futures import FIRST_COMPLETED, wait
 
 if __package__:
@@ -19,6 +21,24 @@ def worker_count(n_jobs, count):
     from parallel_execution import resolve_n_jobs
 
     return min(count, resolve_n_jobs(n_jobs))
+
+
+def configure_sample_worker_threads():
+    """Only in dedicated sample workers: override inherited numerical thread limits."""
+    for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                 "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS"):
+        os.environ[name] = "1"
+    # Numba cannot change its initialized maximum; its active limit is set below.
+    if "numba" not in sys.modules:
+        os.environ["NUMBA_NUM_THREADS"] = "1"
+
+
+def limit_loaded_python_pools():
+    """Limit numerical runtimes not covered by threadpoolctl, if initialized."""
+    for name in ("numba", "numexpr"):
+        module = sys.modules.get(name)
+        if module is not None:
+            module.set_num_threads(1)
 
 
 def completed_calls(worker, calls, workers, *, stage="tasks"):

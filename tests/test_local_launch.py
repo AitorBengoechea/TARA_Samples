@@ -267,6 +267,8 @@ class LocalLaunchTests(unittest.TestCase):
                                 base_endf=base, njoy_exec="njoy")
         self.assertEqual(generate.call_args.kwargs['n_jobs'], -1)
         self.assertTrue(generate.call_args.kwargs['combine_validation'])
+        self.assertEqual(generate.call_args.kwargs['ace_base'], base)
+        self.assertIsNone(validate.call_args.kwargs['ace_receipt'])
         self.assertIs(validate.call_args.kwargs['checked'], checked)
         self.assertEqual(validate.call_args.kwargs['n_jobs'], -1)
 

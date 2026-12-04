@@ -126,6 +126,24 @@ class HostedEndfTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):
                 hosted.validate(self.plan, self.work, self.base, n_jobs=-1, checked=checked)
 
+    def test_combined_local_validation_accepts_bound_early_ace_once(self):
+        self.generate_fixture()
+        _, raw = hosted._read_generation(self.work, self.plan)
+        checked = {i: (path, 293.6) for i, path in raw.items()}
+        ace_id = self.plan['sample_ids'][0]
+        receipt = {'sample_id': ace_id, 'endf_sha256': export._sha256(raw[ace_id]),
+                   'base_endf_sha256': export._sha256(self.base), 'ace_sha256': 'early-ace'}
+        with (patch.object(export, '_validate_ace') as ace,
+              patch.object(export, '_validated_files') as duplicate_validation,
+              redirect_stdout(io.StringIO())):
+            result = hosted.validate(self.plan, self.work, self.base, checked=checked, ace_receipt=receipt)
+            self.assertEqual(result['manifest']['ace_validation']['ace_sha256'], 'early-ace')
+            self.base.write_bytes(b'changed base')
+            with self.assertRaisesRegex(ValueError, 'receipt does not match'):
+                hosted.validate(self.plan, self.work, self.base, checked=checked, ace_receipt=receipt)
+            ace.assert_not_called()
+            duplicate_validation.assert_not_called()
+
     def test_progress_callbacks_follow_completed_files_and_ace(self):
         generation, validation = [], []
         self.generate_fixture(lambda p, phase: generation.append((p, phase)))

@@ -156,7 +156,8 @@ executable. Top-level links to the local interface are accepted, but
 cross-origin API access is rejected and requests require the local session token.
 It accepts one active calculation at a time; it does not dispatch GitHub
 workflows. The browser receives actual stage updates and percentages of
-completed ENDF files. The final ACE check is reported separately. A failed
+completed ENDF files. With multiple workers the ACE check can run during
+generation; the validation stage verifies all results before publishing. A failed
 request does not expose a downloadable archive. Only the latest request is
 available through that launcher's API. Completed validated ZIPs remain under
 `output/local-requests/<request-id>/endf-samples.zip`; the browser can also save
@@ -196,17 +197,29 @@ The local NJOY exporter uses TARA's `parallel_execution.resolve_n_jobs()` and
 handle for a small batch of selected IDs. Reconstruction, LEAPR preparation,
 NJOY execution and MF 7 / MT 4 and temperature validation all run inside the
 same worker; no scientific objects or open HDF5 handles cross process boundaries.
-Small batches amortize opening and setup overhead and permit dynamic scheduling.
-The parent retains deterministic selection, the ordered manifest, checksum
-checks, the mandatory ACE check on the first selected ID and ZIP publication.
-The local interface reports generation and file validation together, then the
-ACE check. No incomplete or failed ZIP is published.
+Smaller batches reduce idle time at the end of the run: the prototype targets
+at least eight batches per worker when the request is sufficiently large.
+The parallel workers explicitly limit numerical library threads to one,
+including inherited BLAS/OpenMP limits (using `threadpoolctl`, already a
+scikit-learn dependency in TARA's runtime) and initialized Numba/NumExpr pools.
+The parent and the sequential reference are not subject to this override.
+
+For multiple workers, the first selected ID is submitted as a singleton batch.
+After its ENDF validation, the same worker runs the mandatory ACE conversion
+while other workers continue generating and validating files. No extra worker
+or ACE process pool is allocated. The parent verifies the early ACE receipt
+against the exact selected ENDF and base evaluation bytes, and retains
+selection, manifest ordering, checksums and ZIP publication. The local
+interface reports combined completed work, then checks the validation results;
+the singleton batch is not reported as complete until ACE passes. For one
+worker and the hosted workflow, ACE remains a separate final conversion.
+No incomplete or failed ZIP is published, even if early ACE succeeded.
 
 Automatic allocation is our prototype standard, not a memory-aware policy or
 a guarantee of optimal performance on every computer. On the prototype laptop,
 six workers were fastest in the initial profiled runs; use `--n-jobs 6` for
-an explicit comparison. The unified pipeline requires fresh native equivalence
-and performance qualification. Use identical input, runtime, seed and thread
+an explicit comparison. The scheduling, thread-limit and overlapping-ACE changes require fresh native
+equivalence and performance qualification. Use identical input, runtime, seed and thread
 settings, with no competing benchmarks. Compare individual ENDF members and
 provenance rather than the compressed archive itself.
 
@@ -231,7 +244,11 @@ done
 Stage timings are inclusive; do not add them together. In the unified pool,
 `parallel_sample_pipeline` measures the complete parallel wall time. Individual
 reconstruction/deck, NJOY and validation timings are in `worker_tasks_by_pid`
-and overlap across workers. Worker task statistics are aggregated by PID and
+and overlap across workers. For parallel local CLI exports, the single ACE
+conversion also appears there as `ace_conversion_and_hash`; it is included
+in `parallel_sample_pipeline`. `ace_receipt_verification` measures only the
+final parent receipt check. With one worker `ace_conversion_and_hash` remains
+a separate wall-clock stage. Worker task statistics are aggregated by PID and
 include process CPU time and, where
 supported, CPU time of waited-for children such as NJOY. Worker wall times
 may overlap. The Linux/WSL process-tree RSS sampler includes parent and

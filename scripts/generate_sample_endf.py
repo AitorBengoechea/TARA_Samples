@@ -255,14 +255,25 @@ def _validated_files(raw_files, temperature, *, n_jobs=1):
         )
 
 
-def _sample_batch(dataset, metadata, sample_ids, temperature, njoy_exec, work, profile):
+def _sample_batch(dataset, metadata, sample_ids, temperature, njoy_exec, work, profile, ace_base=None):
     """One read-only HDF5 handle per batch, opened inside its owning worker."""
+    # Dedicated worker only: cap future library initialization before imports,
+    # then limit already-loaded native pools (including spawn/forkserver preloads).
+    parallel_tasks.configure_sample_worker_threads()
     import tables
+    from core.config import TaraConfig  # load reconstruction dependencies before limiting pools
+    from core.sampler.concrete_samplers import TaraSampler
+    from input_output.leapr.workflows import serialize_leapr_spectrum
+    from processing.deck_builders.leapr_builder import build_leapr_deck_from_module
     from processing.backends.njoy_processor import NjoyProcessor
     from processing.validators.endf_validator import EndfValidator
+    if ace_base is not None:
+        from processing.pipelines.ace_pipeline import UniversalAcePipeline
+    from threadpoolctl import threadpool_limits
 
     results = []
     timings = []
+    ace_receipt = None
 
     def timed(stage, function, *args):
         if not profile:
@@ -271,7 +282,8 @@ def _sample_batch(dataset, metadata, sample_ids, temperature, njoy_exec, work, p
         timings.append((stage, info))
         return result
 
-    with tables.open_file(dataset, mode="r") as data:
+    with threadpool_limits(limits=1), tables.open_file(dataset, mode="r") as data:
+        parallel_tasks.limit_loaded_python_pools()
         njoy = NjoyProcessor(njoy_exec=njoy_exec)
         validator = EndfValidator()
         calls = iter(_leapr_calls(data, metadata, sample_ids, temperature, work))
@@ -285,12 +297,32 @@ def _sample_batch(dataset, metadata, sample_ids, temperature, njoy_exec, work, p
             timed("njoy_generation", _write_leapr, njoy, sample_id, deck, path)
             encoded = timed("endf_validation", _validate_endf_file, validator, sample_id, path, temperature)
             results.append((sample_id, (path, encoded)))
-    return results, timings
+            if ace_base is not None:
+                # This batch contains only the first selected sample. ACE uses
+                # its worker slot, not a second pool or an extra CPU allocation.
+                ace_receipt = timed("ace_conversion_and_hash", _checked_ace,
+                                    sample_id, path, ace_base, temperature, njoy_exec, work)
+    return results, timings, ace_receipt
 
 
-def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, *, n_jobs=1, progress=None):
+def _sample_batches(sample_ids, workers, ace_base):
+    """Use small balanced batches; give the deterministic ACE sample an early slot."""
+    size = max(1, len(sample_ids) // (8 * workers))
+    if ace_base is not None:
+        yield sample_ids[:1], ace_base
+        sample_ids = sample_ids[1:]
+    for i in range(0, len(sample_ids), size):
+        yield sample_ids[i:i + size], None
+
+
+def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, *,
+                   n_jobs=1, progress=None, ace_base=None, ace_results=None):
     """Generate and validate the selected NJOY files in a single pool."""
     workers = parallel_tasks.worker_count(n_jobs, len(sample_ids))
+    if (ace_base is None) != (ace_results is None):
+        raise ValueError("An overlapping ACE check requires an input and a receipt sink.")
+    if ace_results is not None and ace_results:
+        raise ValueError("The ACE receipt sink must be empty.")
     files = {}
 
     def record(sample_id, result):
@@ -314,19 +346,24 @@ def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, *, 
         # Small contiguous batches amortize HDF5 opening/template setup while
         # allowing dynamic scheduling. No HDF5 or scientific objects are pickled.
         dataset = str(Path(data.filename).resolve())
-        batch_size = max(1, math.ceil(len(sample_ids) / (4 * workers)))
         report = performance.current()
-        calls = ((dataset, metadata, sample_ids[i:i + batch_size], temperature,
-                  njoy_exec, work, report is not None)
-                 for i in range(0, len(sample_ids), batch_size))
+        calls = ((dataset, metadata, batch, temperature, njoy_exec, work,
+                  report is not None, base)
+                 for batch, base in _sample_batches(sample_ids, workers, ace_base))
         with performance.measure("parallel_sample_pipeline"):
-            for results, timings in parallel_tasks.completed_calls(
+            for results, timings, receipt in parallel_tasks.completed_calls(
                     _sample_batch, calls, workers, stage="sample_pipeline_batch"):
                 if report is not None:
                     for stage, info in timings:
                         report.task(stage, info)
+                if receipt is not None:
+                    if ace_results is None or ace_results:
+                        raise ValueError("Unexpected or duplicate ACE receipt.")
+                    ace_results.append(receipt)
                 for sample_id, result in results:
                     record(sample_id, result)
+        if ace_base is not None and not ace_results:
+            raise ValueError("The overlapping ACE check did not complete.")
     if set(files) != expected:
         raise ValueError("One or more selected samples were not generated and validated.")
     return files
@@ -341,6 +378,25 @@ def _validate_ace(endf_path, base_endf, temperature, njoy_exec, work):
         output_dir=str(work / "ace"),
     )
     return _sha256(Path(outputs[endf_path.stem]))
+
+
+def _checked_ace(sample_id, path, base_endf, temperature, njoy_exec, work):
+    """Bind early ACE success to the exact input bytes; keep ACE outputs private."""
+    endf_hash, base_hash = _sha256(path), _sha256(base_endf)
+    with TemporaryDirectory(dir=work) as directory:
+        ace_hash = _validate_ace(path, base_endf, temperature, njoy_exec, Path(directory))
+    if (_sha256(path), _sha256(base_endf)) != (endf_hash, base_hash):
+        raise ValueError("ACE inputs changed during conversion.")
+    return {"sample_id": sample_id, "endf_sha256": endf_hash,
+            "base_endf_sha256": base_hash, "ace_sha256": ace_hash}
+
+
+def _accept_ace_receipt(receipt, sample_id, path, base_endf):
+    """Recheck early ACE inputs at the publication gate, never rerun on mismatch."""
+    if (receipt["sample_id"] != sample_id or receipt["endf_sha256"] != _sha256(path)
+            or receipt["base_endf_sha256"] != _sha256(base_endf)):
+        raise ValueError("Overlapping ACE receipt does not match the final inputs.")
+    return receipt["ace_sha256"]
 
 
 def _runtime_provenance(njoy_exec):
@@ -459,6 +515,7 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
     with TemporaryDirectory(dir=output.parent) as directory:
         work = Path(directory)
         reference = None
+        ace_results = []
         with tables.open_file(dataset, mode="r") as data:
             with performance.measure("metadata_and_selection"):
                 metadata, dataset_id = _dataset_metadata(data, material, temperature, backend)
@@ -466,7 +523,11 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
                 sample_ids = _select_ids(count, metadata["n_samples"], seed)
             if backend == "njoy":
                 with performance.measure("generation_and_validation"):
-                    files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, n_jobs=n_jobs)
+                    if workers > 1:
+                        files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work,
+                                               n_jobs=n_jobs, ace_base=base_endf.resolve(), ace_results=ace_results)
+                    else:
+                        files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, n_jobs=n_jobs)
             else:
                 parameters = _read_json(data.get_node(parameters_path))
                 spectrum = _read_reference(data, metadata)
@@ -476,14 +537,20 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
                 )
         ace_id = sample_ids[0]
         ace_start = perf_counter()
-        with performance.measure("ace_conversion_and_hash"):
-            ace_hash = _validate_ace(files[ace_id][0], base_endf, temperature, njoy_exec, work)
+        if ace_results:
+            with performance.measure("ace_receipt_verification"):
+                ace_hash = _accept_ace_receipt(ace_results[0], ace_id, files[ace_id][0], base_endf)
+        else:
+            with performance.measure("ace_conversion_and_hash"):
+                ace_hash = _validate_ace(files[ace_id][0], base_endf, temperature, njoy_exec, work)
         ace_seconds = perf_counter() - ace_start
         with performance.measure("dataset_checksum"):
             dataset_sha256 = _sha256(dataset)
         with performance.measure("runtime_and_base_checksum"):
             runtime = _runtime_provenance(njoy_exec)
             base_sha256 = _sha256(base_endf)
+            if ace_results and base_sha256 != ace_results[0]["base_endf_sha256"]:
+                raise ValueError("Base ENDF changed after overlapping ACE conversion.")
         manifest = _bundle_manifest(
             material, dataset_id, dataset_sha256, metadata, temperature, backend,
             sample_writer, runtime, seed, sample_ids, files, ace_hash, base_sha256,

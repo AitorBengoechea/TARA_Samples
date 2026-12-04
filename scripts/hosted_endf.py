@@ -42,9 +42,12 @@ def select(material, temperature, count, seed):
             "dataset_sha256": export._sha256(dataset)}
 
 
-def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1, combine_validation=False):
+def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1, combine_validation=False,
+             ace_base=None, ace_results=None):
     """Generate files; local execution may validate inside the same worker pool."""
-    export.parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]))
+    workers = export.parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]))
+    if (ace_base is None) != (ace_results is None) or (ace_base is not None and not combine_validation):
+        raise ValueError("Overlapping ACE requires combined local generation and validation.")
     import tables
 
     work = work.resolve()
@@ -63,9 +66,12 @@ def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1, combine_v
             raise ValueError("The selected sample IDs or dataset identity changed.")
         _progress("ENDF generation", 0, len(ids), progress)
         if combine_validation:
+            ace_options = ({"ace_base": ace_base.resolve(), "ace_results": ace_results}
+                           if ace_base is not None and workers > 1 else {})
             checked = export._generate_endf(
                 data, metadata, ids, temperature, njoy_exec, work, n_jobs=n_jobs,
-                progress=lambda done, total: _progress("ENDF generation and file validation", done, total, progress))
+                progress=lambda done, total: _progress("ENDF generation and file validation", done, total, progress),
+                **ace_options)
             generated = ((sample_id, path) for sample_id, (path, _) in checked.items())
         else:
             generated = export._generate_raw_endf(
@@ -104,7 +110,8 @@ def _read_generation(work, plan):
     return record, files
 
 
-def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None, n_jobs=1, checked=None):
+def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None, n_jobs=1, checked=None,
+             ace_receipt=None):
     """Validate files (or reuse in-process checks) and perform mandatory ACE."""
     export.parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]))
     work = work.resolve()
@@ -132,17 +139,25 @@ def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None, n_jobs=1
             _progress("ENDF file validation", len(files), len(ids), progress)
     if set(files) != set(ids):
         raise ValueError("One or more selected samples were not validated.")
-    print("Final NJOY ACE conversion: running", flush=True)
-    if progress is not None:
-        progress(100, "ace")
-    with TemporaryDirectory() as directory:
-        ace_hash = export._validate_ace(files[ids[0]][0], base_endf, temperature, njoy_exec, Path(directory))
+    if ace_receipt is not None:
+        if checked is None:
+            raise ValueError("An overlapping ACE receipt requires in-process file validation.")
+        ace_hash = export._accept_ace_receipt(ace_receipt, ids[0], files[ids[0]][0], base_endf)
+    else:
+        print("Final NJOY ACE conversion: running", flush=True)
+        if progress is not None:
+            progress(100, "ace")
+        with TemporaryDirectory() as directory:
+            ace_hash = export._validate_ace(files[ids[0]][0], base_endf, temperature, njoy_exec, Path(directory))
     _read_generation(work, plan)
     print("Final NJOY ACE conversion: passed", flush=True)
+    base_hash = export._sha256(base_endf)
+    if ace_receipt is not None and base_hash != ace_receipt["base_endf_sha256"]:
+        raise ValueError("Base ENDF changed after overlapping ACE conversion.")
     manifest = export._bundle_manifest(
         plan["material"], plan["dataset_id"], plan["dataset_sha256"], record["metadata"],
         temperature, "njoy", "native", record["runtime"], plan["selection_seed"], ids,
-        files, ace_hash, export._sha256(base_endf),
+        files, ace_hash, base_hash,
     )
     return {"manifest": manifest, "generation_sha256": export._sha256(work / "generation.json")}
 
