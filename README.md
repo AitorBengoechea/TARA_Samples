@@ -17,7 +17,7 @@ The graphite samples listed here are development fixtures for testing the distri
 <!-- BEGIN GENERATED SOLIDS -->
 | Material | Stochastic samples | Reference library | Sampling basis |
 | --- | ---: | --- | --- |
-| Graphite | 100,000 | JEFF-4.0 | Unrecorded |
+| Graphite | 1,000,000 | JEFF-4.0 | Graphite |
 <!-- END GENERATED SOLIDS -->
 
 *Graphite is the default sampling basis for solids.*
