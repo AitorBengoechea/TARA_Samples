@@ -1,0 +1,285 @@
+"""Export randomly selected published samples and validate one by ACE conversion."""
+
+import argparse
+import hashlib
+import json
+import math
+import random
+import secrets
+from bisect import bisect_left
+from importlib.metadata import distribution
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _sha256(path: Path) -> str:
+    """Hash a file without loading it into memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _select_ids(count: int, available: int, seed: int) -> list[int]:
+    """Select distinct positive sample IDs in reproducible sorted order."""
+    if not 1 <= count <= available:
+        raise ValueError(f"Sample count must be between 1 and {available}.")
+    return sorted(random.Random(seed).sample(range(1, available + 1), count))
+
+
+def _validate_temperature(metadata: dict, temperature: float) -> None:
+    """Check that the solid dataset supports the requested temperature in kelvin."""
+    if not math.isfinite(temperature) or temperature <= 0:
+        raise ValueError("Calculation temperature must be finite and positive.")
+    if metadata["state"] != "solid":
+        raise ValueError("This pipeline supports solid datasets.")
+    model = metadata.get("temperature_model")
+    if model is not None and model != "fixed_vdos":
+        raise ValueError(f"Unsupported solid temperature model: {model!r}.")
+    if model is None and temperature != metadata.get("temperature_k"):
+        raise ValueError(
+            "Legacy dataset requires its recorded temperature "
+            f"({metadata.get('temperature_k')} K)."
+        )
+
+
+def _read_json(node) -> dict:
+    """Decode a schema-6 UTF-8 JSON byte array."""
+    return json.loads(node.read().tobytes())
+
+
+def _ids_in_range(sample_ids, first, stop):
+    """Return selected IDs in the stored half-open interval."""
+    return sample_ids[bisect_left(sample_ids, first):bisect_left(sample_ids, stop)]
+
+
+def _reconstruct(data, metadata, sample_ids):
+    """Yield the selected ID and TARA spectrum using only the selected HDF5 rows."""
+    from core.config import TaraConfig
+    from core.data.input_pdos import PhononSpectra
+    from core.sampler.concrete_samplers import TaraSampler
+
+    source = data.root.reference
+    reference = PhononSpectra.from_standardized(
+        source.energy_ev.read(), source.density_per_ev.read(),
+        original_starts_at_zero=bool(source._v_attrs.original_starts_at_zero),
+        normalized=metadata["auto_normalize_reference"],
+    )
+    for row in data.root.case_index:
+        case_ids = _ids_in_range(sample_ids, row["first_sample_id"], row["stop_sample_id"])
+        if not case_ids:
+            continue
+        case = data.get_node(data.root.samples, f"case_{row['case_id']:06d}")
+        generation = _read_json(case.generation_json)
+        sampler = TaraSampler(
+            config=TaraConfig(**_read_json(case.config_json)), spectra=reference,
+            amplitude_method=generation["amplitude_method"],
+            spatial_method=generation["spatial_method"],
+        )
+        yield from _reconstruct_case(case, sampler, case_ids)
+
+
+def _reconstruct_case(case, sampler, sample_ids):
+    """Replay selected rows of each topology block without reordering its boundaries."""
+    from tables import Group
+
+    for block in case._f_iter_nodes():
+        if not isinstance(block, Group):
+            continue
+        first = int(block._v_attrs.first_sample_id)
+        selected = _ids_in_range(sample_ids, first, block._v_attrs.stop_sample_id)
+        if not selected:
+            continue
+        boundaries = block.boundaries_ev.read()
+        amplitude = getattr(block, "amplitude_multipliers", None)
+        for sample_id in selected:
+            row = sample_id - first
+            if block.sample_id[row] != sample_id:
+                raise ValueError(f"Stored sample ID does not match requested ID {sample_id}.")
+            yield sample_id, sampler.reconstruct_sample(
+                boundaries=boundaries,
+                spatial_multipliers=block.spatial_multipliers[row],
+                amplitude_multipliers=None if amplitude is None else amplitude[row],
+                mode=str(case._v_attrs.evaluation_mode),
+            )
+
+
+def _leapr_template(parameters):
+    """Map stored NJOY metadata to TARA's LEAPR input model."""
+    import numpy as np
+    from input_output.leapr.core import LeaprFile
+
+    block = dict(parameters["temperature_block"])
+    if block["nd"] or parameters.get("source_discrete_modes", {}).get("nd"):
+        raise ValueError("The pipeline has been qualified for continuous LEAPR spectra only.")
+    template = LeaprFile("<schema-6 NJOY metadata>")
+    # The stored cards supply the grids and material parameters. TARA supplies the sample density.
+    for key in ("module_call_line", "file_units_line", "title", "run_control_params",
+                "material_info", "principal_scatterer", "secondary_scatterer", "grid_params",
+                "alpha_grid", "beta_grid", "stop_card_found"):
+        setattr(template, key, parameters[key])
+    template.temp_blocks = [block]
+    template.first_positive_energy_grid = np.arange(block["ni"]) * block["delta"]
+    # Schema 6 omits LEAPR comments. Supply the five ENDF-6 MF 1 descriptive records.
+    template.footer_comments = [
+        "'TARA_Samples thermal scattering law'/\n",
+        "'NJOY LEAPR calculation from a stored stochastic spectrum'/\n",
+        "'Sample reconstructed from the published reference and multipliers'/\n",
+        "'The calculation temperature is recorded in MF 7'/\n",
+        "'See the ZIP manifest for sample and dataset provenance'/\n",
+    ]
+    return template
+
+
+def _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work):
+    """Generate and validate one single-temperature MF 7 file per selected sample."""
+    from input_output.leapr.workflows import serialize_leapr_spectrum
+    from processing.backends.njoy_processor import NjoyProcessor
+    from processing.deck_builders.leapr_builder import build_leapr_deck_from_module
+    from processing.validators.endf_validator import EndfValidator
+    from processing.validators.tsl_temperature import read_tsl_temperatures
+
+    parameters = _read_json(data.root.reconstruction.njoy.parameters_json)
+    template = _leapr_template(parameters)
+    njoy = NjoyProcessor(njoy_exec=njoy_exec)
+    validator = EndfValidator()
+    files = {}
+    for sample_id, spectrum in _reconstruct(data, metadata, sample_ids):
+        if sample_id in files:
+            raise ValueError(f"Sample ID {sample_id} occurs in multiple topology blocks.")
+        path = work / f"sample_{sample_id:06d}.endf"
+        module = serialize_leapr_spectrum(
+            template, spectrum, temperature=temperature, export_full_spectra=True,
+            material_state="solid",
+        )
+        njoy.execute_leapr(build_leapr_deck_from_module(module), str(path))
+        if not validator.validate_sab_tape(str(path)):
+            raise ValueError(f"Sample {sample_id} failed MF 7 / MT 4 validation.")
+        validator.validate_tsl_temperature(str(path), temperature, sample_id=str(sample_id))
+        encoded, = read_tsl_temperatures(path)
+        files[sample_id] = (path, encoded)
+    if files.keys() != set(sample_ids):
+        raise ValueError("One or more selected sample IDs are missing from the dataset.")
+    return files
+
+
+def _validate_ace(endf_path, base_endf, temperature, njoy_exec, work):
+    """Run TARA's native ACE pipeline on exactly one generated ENDF tape."""
+    from processing.pipelines.ace_pipeline import UniversalAcePipeline
+
+    outputs = UniversalAcePipeline(njoy_exec=njoy_exec, n_jobs=1).run_from_directory(
+        base_endf_path=str(base_endf), temperature=temperature, tsl_directory=str(endf_path),
+        output_dir=str(work / "ace"),
+    )
+    return _sha256(Path(outputs[endf_path.stem]))
+
+
+def _runtime_provenance(njoy_exec):
+    """Identify the installed TARA distribution and the NJOY binary used."""
+    from processing.backends.njoy_executable import resolve_njoy_executable
+
+    tara = distribution("tara")
+    install = json.loads(tara.read_text("direct_url.json") or "{}")
+    return {
+        "tara_version": tara.version,
+        "tara_commit": install.get("vcs_info", {}).get("commit_id"),
+        "njoy_sha256": _sha256(resolve_njoy_executable(njoy_exec)),
+    }
+
+
+def _dataset_path(material: str) -> Path:
+    """Resolve a published material without accepting a path as a material ID."""
+    materials = ROOT / "materials"
+    catalogue = json.loads((materials / "manifest.json").read_text(encoding="utf-8"))
+    if Path(material).name != material or not any(
+        entry["material_id"] == material for entry in catalogue["materials"]
+    ):
+        raise ValueError(f"Unknown material: {material!r}.")
+    return materials / f"{material}.h5"
+
+
+def _publish_zip(output, archive, files, manifest):
+    """Write a staged archive and publish it without replacing an existing ZIP."""
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
+        for sample in manifest["samples"]:
+            path, _ = files[sample["sample_id"]]
+            bundle.write(path, arcname=path.name)
+        bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
+    output.hardlink_to(archive)
+
+
+def generate_bundle(material, temperature, count, output, *, seed, base_endf, njoy_exec):
+    """Publish a new ZIP only after all ENDF files and the ACE spot check pass."""
+    import tables
+
+    if output.suffix.lower() != ".zip" or output.exists():
+        raise ValueError("Output must be a new .zip file.")
+    if not base_endf.is_file():
+        raise ValueError(f"Base neutron ENDF file does not exist: {base_endf}.")
+    dataset = _dataset_path(material)
+    with TemporaryDirectory(dir=output.parent) as directory:
+        work = Path(directory)
+        with tables.open_file(dataset, mode="r") as data:
+            attrs = data.root._v_attrs
+            if attrs.schema_version != 6:
+                raise ValueError(f"Unsupported HDF5 schema version: {attrs.schema_version}.")
+            metadata = json.loads(attrs.metadata_json)
+            if metadata["material"] != material:
+                raise ValueError("The dataset material differs from the catalogue.")
+            _validate_temperature(metadata, temperature)
+            if "/reconstruction/njoy/parameters_json" not in data:
+                raise ValueError("The dataset has no NJOY reconstruction parameters.")
+            sample_ids = _select_ids(count, metadata["n_samples"], seed)
+            files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work)
+            dataset_id = str(attrs.dataset_id)
+        ace_id = sample_ids[0]
+        ace_hash = _validate_ace(files[ace_id][0], base_endf, temperature, njoy_exec, work)
+        manifest = {
+            "material": material,
+            "dataset_id": dataset_id,
+            "dataset_sha256": _sha256(dataset),
+            "reference_library": metadata["nuclear_data_library"],
+            "engine_source": metadata.get("sources", {}).get(".leapr"),
+            "temperature_k": temperature,
+            "engine": "njoy",
+            "runtime": _runtime_provenance(njoy_exec),
+            "selection_seed": seed,
+            "samples": [
+                {"sample_id": sample_id, "file": files[sample_id][0].name,
+                 "encoded_temperature_k": files[sample_id][1]}
+                for sample_id in sample_ids
+            ],
+            "ace_validation": {"sample_id": ace_id, "ace_sha256": ace_hash,
+                               "base_endf_sha256": _sha256(base_endf)},
+        }
+        _publish_zip(output, work / "samples.zip", files, manifest)
+
+
+def main() -> None:
+    """Run the local sample distribution pipeline with a mandatory ACE spot check."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("material", help="Material ID in materials/manifest.json")
+    parser.add_argument("temperature", type=float, help="ENDF calculation temperature in kelvin")
+    parser.add_argument("count", type=int, help="Number of stochastic samples")
+    parser.add_argument("output", type=Path, help="Path to a new ZIP file")
+    parser.add_argument("--base-endf", type=Path, required=True, help="Base neutron ENDF for ACE")
+    parser.add_argument("--njoy", default="njoy", help="NJOY executable name or path")
+    parser.add_argument("--seed", type=int, help="Seed for sample selection")
+    args = parser.parse_args()
+    seed = secrets.randbits(64) if args.seed is None else args.seed
+    try:
+        generate_bundle(
+            args.material, args.temperature, args.count, args.output, seed=seed,
+            base_endf=args.base_endf, njoy_exec=args.njoy,
+        )
+    except (OSError, ValueError, RuntimeError, ImportError, KeyError) as error:
+        parser.exit(1, f"error: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

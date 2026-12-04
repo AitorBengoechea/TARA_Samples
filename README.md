@@ -48,6 +48,18 @@ python scripts/filter_samples.py datasets/my-material/my-temperature/my-format 1
 
 Omit `--seed` for a fresh random selection. Use the same seed, input filenames, and Python version to reproduce the selection. The destination directory must exist. The filter requires a new ZIP path and writes exactly the requested number of files.
 
+## Local graphite ENDF pilot
+
+Use Python 3.13 or later with TARA and its dependencies installed, including PyTables, and make NJOY available on your PATH. The example uses TARA's C-12 neutron ENDF fixture as the base evaluation for the ACE check. Adjust the path to your TARA checkout and use `--njoy` if NJOY is installed outside your PATH.
+
+```bash
+mkdir -p output
+python scripts/generate_sample_endf.py graphite 293.6 10 output/graphite-10.zip \
+  --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+```
+
+The graphite development fixture supports its recorded 293.6 K temperature in this pilot. The command selects ten existing stochastic sample IDs without replacement, reconstructs their spectra, and validates every generated ENDF file for MF 7 / MT 4 and its encoded temperature. TARA then converts one of those same files to ACE through NJOY. The ZIP is published after that check passes. It contains the ten ENDF files and a manifest recording selection, temperatures, provenance, and the ACE validation result. The ACE file is a temporary validation output.
+
 ## Verification
 
 ```bash
