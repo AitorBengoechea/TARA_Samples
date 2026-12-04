@@ -5,6 +5,7 @@ import json
 import re
 from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
 
 SOLIDS_HEADER = (
@@ -58,10 +59,10 @@ def _material_rows(materials: list[dict]) -> tuple[list[str], list[str]]:
         )
         basis_label = "Unrecorded" if basis is None else _label(basis)
         columns = [
-            name,
+            f"[{name}](materials/{quote(material_id, safe='')}.h5)",
             f"{count:,}",
             _cell(entry["nuclear_data_library"]),
-            "Default" if default_solid else basis_label,
+            "[Default](docs/materials.md#default-sampling)" if default_solid else basis_label,
         ]
 
         match state:

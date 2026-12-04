@@ -56,15 +56,19 @@ class UpdateMaterialsReadmeTests(unittest.TestCase):
         rendered = update_materials_readme.render_readme(
             README_TEMPLATE, [solid, overridden, liquid]
         )
-        self.assertIn("| Graphite | 100,000 | JEFF-4.0 | Default |", rendered)
-        self.assertIn("| Aluminium | 100,000 | JEFF-4.0 | Graphite |", rendered)
-        self.assertIn("| Water | 350.5 | 200 | ENDF/B-VIII.0 | Water |", rendered)
+        self.assertIn(
+            "| [Graphite](materials/graphite.h5) | 100,000 | JEFF-4.0 | "
+            "[Default](docs/materials.md#default-sampling) |",
+            rendered,
+        )
+        self.assertIn("| [Aluminium](materials/aluminium.h5) | 100,000 | JEFF-4.0 | Graphite |", rendered)
+        self.assertIn("| [Water](materials/water.h5) | 350.5 | 200 | ENDF/B-VIII.0 | Water |", rendered)
         self.assertNotIn("293.6", rendered)
         self.assertIn("*Explanation of default sampling for solids.*", rendered)
 
     def test_legacy_fixture_and_empty_liquids(self):
         rendered = update_materials_readme.render_readme(README_TEMPLATE, [GRAPHITE])
-        self.assertIn("| Graphite | 100,000 | JEFF-4.0 | Unrecorded |", rendered)
+        self.assertIn("| [Graphite](materials/graphite.h5) | 100,000 | JEFF-4.0 | Unrecorded |", rendered)
         self.assertIn("No liquid datasets are currently listed.", rendered)
         self.assertTrue(rendered.endswith("Keep this paragraph.\n"))
 
@@ -88,4 +92,7 @@ class UpdateMaterialsReadmeTests(unittest.TestCase):
             self.assertEqual(readme.read_bytes(), original)
             subprocess.run(command, check=True)
             subprocess.run([*command, "--check"], check=True)
-            self.assertIn(b"| Graphite | 100,000 | JEFF-4.0 | Unrecorded |\r\n", readme.read_bytes())
+            self.assertIn(
+                b"| [Graphite](materials/graphite.h5) | 100,000 | JEFF-4.0 | Unrecorded |\r\n",
+                readme.read_bytes(),
+            )
