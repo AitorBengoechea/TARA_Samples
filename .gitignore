@@ -9,3 +9,7 @@ SHA256SUMS
 # Python
 __pycache__/
 *.pyc
+
+# Miscellaneous
+test_output.txt
+*:Zone.Identifier
