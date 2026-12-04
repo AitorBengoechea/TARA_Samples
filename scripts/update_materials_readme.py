@@ -50,14 +50,21 @@ def _material_rows(materials: list[dict]) -> tuple[list[str], list[str]]:
         if not isinstance(configuration, dict):
             raise ValueError(f"{material_id}: sampling_configuration must be an object.")
         basis = configuration.get("basis")
+        state = entry["material_state"]
+        default_solid = (
+            state == "solid"
+            and configuration.get("type") == "default"
+            and not configuration.get("overrides")
+        )
+        basis_label = "Unrecorded" if basis is None else _label(basis)
         columns = [
             name,
             f"{count:,}",
             _cell(entry["nuclear_data_library"]),
-            "Unrecorded" if basis is None else _label(basis),
+            "Default" if default_solid else basis_label,
         ]
 
-        match entry["material_state"]:
+        match state:
             case "solid":
                 solids.append("| " + " | ".join(columns) + " |")
             case "liquid":

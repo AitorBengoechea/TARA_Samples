@@ -16,7 +16,7 @@ README_TEMPLATE = """# TARA_Samples
 <!-- BEGIN GENERATED SOLIDS -->
 <!-- END GENERATED SOLIDS -->
 
-*Graphite is the default sampling basis for solids.*
+*Explanation of default sampling for solids.*
 
 ### Liquids
 
@@ -45,11 +45,22 @@ class UpdateMaterialsReadmeTests(unittest.TestCase):
             "nuclear_data_library": "ENDF/B-VIII.0",
             "sampling_configuration": {"type": "material-specific", "basis": "water"},
         }
-        rendered = update_materials_readme.render_readme(README_TEMPLATE, [solid, liquid])
-        self.assertIn("| Graphite | 100,000 | JEFF-4.0 | Graphite |", rendered)
+        overridden = {
+            **solid,
+            "material_id": "aluminium",
+            "sampling_configuration": {
+                **solid["sampling_configuration"],
+                "overrides": {"max_energy_shift_mev": 2},
+            },
+        }
+        rendered = update_materials_readme.render_readme(
+            README_TEMPLATE, [solid, overridden, liquid]
+        )
+        self.assertIn("| Graphite | 100,000 | JEFF-4.0 | Default |", rendered)
+        self.assertIn("| Aluminium | 100,000 | JEFF-4.0 | Graphite |", rendered)
         self.assertIn("| Water | 350.5 | 200 | ENDF/B-VIII.0 | Water |", rendered)
         self.assertNotIn("293.6", rendered)
-        self.assertIn("*Graphite is the default sampling basis for solids.*", rendered)
+        self.assertIn("*Explanation of default sampling for solids.*", rendered)
 
     def test_legacy_fixture_and_empty_liquids(self):
         rendered = update_materials_readme.render_readme(README_TEMPLATE, [GRAPHITE])
