@@ -2,7 +2,6 @@
 
 import io
 import json
-import shutil
 import tempfile
 import unittest
 from contextlib import nullcontext, redirect_stdout
@@ -46,7 +45,7 @@ class HostedEndfTests(unittest.TestCase):
         self.plan = hosted.select("graphite", 293.6, 4, 42)
         self.work = self.root / "generated"
 
-    def generate_fixture(self):
+    def generate_fixture(self, progress=None):
         def raw(_data, _metadata, ids, _temperature, _njoy, work):
             # Completion order need not match ID order.
             for sample_id in reversed(ids):
@@ -55,14 +54,14 @@ class HostedEndfTests(unittest.TestCase):
                 yield sample_id, path
 
         with patch.object(export, "_generate_raw_endf", side_effect=raw), redirect_stdout(io.StringIO()) as log:
-            hosted.generate(self.plan, self.work)
+            hosted.generate(self.plan, self.work, progress=progress)
         return log.getvalue()
 
-    def receipt(self):
+    def receipt(self, progress=None):
         with (patch.object(export, "_validate_endf_file", return_value=293.6) as per_file,
               patch.object(export, "_validate_ace", return_value="ace-digest") as ace,
               redirect_stdout(io.StringIO()) as log):
-            receipt = hosted.validate(self.plan, self.work, self.base)
+            receipt = hosted.validate(self.plan, self.work, self.base, progress=progress)
         self.assertEqual(per_file.call_count, 4)
         ace.assert_called_once()
         self.assertEqual(ace.call_args.args[0].name, f"sample_{self.plan['sample_ids'][0]:06d}.endf")
@@ -76,11 +75,9 @@ class HostedEndfTests(unittest.TestCase):
             self.assertEqual([int(line.rsplit(' ', 1)[-1][:-1]) for line in log.splitlines()
                               if line.endswith('%')], [0, 25, 50, 75, 100])
         self.assertIn("Final NJOY ACE conversion: passed", validation_log)
-        # Simulate artifact transfer to a separate runner.
-        transferred = self.root / "downloaded"
-        shutil.copytree(self.work, transferred)
+        # The workflow stages share the same workspace.
         output = self.root / "hosted.zip"
-        hosted.publish(self.plan, transferred, receipt, output)
+        hosted.publish(self.plan, self.work, receipt, output)
         local = self.root / "local.zip"
 
         def local_endf(_data, _metadata, ids, temperature, _njoy, work):
@@ -99,6 +96,13 @@ class HostedEndfTests(unittest.TestCase):
             self.assertEqual(actual.namelist(), expected.namelist())
             for name in expected.namelist():
                 self.assertEqual(actual.read(name), expected.read(name))
+
+    def test_progress_callbacks_follow_completed_files_and_ace(self):
+        generation, validation = [], []
+        self.generate_fixture(lambda p, phase: generation.append((p, phase)))
+        self.receipt(lambda p, phase: validation.append((p, phase)))
+        self.assertEqual(generation, [(p, None) for p in (0, 25, 50, 75, 100)])
+        self.assertEqual(validation, generation + [(100, "ace")])
 
     def test_changed_dataset_rejected_before_generation(self):
         self.dataset.write_bytes(b"different dataset")
@@ -169,3 +173,38 @@ class HostedEndfTests(unittest.TestCase):
         key, value = output.read_text().strip().split("=", 1)
         self.assertEqual(key, "plan")
         self.assertEqual(json.loads(value), self.plan)
+
+    def test_step_output_handoff_in_one_workspace(self):
+        """Exercise the CLI handoffs used by the single-job workflow."""
+        step_output = self.root / "github-output"
+        output = self.root / "hosted.zip"
+
+        def run_step(*arguments, **environment):
+            step_output.write_text("", encoding="utf-8")
+            with (patch.dict("os.environ", {"GITHUB_OUTPUT": str(step_output), **environment}),
+                  patch("sys.argv", ["hosted_endf.py", *map(str, arguments)]),
+                  redirect_stdout(io.StringIO())):
+                hosted.main()
+            return dict(line.split("=", 1) for line in step_output.read_text().splitlines())
+
+        def raw(_data, _metadata, ids, _temperature, _njoy, work):
+            for sample_id in reversed(ids):
+                path = work / f"sample_{sample_id:06d}.endf"
+                path.write_bytes(f"fixture-{sample_id}".encode())
+                yield sample_id, path
+
+        with patch.object(hosted.secrets, "randbits", return_value=42):
+            selected = run_step("select", "graphite", 293.6, 4)["plan"]
+        self.assertEqual(json.loads(selected), self.plan)
+        with patch.object(export, "_generate_raw_endf", side_effect=raw):
+            run_step("generate", self.work, SELECTION_PLAN=selected)
+        self.assertFalse(output.exists())
+        with (patch.object(export, "_validate_endf_file", return_value=293.6),
+              patch.object(export, "_validate_ace", return_value="ace-digest")):
+            receipt = run_step("validate", self.work, self.base, SELECTION_PLAN=selected)["receipt"]
+        self.assertFalse(output.exists())
+        run_step("publish", self.work, output, SELECTION_PLAN=selected, VALIDATION_RECEIPT=receipt)
+        with ZipFile(output) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertEqual([item["sample_id"] for item in manifest["samples"]], self.plan["sample_ids"])
+            self.assertEqual(len(archive.namelist()), 5)

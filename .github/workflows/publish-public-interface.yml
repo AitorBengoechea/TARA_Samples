@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'docs/public-interface-preview.html'
+      - 'docs/request-backend.mjs'
+      - 'tests/test_request_backend.mjs'
       - 'logo/logo_mod.png'
       - 'logo/logo_2.jpg'
       - 'scripts/build_public_site.py'
@@ -14,6 +16,8 @@ on:
     branches: [main]
     paths:
       - 'docs/public-interface-preview.html'
+      - 'docs/request-backend.mjs'
+      - 'tests/test_request_backend.mjs'
       - 'logo/logo_mod.png'
       - 'logo/logo_2.jpg'
       - 'scripts/build_public_site.py'
@@ -36,12 +40,16 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /docs/public-interface-preview.html
+            /docs/request-backend.mjs
+            /tests/test_request_backend.mjs
             /logo/logo_mod.png
             /logo/logo_2.jpg
             /scripts/build_public_site.py
             /tests/test_build_public_site.py
       - name: Verify static site build
         run: python3 -m unittest discover -s tests -p test_build_public_site.py -v
+      - name: Verify request adapter
+        run: node --test tests/test_request_backend.mjs
       - name: Assemble public interface
         run: python3 scripts/build_public_site.py "$RUNNER_TEMP/public-site"
       - name: Upload Pages artifact

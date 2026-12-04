@@ -1,0 +1,131 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {STAGES, createSimulationBackend, validateRequest, thermalScatteringRows, formatArchiveSize} from '../docs/request-backend.mjs';
+
+const input = {material: 'graphite', temperature_k: 293.6, count: 10};
+
+test('input validation preserves the three scientific inputs', () => {
+  assert.deepEqual(validateRequest(input), input);
+  for (const change of [{material:'liquid'}, {temperature_k:0}, {temperature_k:Infinity},
+    {temperature_k:'293.6'}, {count:0}, {count:11}, {count:2.5}]) {
+    assert.throws(() => validateRequest({...input, ...change}));
+  }
+});
+
+test('simulation exposes ordered stages, separate progress and ACE phase', async () => {
+  let clock = 0;
+  const backend = createSimulationBackend({now: () => clock});
+  const {id} = await backend.submit(input);
+  const checkpoints = [
+    [0, STAGES[0], null, null], [900, STAGES[1], null, null],
+    [1800, STAGES[2], 0, null], [2900, STAGES[2], 50, null],
+    [4000, STAGES[3], 0, null], [5100, STAGES[3], 50, null],
+    [6200, STAGES[3], 100, 'ace'], [7100, STAGES[4], null, null],
+    [8000, null, null, null],
+  ];
+  for (const [time, stage, progress, phase] of checkpoints) {
+    clock = time;
+    const status = await backend.getStatus(id);
+    assert.deepEqual(status, {id, request: input, mode: 'simulation',
+      state: stage === null ? 'succeeded' : 'running', stage,
+      progress_percent: progress, phase, error: null, download_available: false});
+    assert.equal(await backend.getDownload(id), null);
+  }
+});
+
+test('reject invalid and overlapping requests, allow a new completed preview', async () => {
+  let clock = 0;
+  const backend = createSimulationBackend({now: () => clock});
+  await assert.rejects(backend.submit({...input, count: 0}));
+  await assert.rejects(backend.getStatus('unknown'));
+  await assert.rejects(backend.getDownload('unknown'));
+  const {id} = await backend.submit(input);
+  await assert.rejects(backend.submit(input));
+  const status = await backend.getStatus(id);
+  status.request.count = 999;
+  assert.equal((await backend.getStatus(id)).request.count, 10);
+  clock = 8000;
+  const next = await backend.submit({...input, count: 1});
+  assert.notEqual(next.id, id);
+  assert.equal((await backend.getStatus(next.id)).request.count, 1);
+  await assert.rejects(backend.getStatus(id));
+});
+
+test('local adapter authenticates same-origin requests and downloads only a validated result', async () => {
+  const {createLocalBackend} = await import('../docs/request-backend.mjs');
+  let done = false;
+  const calls = [];
+  const backend = createLocalBackend('test-token', {
+    fetcher: async (path, options) => {
+      calls.push([path, options]);
+      assert.equal(options.headers['X-TARA-Session'], 'test-token');
+      if (path === '/api/requests') {
+        assert.equal(options.method, 'POST');
+        assert.deepEqual(JSON.parse(options.body), input);
+        return {ok: true, json: async () => ({id: 'local-id'})};
+      }
+      if (path.endsWith('/download')) return {ok: true, blob: async () => 'zip'};
+      return {ok: true, json: async () => ({state: done ? 'succeeded' : 'running', download_available: done})};
+    }, makeDownloadURL: blob => `blob:${blob}`,
+  });
+  const {id} = await backend.submit(input);
+  assert.equal(id, 'local-id');
+  assert.equal(await backend.getDownload(id), null);
+  assert.equal(calls.length, 2);
+  done = true;
+  assert.equal(await backend.getDownload(id), 'blob:zip');
+  assert.equal(calls.at(-1)[0], '/api/requests/local-id/download');
+});
+
+test('local adapter propagates server errors', async () => {
+  const {createLocalBackend} = await import('../docs/request-backend.mjs');
+  const backend = createLocalBackend('test-token', {fetcher: async () => ({ok: false, status: 409,
+    json: async () => ({error: 'A local calculation is already running.'})})});
+  await assert.rejects(backend.submit(input), /already running/);
+});
+
+
+test('only the local adapter sends an authenticated shutdown request', async () => {
+  const {createLocalBackend} = await import('../docs/request-backend.mjs');
+  const backend = createLocalBackend('test-token', {fetcher: async (path, options) => {
+    assert.equal(path, '/api/close');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers['X-TARA-Session'], 'test-token');
+    return {ok: true, json: async () => ({closed: true})};
+  }});
+  assert.deepEqual(await backend.close(), {closed: true});
+  assert.equal(createSimulationBackend().close, undefined);
+});
+
+const resultSummary = {
+  material: 'graphite', material_state: 'solid', temperature_k: 293.6,
+  encoded_temperatures_k: [293.6], sample_count: 2, reference_library: 'JEFF-4.0',
+  engine: 'njoy', tara_version: '1.1.10', archive_bytes: 1044377,
+};
+
+test('solid summary matches the requested row order without encoded temperatures', () => {
+  assert.deepEqual(thermalScatteringRows(resultSummary), [
+    ['Material', 'graphite'], ['Requested temperature', '293.6 K'],
+    ['Stochastic samples', 2], ['Reference library', 'JEFF-4.0'],
+    ['Processing engine', 'NJOY'], ['TARA version', '1.1.10'], null,
+    ['ENDF structure and temperature', 'Passed'], ['NJOY ACE conversion', 'Passed'],
+    null, ['ZIP size', '1.04 MB'],
+  ]);
+});
+
+test('liquid summary includes encoded temperatures immediately after the request', () => {
+  const rows = thermalScatteringRows({...resultSummary, material: 'fixture-liquid',
+    material_state: 'liquid', temperature_k: 300, encoded_temperatures_k: [299.9, 300]});
+  assert.deepEqual(rows.slice(0, 3), [
+    ['Material', 'fixture-liquid'], ['Requested temperature', '300 K'],
+    ['Encoded temperature(s)', '299.9, 300 K'],
+  ]);
+  assert.equal(rows.length, thermalScatteringRows(resultSummary).length + 1);
+});
+
+test('ZIP sizes use readable decimal units', () => {
+  for (const [bytes, expected] of [[999, '999 bytes'], [1000, '1.00 kB'],
+      [1044377, '1.04 MB'], [2500000000, '2.50 GB']]) {
+    assert.equal(formatArchiveSize(bytes), expected);
+  }
+});
