@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import random
 import secrets
 from bisect import bisect_left
@@ -200,11 +201,16 @@ def _runtime_provenance(njoy_exec):
 
     tara = distribution("tara")
     install = json.loads(tara.read_text("direct_url.json") or "{}")
-    return {
+    runtime = {
         "tara_version": tara.version,
-        "tara_commit": install.get("vcs_info", {}).get("commit_id"),
+        "tara_commit": (
+            install.get("vcs_info", {}).get("commit_id") or os.environ.get("TARA_SAMPLES_TARA_COMMIT")
+        ),
         "njoy_sha256": _sha256(resolve_njoy_executable(njoy_exec)),
     }
+    if image := os.environ.get("TARA_SAMPLES_RUNTIME_IMAGE"):
+        runtime["runtime_image"] = image
+    return runtime
 
 
 def _dataset_path(material: str) -> Path:

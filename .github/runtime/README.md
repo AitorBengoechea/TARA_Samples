@@ -1,11 +1,11 @@
-# TARA runtime
+# ENDF runtime
 
-The public [TARA runtime image](https://github.com/AitorBengoechea/TARA_Samples/pkgs/container/tara_samples-runtime) bundles Python 3.13, TARA and its Python dependencies, NCrystal with the Liquids plugin, and NJOY2016. The existing `verified` image passed the runtime smoke tests at publication. Compatibility with compact HDF5 reconstruction and ENDF generation from those datasets still needs to be validated.
+[Generate ENDF ZIP](../workflows/generate-endf.yml) runs in TARA’s public [CI runtime image](https://github.com/AitorBengoechea/TARA/pkgs/container/tara-ci), pinned by digest. The image provides Python, NJOY and its system libraries, NCrystal, endf-parserpy, and TARA’s scientific dependencies. TARA maintains the [Dockerfile](https://github.com/AitorBengoechea/TARA/blob/main/.github/ci/Dockerfile) and the image publication workflow.
 
-## Publishing
+The export job checks out the selected TARA commit, installs it from that checkout without resolving scientific dependencies, and uses the same checkout’s neutron ENDF file for the ACE spot check. Pip can fetch TARA’s build backend in its temporary build environment. The ZIP manifest records the image digest, TARA commit, and NJOY executable checksum.
 
-**Publish TARA runtime** is configured to run at 04:17 UTC on the first day of each month and by manual dispatch. Rebuilding requires restoring `.github/runtime/Dockerfile` and `.github/runtime/smoke-test.sh`, which are missing from the current branch.
+## Updating the runtime
 
-The workflow resolves the TARA default branch to one commit. It is designed to build and smoke-test the image, publish a candidate tag, then pull and smoke-test that image by digest before updating `verified`. It records the image digest and TARA revision in the workflow summary.
+The workflow has two independent pins. Update `TARA_REVISION` to change the scientific code. Update the container image digest when a new set of dependencies is needed. Use a digest verified by TARA's runtime publishing workflow so public forks can pull it.
 
-The historical **Verify pinned TARA runtime** pull request workflow is absent from the current branch. The active pull request check runs the standalone sample-filter tests.
+After changing either pin, run the graphite example at 293.6 K and confirm that the uploaded ZIP contains the selected ENDF files and that the ACE spot check passed. The hosted workflow uses the native NJOY path. For the local experimental writer, see the [qualified NCrystal and endf-parserpy versions](../../docs/mf7-export.md#experimental-one-pass-writer).
