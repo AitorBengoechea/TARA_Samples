@@ -156,7 +156,8 @@ executable. Top-level links to the local interface are accepted, but
 cross-origin API access is rejected and requests require the local session token.
 It accepts one active calculation at a time; it does not dispatch GitHub
 workflows. The browser receives actual stage updates and percentages of
-completed ENDF files. The final ACE check is reported separately. A failed
+completed ENDF files. With multiple workers the ACE check can run during
+generation; the validation stage verifies all results before publishing. A failed
 request does not expose a downloadable archive. Only the latest request is
 available through that launcher's API. Completed validated ZIPs remain under
 `output/local-requests/<request-id>/endf-samples.zip`; the browser can also save
@@ -182,5 +183,93 @@ mkdir -p output
 Use a new ZIP filename and adjust the base file path to your own evaluation.
 The seed reproduces sample selection; omit it for a fresh draw. With an
 existing compatible environment, use its Python and NJOY executable instead.
+
+### Parallel NJOY processing
+
+Local NJOY CLI exports and the local launcher default to `--n-jobs -1`,
+TARA's automatic CPU allocation capped by the number of requested samples.
+Use `--n-jobs 1` for the sequential reference or a positive integer to override
+allocation. The optional NCrystal backend and the staged GitHub Actions workflow
+remain sequential by default.
+
+The local NJOY exporter uses TARA's `parallel_execution.resolve_n_jobs()` and
+`create_executor()` APIs. Each worker opens an independent read-only HDF5
+handle for a small batch of selected IDs. Reconstruction, LEAPR preparation,
+NJOY execution and MF 7 / MT 4 and temperature validation all run inside the
+same worker; no scientific objects or open HDF5 handles cross process boundaries.
+Smaller batches reduce idle time at the end of the run: the prototype targets
+at least eight batches per worker when the request is sufficiently large.
+The parallel workers explicitly limit numerical library threads to one,
+including inherited BLAS/OpenMP limits (using `threadpoolctl`, already a
+scikit-learn dependency in TARA's runtime) and initialized Numba/NumExpr pools.
+The parent and the sequential reference are not subject to this override.
+
+For multiple workers, the first selected ID is submitted as a singleton batch.
+After its ENDF validation, the same worker runs the mandatory ACE conversion
+while other workers continue generating and validating files. No extra worker
+or ACE process pool is allocated. The parent verifies the early ACE receipt
+against the exact selected ENDF and base evaluation bytes, and retains
+selection, manifest ordering, checksums and ZIP publication. The local
+interface reports combined completed work, then checks the validation results;
+the singleton batch is not reported as complete until ACE passes. For one
+worker and the hosted workflow, ACE remains a separate final conversion.
+No incomplete or failed ZIP is published, even if early ACE succeeded.
+
+Automatic allocation is our prototype standard, not a memory-aware policy or
+a guarantee of optimal performance on every computer. On the prototype laptop,
+six workers were fastest in the initial profiled runs; use `--n-jobs 6` for
+an explicit comparison. The scheduling, thread-limit and overlapping-ACE changes require fresh native
+equivalence and performance qualification. Use identical input, runtime, seed and thread
+settings, with no competing benchmarks. Compare individual ENDF members and
+provenance rather than the compressed archive itself.
+
+### Performance profiling and exact-output comparison
+
+Use `--profile PATH` on the NJOY export CLI to record a JSON sidecar after
+successful export. Both the profile and ZIP must be new paths. Profiling is
+opt-in and is not included in the ZIP or the GUI. Compare worker counts with
+identical seeds, inputs and runtime, without running benchmarks concurrently:
+
+```bash
+mkdir -p output/profile
+for jobs in 1 2 4 -1; do
+  .tara-local/venv/bin/python scripts/generate_sample_endf.py graphite 293.6 100 \
+    "output/profile/jobs_${jobs}.zip" --seed 42 --n-jobs "$jobs" \
+    --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff \
+    --njoy "$PWD/.tara-local/njoy-build/njoy" \
+    --profile "output/profile/jobs_${jobs}.json" || break
+done
+```
+
+Stage timings are inclusive; do not add them together. In the unified pool,
+`parallel_sample_pipeline` measures the complete parallel wall time. Individual
+reconstruction/deck, NJOY and validation timings are in `worker_tasks_by_pid`
+and overlap across workers. For parallel local CLI exports, the single ACE
+conversion also appears there as `ace_conversion_and_hash`; it is included
+in `parallel_sample_pipeline`. `ace_receipt_verification` measures only the
+final parent receipt check. With one worker `ace_conversion_and_hash` remains
+a separate wall-clock stage. Worker task statistics are aggregated by PID and
+include process CPU time and, where
+supported, CPU time of waited-for children such as NJOY. Worker wall times
+may overlap. The Linux/WSL process-tree RSS sampler includes parent and
+observed descendants; shared pages may be counted multiple times and short
+peaks may be missed. These are diagnostic measurements, not exact aggregate
+physical-memory or CPU-utilization measurements. Timing excludes Python
+startup and report serialization. Profiling introduces some overhead.
+
+Compare the existing benchmark archives without regenerating them:
+
+```bash
+python scripts/compare_endf_bundles.py \
+  output/benchmark_sequential/graphite_100.zip \
+  output/benchmark_parallel/graphite_100.zip
+```
+
+This checks native NJOY sample IDs, order, manifest provenance (including the
+ACE digest), encoded temperatures and SHA-256 of the decompressed ENDF
+members. ZIP compression and timestamps do not enter the comparison.
+Exit 0 means exact agreement, 1 means differences, and 2 means invalid input.
+A difference requires investigation; it is not by itself proof of a numerical
+physics discrepancy. The comparison does not replace native validation.
 
 [Acknowledgments and funding](../README.md#acknowledgments-and-funding)
