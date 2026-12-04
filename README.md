@@ -37,18 +37,21 @@ Choose a material from the catalogue, a calculation temperature in kelvin, and t
 
 ### Option 1 — On your computer
 
-1. Clone this repository so the manifest and material HDF5 file are available together.
-2. Set up Python 3.13 or later with [TARA and its dependencies](https://github.com/AitorBengoechea/TARA), including PyTables. Install [NJOY2016](https://github.com/njoy/NJOY2016) and put the executable on your PATH, or pass its path with `--njoy`.
-3. Use a matching base neutron ENDF evaluation for the ACE check. The example uses the C-12 evaluation in TARA’s fixtures. Adjust the path if your TARA checkout is elsewhere.
-4. From the TARA_Samples checkout, run this example for **10 graphite samples at 293.6 K**.
+For Linux and WSL, clone this repository and make sure the published graphite HDF5 dataset is present at `materials/graphite.h5`. With Python 3.13 and the [system prerequisites](docs/project.md#local-installation) available, install the isolated computational environment once:
 
 ```bash
-mkdir -p output
-python scripts/generate_sample_endf.py graphite 293.6 10 output/graphite-10.zip \
-  --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+python scripts/setup_local.py
 ```
 
-Use a new ZIP filename. Keep `--seed 42` to repeat the example selection or omit it to draw a new subset.
+Launch the graphical interface (adjust the path to your C-12 base neutron ENDF file):
+
+```bash
+python scripts/launch.py --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+```
+
+The browser opens automatically and the calculation runs on your computer. No GitHub account or environment activation is required. The base neutron ENDF file is required for the mandatory ACE check. The local interface currently supports the graphite pilot and 1–10 samples.
+
+[Installation, existing environments and command-line export](docs/project.md#local-installation)
 
 ### Option 2 — GitHub Actions
 

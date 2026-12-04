@@ -1,0 +1,327 @@
+"""Local execution contract and loopback HTTP integration, without native NJOY."""
+
+import json
+import subprocess
+import tempfile
+import threading
+import unittest
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from http.client import HTTPConnection
+from io import StringIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from scripts import launch
+
+
+REQUEST = {"material": "graphite", "temperature_k": 293.6, "count": 2}
+
+
+class LocalLaunchTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.release = threading.Event()
+        self.started = threading.Event()
+        self.fail = False
+
+        def runner(request, directory, update):
+            update("generate_endf", 50)
+            self.started.set()
+            if not self.release.wait(5):
+                raise RuntimeError("Test timed out")
+            update("validate_endf", 100, "ace")
+            if self.fail:
+                raise ValueError("ACE failed")
+            update("publish_results")
+            with ZipFile(directory / "endf-samples.zip", "w") as archive:
+                archive.writestr("manifest.json", json.dumps(request))
+
+        self.requests = launch.LocalRequests(self.root, runner)
+        self.server = launch.LocalServer(0, self.requests)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02})
+        self.thread.start()
+        self.addCleanup(self.close)
+
+    def close(self):
+        self.release.set()
+        self.requests.join()
+        self.server.shutdown()
+        self.thread.join()
+        self.server.server_close()
+
+    def http(self, method, path, value=None, *, auth=True, headers=None):
+        head = {"Content-Type": "application/json"} if value is not None else {}
+        if auth:
+            head["X-TARA-Session"] = self.server.token
+        head.update(headers or {})
+        conn = HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+        try:
+            conn.request(method, path, body=None if value is None else json.dumps(value), headers=head)
+            response = conn.getresponse()
+            return response.status, response.read()
+        finally:
+            conn.close()
+
+    def submit(self):
+        code, data = self.http("POST", "/api/requests", REQUEST)
+        self.assertEqual(code, 202)
+        self.assertTrue(self.started.wait(3))
+        return json.loads(data)["id"]
+
+    def test_only_local_page_and_allowlisted_assets_are_served(self):
+        code, data = self.http("GET", "/", auth=False)
+        self.assertEqual(code, 200)
+        self.assertIn(self.server.token.encode(), data)
+        for path in launch.ASSETS:
+            self.assertEqual(self.http("GET", path, auth=False)[0], 200)
+        for path in ("/materials/manifest.json", "/.git/config", "/../README.md"):
+            self.assertEqual(self.http("GET", path)[0], 404)
+        self.assertEqual(self.http("GET", "/", headers={"Host": "evil.example"})[0], 403)
+        self.assertEqual(self.http("GET", "/", headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+
+    def test_top_level_navigation_does_not_relax_api_security(self):
+        navigation = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate",
+                      "Sec-Fetch-Dest": "document"}
+        for path in ("/", "/?utm_source=chatgpt.com"):
+            code, data = self.http("GET", path, auth=False, headers=navigation)
+            self.assertEqual(code, 200)
+            self.assertIn(self.server.token.encode(), data)
+        for headers in ({**navigation, "Host": "evil.example"},
+                        {**navigation, "Origin": "https://evil.example"},
+                        {**navigation, "Sec-Fetch-Dest": "iframe"},
+                        {**navigation, "Sec-Fetch-Mode": "cors"}):
+            self.assertEqual(self.http("GET", "/", auth=False, headers=headers)[0], 403)
+        for path in ("/api/requests/unknown", "/api/requests/unknown/download",
+                     "/request-backend.mjs"):
+            self.assertEqual(self.http("GET", path, headers=navigation)[0], 403)
+        self.assertEqual(self.http("POST", "/api/requests", REQUEST, headers=navigation)[0], 403)
+        self.assertEqual(self.http("POST", "/api/requests", REQUEST, auth=False)[0], 403)
+        self.assertIsNone(self.requests.current)
+
+    def test_reject_unauthorized_cross_origin_and_invalid_requests(self):
+        self.assertEqual(self.http("POST", "/api/requests", REQUEST, auth=False)[0], 403)
+        self.assertEqual(self.http("POST", "/api/requests", REQUEST,
+                                   headers={"Origin": "https://evil.example"})[0], 403)
+        for change in ({"count": True}, {"count": 11}, {"temperature_k": -1},
+                       {"temperature_k": float("inf")}, {"temperature_k": True}, {"material": "../graphite"}):
+            self.assertEqual(self.http("POST", "/api/requests", {**REQUEST, **change})[0], 400)
+        self.assertIsNone(self.requests.current)
+
+    def test_progress_busy_and_validated_zip_retrieval(self):
+        identifier = self.submit()
+        route = f"/api/requests/{identifier}"
+        code, data = self.http("GET", route)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(data)["progress_percent"], 50)
+        self.assertEqual(self.http("GET", route, auth=False)[0], 403)
+        self.assertEqual(self.http("GET", route + "/download")[0], 409)
+        self.assertEqual(self.http("POST", "/api/requests", REQUEST)[0], 409)
+        self.release.set()
+        self.requests.join()
+        status = json.loads(self.http("GET", route)[1])
+        self.assertEqual(status["state"], "succeeded")
+        self.assertTrue(status["download_available"])
+        code, data = self.http("GET", route + "/download")
+        self.assertEqual(code, 200)
+        self.assertEqual(data, (self.root / identifier / "endf-samples.zip").read_bytes())
+        self.assertEqual(self.http("GET", route + "/download", auth=False)[0], 403)
+        self.assertEqual(self.http("GET", "/api/requests/unknown")[0], 404)
+        next_id = self.submit()
+        self.requests.join()
+        self.assertNotEqual(next_id, identifier)
+        self.assertTrue((self.root / identifier / "endf-samples.zip").exists())
+
+    def test_ace_failure_never_enables_download(self):
+        self.fail = True
+        identifier = self.submit()
+        with redirect_stderr(StringIO()):
+            self.release.set()
+            self.requests.join()
+        route = f"/api/requests/{identifier}"
+        status = json.loads(self.http("GET", route)[1])
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["phase"], "ace")
+        self.assertFalse(status["download_available"])
+        self.assertEqual(self.http("GET", route + "/download")[0], 409)
+        self.assertFalse((self.root / identifier / "endf-samples.zip").exists())
+
+    def test_pipeline_wiring_and_cleanup(self):
+        dataset = self.root / "graphite.h5"
+        dataset.touch()
+        base = self.root / "base.endf"
+        base.touch()
+        output = self.root / "output"
+        output.mkdir()
+        updates = []
+        plan = {"sample_ids": [1, 2]}
+        receipt = {"manifest": {}}
+
+        def generate(selected, work, njoy, *, progress):
+            self.assertEqual(selected, plan)
+            work.mkdir()
+            progress(0, None)
+            progress(100, None)
+
+        def validate(selected, work, base_endf, njoy, *, progress):
+            self.assertEqual(base_endf, base)
+            self.assertTrue(work.is_dir())
+            progress(100, "ace")
+            return receipt
+
+        def publish(selected, work, result, destination):
+            self.assertEqual(result, receipt)
+            destination.touch()
+
+        with (patch.object(launch.pipeline.export, "_dataset_path", return_value=dataset),
+              patch.object(launch.pipeline, "select", return_value=plan) as select,
+              patch.object(launch.pipeline, "generate", side_effect=generate),
+              patch.object(launch.pipeline, "validate", side_effect=validate),
+              patch.object(launch.pipeline, "publish", side_effect=publish)):
+            launch.run_pipeline(REQUEST, output, lambda *args: updates.append(args), base_endf=base, njoy_exec="njoy")
+        self.assertEqual(select.call_args.args[:3], ("graphite", 293.6, 2))
+        self.assertEqual(updates, [("validate_request",), ("filter_dataset",), ("generate_endf", 0),
+                                   ("generate_endf", 0, None), ("generate_endf", 100, None),
+                                   ("validate_endf", 0), ("validate_endf", 100, "ace"), ("publish_results",)])
+        self.assertEqual([p.name for p in output.iterdir()], ["endf-samples.zip"])
+
+
+class EnvironmentCheckTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.base, self.dataset, self.njoy = (root / name for name in ("base.endf", "graphite.h5", "njoy"))
+        for path in (self.base, self.dataset, self.njoy):
+            path.write_bytes(b"fixture")
+        self.modules = {"numpy": SimpleNamespace(),
+                        "tables": SimpleNamespace(open_file=lambda *a, **k: nullcontext())}
+        for module, name in launch.TARA_APIS:
+            self.modules.setdefault(module, SimpleNamespace())
+            setattr(self.modules[module], name, lambda *args: None)
+        self.modules["processing.backends.njoy_executable"].resolve_njoy_executable = lambda name: self.njoy
+        self.start_patch(patch.object(launch.pipeline.export, "_dataset_path", return_value=self.dataset))
+        self.start_patch(patch.object(launch, "version", return_value="1.1.10"))
+        self.start_patch(patch.object(launch.sys, "version_info", (3, 13)))
+        self.start_patch(patch.object(launch, "import_module", side_effect=self.fake_import))
+        self.start_patch(patch.object(launch.os, "access", return_value=True))
+
+    def start_patch(self, patcher):
+        value = patcher.start()
+        self.addCleanup(patcher.stop)
+        return value
+
+    def fake_import(self, name):
+        if name not in self.modules:
+            raise ModuleNotFoundError(f"No module named {name!r}")
+        return self.modules[name]
+
+    def check(self):
+        return launch.check_environment(self.base, str(self.njoy))
+
+    def test_compatible_environment(self):
+        self.assertEqual(self.check(), [])
+
+    def test_missing_tara_api_reports_original_error(self):
+        del self.modules["input_output.leapr.workflows"]
+        with patch.object(launch.shutil, "which", return_value=str(self.njoy)):
+            errors = self.check()
+        self.assertEqual(len(errors), 1)
+        self.assertIn("input_output.leapr.workflows", errors[0])
+        self.assertIn("TARA installation", errors[0])
+
+    def test_missing_files_and_dependency_are_reported(self):
+        self.base.unlink()
+        self.dataset.unlink()
+        self.njoy.unlink()
+        del self.modules["tables"]
+        errors = self.check()
+        self.assertEqual(len(errors), 4)
+        for text in ("Cannot import tables", "NJOY is unavailable", "graphite HDF5", "--base-endf"):
+            self.assertTrue(any(text in error for error in errors), errors)
+
+    def test_invalid_hdf5_and_python_version(self):
+        def invalid(*args, **kwargs):
+            raise OSError("invalid HDF5")
+        self.modules["tables"].open_file = invalid
+        with patch.object(launch.sys, "version_info", (3, 12)):
+            errors = self.check()
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(any("Python 3.13" in error for error in errors))
+        self.assertTrue(any("invalid HDF5" in error for error in errors))
+
+    def test_check_mode_does_not_start_server(self):
+        with (patch.object(launch.sys, "argv", ["launch.py", "--check", "--base-endf", str(self.base), "--active-env"]),
+              patch.object(launch, "check_environment", return_value=[]),
+              patch.object(launch, "LocalServer") as server,
+              redirect_stdout(StringIO())):
+            launch.main()
+        server.assert_not_called()
+
+    def test_failed_preflight_prevents_browser_and_server(self):
+        with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env"]),
+              patch.object(launch, "check_environment", return_value=["Missing TARA"]),
+              patch.object(launch, "LocalServer") as server,
+              patch.object(launch, "open_browser") as browser,
+              redirect_stdout(StringIO()), redirect_stderr(StringIO()) as stderr):
+            with self.assertRaises(SystemExit) as failure:
+                launch.main()
+        self.assertEqual(failure.exception.code, 1)
+        self.assertIn("Missing TARA", stderr.getvalue())
+        server.assert_not_called()
+        browser.assert_not_called()
+
+
+class BrowserLaunchTests(unittest.TestCase):
+    URL = "http://127.0.0.1:37249/"
+
+    def test_wsl_uses_windows_browser(self):
+        for environment, release in (({"WSL_INTEROP": "/run/WSL/socket"}, "linux"),
+                                     ({"WSL_DISTRO_NAME": "Ubuntu"}, "linux"),
+                                     ({}, "6.6.1-microsoft-standard-WSL2")):
+            with (patch.object(launch.sys, "platform", "linux"),
+                  patch.dict(launch.os.environ, environment, clear=True),
+                  patch.object(launch.platform, "release", return_value=release),
+                  patch.object(launch.subprocess, "run") as run,
+                  patch.object(launch.webbrowser, "open") as native):
+                self.assertTrue(launch.open_browser(self.URL))
+                run.assert_called_once_with(["cmd.exe", "/c", "start", "", self.URL],
+                                            check=True, timeout=10, stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL)
+                native.assert_not_called()
+
+    def test_wsl_failure_allows_manual_access(self):
+        for error in (FileNotFoundError(), subprocess.CalledProcessError(1, "cmd.exe"),
+                      subprocess.TimeoutExpired("cmd.exe", 10)):
+            with (patch.object(launch.sys, "platform", "linux"),
+                  patch.dict(launch.os.environ, {"WSL_DISTRO_NAME": "Ubuntu"}, clear=True),
+                  patch.object(launch.subprocess, "run", side_effect=error),
+                  patch.object(launch.webbrowser, "open") as native):
+                self.assertFalse(launch.open_browser(self.URL))
+                native.assert_not_called()
+
+    def test_native_desktop_and_headless(self):
+        for system, environment in (("linux", {"DISPLAY": ":0"}),
+                                    ("linux", {"WAYLAND_DISPLAY": "wayland-0"}),
+                                    ("win32", {}), ("darwin", {})):
+            with (patch.object(launch.sys, "platform", system),
+                  patch.dict(launch.os.environ, environment, clear=True),
+                  patch.object(launch.platform, "release", return_value="native"),
+                  patch.object(launch.webbrowser, "open", return_value=True) as native):
+                self.assertTrue(launch.open_browser(self.URL))
+                native.assert_called_once_with(self.URL)
+                native.side_effect = launch.webbrowser.Error("no browser")
+                self.assertFalse(launch.open_browser(self.URL))
+        with (patch.object(launch.sys, "platform", "linux"),
+              patch.dict(launch.os.environ, {}, clear=True),
+              patch.object(launch.platform, "release", return_value="native"),
+              patch.object(launch.webbrowser, "open") as native):
+            self.assertFalse(launch.open_browser(self.URL))
+            native.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

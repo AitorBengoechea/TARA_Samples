@@ -27,7 +27,7 @@ Include the regenerated README and updated manifest in the same pull request. Gi
 
 ## Public interface preview
 
-The [web interface](https://aitorbengoechea.github.io/TARA_Samples/) currently simulates requests; it does not dispatch workflows, authenticate users, or generate ENDF files. The existing CLI and GitHub Actions pilot remain the real export routes.
+The [web interface](https://aitorbengoechea.github.io/TARA_Samples/) currently simulates requests; it does not dispatch workflows, authenticate users, or generate ENDF files. The local graphical interface, CLI and GitHub Actions pilot are the real export routes.
 
 To build and serve the same static files used by GitHub Pages from the repository root:
 
@@ -36,8 +36,149 @@ python scripts/build_public_site.py output/public-site
 python -m http.server 8000 --bind 127.0.0.1 --directory output/public-site
 ```
 
-Open <http://localhost:8000/>. Choose a new output directory for each build. The builder publishes only the preview HTML and its two original logo assets.
+Open <http://localhost:8000/>. Choose a new output directory for each build. The builder publishes only the preview HTML, its request adapter and the two original logo assets.
 
 To enable deployment, a repository administrator selects **Settings → Pages → Build and deployment → Source → GitHub Actions**. The **Publish public interface** workflow builds the site on relevant pull requests and publishes only from `main`. Enable Pages before merging; if necessary, manually run the publishing workflow from `main` after merging. Restrict the `github-pages` deployment environment to `main`. The deployment reports the actual site URL. Forks can enable their own Pages site independently. The README link points to the upstream project's site.
+
+### Request adapter contract (prototype)
+
+The browser uses `docs/request-backend.mjs` as an asynchronous adapter. The
+public Pages implementation is simulated and does not submit real requests.
+The local launcher uses the same adapter contract for real execution on the
+user’s computer. No GitHub credentials are required.
+
+| Method | Result |
+| --- | --- |
+| `submit({material, temperature_k, count})` | `{id}` identifying the request |
+| `getStatus(id)` | Request identity, input snapshot, `mode`, `state`, `stage`, `progress_percent`, `phase`, `error`, `download_available` |
+| `getDownload(id)` | Authorized download URL when available; otherwise `null` |
+
+States are `queued`, `running`, `succeeded` and `failed`. Stage identifiers,
+in order, are `validate_request`, `filter_dataset`, `generate_endf`,
+`validate_endf` and `publish_results`; `stage` is null when no stage is active.
+Progress is a percentage of completed work for generation or per-file
+validation, or null when unavailable. The `ace` phase is distinct from
+per-file validation: 100% file validation does not indicate ACE success.
+`mode` is `simulation` or `execution`. The simulation never advertises a
+scientific download; its success means only that the demonstration finished.
+Real adapters must validate inputs server-side, protect request status and
+download access, and publish only after all required validation succeeds.
+The public Pages frontend remains explicitly simulation-only. Its limits match
+the graphite pilot; the local launcher initially uses the same limits for
+controlled testing. They are not permanent scientific restrictions.
+
+Run the adapter tests using Node.js (no third-party packages):
+
+```bash
+node --test tests/test_request_backend.mjs
+```
+
+## Local installation
+
+The automated installer currently targets Linux and Windows Subsystem for Linux
+(WSL). Install Python 3.13 (including `venv` and `ensurepip`), Git, CMake, GCC,
+G++, GFortran and Make using your system's package manager. On Debian/Ubuntu,
+where Python 3.13 is already available, the compiler tools can be installed with:
+
+```bash
+sudo apt install git cmake build-essential gfortran
+```
+
+Python 3.13 and its venv support must be obtained separately if they are not
+available in your distribution. Depending on the platform and package wheels,
+additional development libraries may be needed. The setup script itself does
+not use administrator privileges or change system packages.
+
+From the repository root, run once (using Python 3.13):
+
+```bash
+python scripts/setup_local.py
+```
+
+The setup downloads and installs the TARA source revision specified by
+`.github/workflows/generate-endf.yml` and its declared scientific dependencies in
+`.tara-local/venv`. It builds NJOY 2016.78 from source in `.tara-local/njoy-build`,
+matching the reference TARA CI build procedure. Network access is needed during
+installation, not during subsequent calculations. No sibling TARA checkout or
+existing Python environment is modified. The installed TARA revision and NJOY
+source commit are recorded in `.tara-local/installed.json`, and the resolved
+Python dependencies in `.tara-local/requirements-installed.txt`. The Python
+dependencies are resolved at installation time rather than locked to the exact
+hosted container versions; native compatibility and performance must be tested.
+
+The installer checks imports, package consistency and the built NJOY executable
+before marking the runtime installed. It does not run scientific validation.
+A completed compatible installation is reused; if installation fails or the
+reference pins change, move `.tara-local` aside and run setup again. The script
+never deletes an existing runtime. The directory is ignored by Git and should
+not be shared or moved to another machine as an installed environment.
+
+### Local graphical execution
+
+Obtain the published graphite development dataset at `materials/graphite.h5`
+and a compatible C-12 base neutron ENDF file. Neither input is downloaded by
+setup. The base file remains an explicit launch argument:
+
+```bash
+python scripts/launch.py --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+```
+
+The launcher automatically uses the managed Python interpreter and built NJOY
+when available. No activation is needed. If you prefer your own compatible
+TARA installation, activate it and use `--active-env` (and `--njoy /path/to/njoy`
+if needed). Without a managed installation, the launcher uses the current
+Python environment. The automated installation is not yet qualified on native
+Windows or macOS; existing compatible environments can still use the launcher.
+
+The launcher checks Python (3.13 or newer for the hosted reference revision),
+NumPy, PyTables, the installed TARA distribution and the specific APIs required
+by the NJOY export, the NJOY executable, the readable graphite HDF5 file and the
+base neutron ENDF file before opening the browser. To check the environment
+without starting the server or a calculation:
+
+```bash
+python scripts/launch.py --check --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+```
+
+Missing prerequisites produce actionable errors and a nonzero exit code. Use a
+compatible TARA installation (the hosted reference revision is pinned in
+`.github/workflows/generate-endf.yml`). The check does not install dependencies,
+run NJOY, qualify the dataset, or establish native numerical compatibility.
+
+The launcher binds to `127.0.0.1` on a free port, prints its URL and attempts
+to open your browser (the Windows default browser when running under WSL).
+If browser opening is unavailable, the server remains running; paste its
+printed URL into a browser. Use `--no-browser` on a headless machine,
+`--port 8000` for a fixed port, or `--njoy /path/to/njoy` for a custom NJOY
+executable. Top-level links to the local interface are accepted, but
+cross-origin API access is rejected and requests require the local session token.
+It accepts one active calculation at a time; it does not dispatch GitHub
+workflows. The browser receives actual stage updates and percentages of
+completed ENDF files. The final ACE check is reported separately. A failed
+request does not expose a downloadable archive. Only the latest request is
+available through that launcher's API. Completed validated ZIPs remain under
+`output/local-requests/<request-id>/endf-samples.zip`; the browser can also save
+a copy. Generated intermediate files are cleaned up. The browser downloads
+the small pilot ZIP as a blob; large-request handling is a later development.
+Press Ctrl+C to stop the server; any active calculation is allowed to finish.
+No external network access or GitHub authentication is needed for execution
+once the required local inputs and dependencies are installed. The public
+Pages website remains in simulation mode.
+
+### Command-line export
+
+The original CLI remains available. For example, after managed installation on
+Linux/WSL, run from the repository root:
+
+```bash
+mkdir -p output
+.tara-local/venv/bin/python scripts/generate_sample_endf.py graphite 293.6 10 output/graphite-10.zip \
+  --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff \
+  --njoy "$PWD/.tara-local/njoy-build/njoy"
+```
+
+Use a new ZIP filename and adjust the base file path to your own evaluation.
+The seed reproduces sample selection; omit it for a fresh draw. With an
+existing compatible environment, use its Python and NJOY executable instead.
 
 [Acknowledgments and funding](../README.md#acknowledgments-and-funding)

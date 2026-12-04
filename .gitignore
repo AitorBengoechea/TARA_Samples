@@ -13,3 +13,6 @@ __pycache__/
 # Miscellaneous
 test_output.txt
 *:Zone.Identifier
+
+# Managed native runtime
+/.tara-local/
