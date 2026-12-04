@@ -10,7 +10,26 @@ TARA_Samples is being developed to distribute existing stochastic thermal scatte
 
 No official material datasets have been published through TARA_Samples yet.
 
-A follow-up change will add graphite samples as development fixtures. These fixtures are for developing and testing the distribution workflow while the official datasets are generated separately. They do not represent an official graphite evaluation and should only be used for software development and testing.
+The graphite samples listed here are development fixtures for testing the distribution workflow while the official datasets are generated separately.
+
+### Solids
+
+<!-- BEGIN GENERATED SOLIDS -->
+| Material | Stochastic samples | Reference library | Sampling basis |
+| --- | ---: | --- | --- |
+| Graphite | 100,000 | JEFF-4.0 | Unrecorded |
+<!-- END GENERATED SOLIDS -->
+
+*Graphite is the default sampling basis for solids.*
+
+### Liquids
+
+<!-- BEGIN GENERATED LIQUIDS -->
+| Material | Temperature (K) | Stochastic samples | Reference library | Sampling basis |
+| --- | ---: | ---: | --- | --- |
+
+No liquid datasets are currently listed.
+<!-- END GENERATED LIQUIDS -->
 
 The planned workflow will let users choose a published material, an available calculation temperature, and a sample count, then download a ZIP of ENDF files containing MF 7 data. Selection from compact HDF5 datasets, reconstruction with TARA, and online ENDF requests are still in development.
 
@@ -35,7 +54,7 @@ Omit `--seed` for a fresh random selection. Use the same seed, input filenames, 
 python -m unittest discover -s tests -v
 ```
 
-GitHub Actions runs the filter tests on pull requests and pushes to `main`.
+After updating [the material manifest](materials/manifest.json), regenerate the tables with `python scripts/update_materials_readme.py` and include the README in the same pull request. GitHub Actions runs the tests and checks that the tables match the manifest on pull requests and pushes to `main`.
 
 ## Acknowledgments and funding
 
