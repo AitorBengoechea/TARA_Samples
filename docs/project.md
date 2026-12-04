@@ -27,7 +27,7 @@ Include the regenerated README and updated manifest in the same pull request. Gi
 
 ## Public interface preview
 
-The [web interface](https://aitorbengoechea.github.io/TARA_Samples/) currently simulates requests; it does not dispatch workflows, authenticate users, or generate ENDF files. The local graphical interface, CLI and GitHub Actions pilot are the real export routes.
+The [web interface](https://aitorbengoechea.github.io/TARA_Samples/) currently simulates requests; it does not dispatch workflows, authenticate users, or generate ENDF files. Real calculations primarily use the local graphical interface or CLI. GitHub Actions remains an independent remote testing facility, not the backend of the local application or the public preview.
 
 To build and serve the same static files used by GitHub Pages from the repository root:
 
@@ -170,19 +170,22 @@ Pages website remains in simulation mode.
 
 ### Command-line export
 
-The original CLI remains available. For example, after managed installation on
-Linux/WSL, run from the repository root:
+The CLI supports larger requests than the graphical pilot (currently 1–10
+samples). For example, after managed installation on Linux/WSL, generate 100
+stochastic graphite samples from the repository root:
 
 ```bash
 mkdir -p output
-.tara-local/venv/bin/python scripts/generate_sample_endf.py graphite 293.6 10 output/graphite-10.zip \
+.tara-local/venv/bin/python scripts/generate_sample_endf.py graphite 293.6 100 output/graphite-100.zip \
   --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff \
   --njoy "$PWD/.tara-local/njoy-build/njoy"
 ```
 
 Use a new ZIP filename and adjust the base file path to your own evaluation.
-The seed reproduces sample selection; omit it for a fresh draw. With an
-existing compatible environment, use its Python and NJOY executable instead.
+The seed reproduces sample selection; omit it for a fresh draw. Sample ID 0
+is the unperturbed reference and is excluded from stochastic selection; the
+original IDs are preserved. With an existing compatible environment, use its
+Python and NJOY executable instead.
 
 ### Parallel NJOY processing
 
@@ -218,10 +221,12 @@ No incomplete or failed ZIP is published, even if early ACE succeeded.
 Automatic allocation is our prototype standard, not a memory-aware policy or
 a guarantee of optimal performance on every computer. On the prototype laptop,
 six workers were fastest in the initial profiled runs; use `--n-jobs 6` for
-an explicit comparison. The scheduling, thread-limit and overlapping-ACE changes require fresh native
-equivalence and performance qualification. Use identical input, runtime, seed and thread
-settings, with no competing benchmarks. Compare individual ENDF members and
-provenance rather than the compressed archive itself.
+an explicit comparison. Native equivalence and performance have been qualified for the graphite
+configuration described below. Further changes require fresh qualification.
+Use identical inputs, runtime, seed and thread settings, with no competing
+benchmarks. Compare individual ENDF members and provenance rather than the
+compressed archive itself. The current `Filter dataset` stage performs random
+selection only; thermodynamic filtering is a separate development.
 
 ### Performance profiling and exact-output comparison
 
@@ -271,5 +276,45 @@ members. ZIP compression and timestamps do not enter the comparison.
 Exit 0 means exact agreement, 1 means differences, and 2 means invalid input.
 A difference requires investigation; it is not by itself proof of a numerical
 physics discrepancy. The comparison does not replace native validation.
+
+### Prototype performance and reproducibility
+
+The parallel prototype was qualified on an eight-core laptop using 100 graphite
+samples at 293.6 K with seed 42. Automatic allocation selected ten workers.
+
+| Implementation | Execution time | Speedup |
+| --- | ---: | ---: |
+| Original sequential | 140.19 s | 1.00× |
+| Initial parallel | 64.79 s | 2.16× |
+| Optimized parallel (automatic) | 59.98 s | 2.34× |
+
+The optimized time is the mean of two unprofiled runs (58.96 and 60.99 s)
+under controlled conditions. The observed reduction versus the original
+sequential benchmark is 57.2%; versus initial parallel execution it is 7.4%.
+These benchmarks were conducted at different times on the same laptop.
+Earlier successive unprofiled automatic runs had a median of 95.95 s;
+sustained workloads and other hardware may behave differently. Automatic
+allocation is the standard, not a guarantee of optimal resource usage.
+
+All four final qualification archives (two profiled and two unprofiled)
+matched the sequential reference byte for byte for every ENDF member, with
+identical sample IDs, ordering and checked scientific provenance. This
+establishes equivalence for the tested configuration, not for every material
+or temperature.
+
+## Hosted testing and further development
+
+The [GitHub Actions workflow](../.github/workflows/generate-endf.yml) remains
+an independent remote testing facility for the graphite pilot (1–10 samples).
+It is not the backend of the local application or public interface preview.
+
+- [Materials and sampling](materials.md): material catalogue, HDF5 datasets and sampling basis.
+- [MF 7 export](mf7-export.md): ENDF export, NCrystal and experimental writer.
+- [Hosted runtime](../.github/runtime/README.md): GitHub Actions computational environment.
+
+Current development priorities are official material datasets, thermodynamic
+filtering and future architectural refactoring, including hardware-independent
+CPU and memory management. Native Windows and macOS installation qualification
+remains pending.
 
 [Acknowledgments and funding](../README.md#acknowledgments-and-funding)

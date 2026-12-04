@@ -4,11 +4,54 @@
 
 # TARA_Samples
 
-TARA_Samples lets you generate ENDF thermal scattering files (MF 7) at a chosen temperature from published stochastic vibrational spectra. It uses [TARA](https://github.com/AitorBengoechea/TARA) to reconstruct the selected spectra and run the nuclear data calculations.
+TARA_Samples provides stochastic thermal scattering law evaluations in ENDF-6 format (MF 7 / MT 4) at a requested temperature. It reconstructs previously generated stochastic vibrational spectra from compact HDF5 datasets using [TARA](https://github.com/AitorBengoechea/TARA), processes them with NJOY, validates the results and packages them in a downloadable ZIP.
+
+> **Prototype — not fully operational and under development.** Real calculations run on your computer. The current graphite dataset is for development; thermodynamic filtering at request time is not yet implemented.
+
+[**Explore the graphical interface (simulation only)**](https://aitorbengoechea.github.io/TARA_Samples/)
+
+## Quick start — local graphical application
+
+### 1. Prepare the inputs and runtime
+
+The automated installation currently supports Linux and Windows Subsystem for Linux (WSL). Install Python 3.13 or newer with `venv` support, Git, CMake and the required compiler tools. See the [installation prerequisites](docs/project.md#local-installation).
+
+Clone the repository and enter its root directory:
+
+```bash
+git clone https://github.com/AitorBengoechea/TARA_Samples.git
+cd TARA_Samples
+```
+
+Ensure the graphite HDF5 dataset is available at `materials/graphite.h5` and obtain a compatible C-12 base neutron ENDF evaluation. The installer does not download these scientific inputs.
+
+Install the isolated scientific runtime once:
+
+```bash
+python scripts/setup_local.py
+```
+
+This creates `.tara-local/`, installs the pinned TARA revision (1.1.10 for the current prototype), and builds NJOY 2016.78. No manual virtual environment activation is required. Internet access is required for installation, not for subsequent local calculations once all inputs are available.
+
+### 2. Launch the application
+
+```bash
+python scripts/launch.py --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+```
+
+Replace the example base ENDF path with your own file. To verify the runtime and inputs without opening the interface, add `--check` to the launch command.
+
+The launcher automatically opens a dedicated application window using a supported browser, or falls back to a normal browser tab. Select the material, enter the temperature in kelvin and choose the number of stochastic samples. Click **Generate ENDF samples**.
+
+The local interface currently supports graphite and requests of 1–10 samples. It displays completed computational progress and an automatic Thermal Scattering Summary. Download the validated ZIP when the calculation succeeds. Click **Close application** when idle to stop the server and close the dedicated window; ordinary fallback tabs must be closed manually.
+
+No GitHub authentication is needed for local execution. The public GitHub Pages interface is a simulation, not a remote computation service.
+
+[Full project documentation](docs/project.md) — command-line export, computational workflow, performance and maintenance.
 
 ## Material datasets
 
-> **Development data.** The graphite ensemble is available for testing while official datasets are prepared separately.
+> **Development data.** The graphite ensemble is available for testing while official datasets are prepared separately. Solid graphite uses a fixed vibrational density of states (VDOS); the requested temperature is the ENDF calculation temperature. No liquid export is currently supported.
 
 ### Solids
 
@@ -28,45 +71,6 @@ No liquid datasets are currently listed.
 <!-- END GENERATED LIQUIDS -->
 
 [Dataset and sampling notes](docs/materials.md)
-
-## Get an ENDF ZIP
-
-Choose a material from the catalogue, a calculation temperature in kelvin, and the number of stochastic samples to include.
-
-[**Open the TARA_Samples web interface (preview)**](https://aitorbengoechea.github.io/TARA_Samples/) — simulation only; use the two routes below for real ENDF files.
-
-### Option 1 — On your computer
-
-For Linux and WSL, clone this repository and make sure the published graphite HDF5 dataset is present at `materials/graphite.h5`. With Python 3.13 and the [system prerequisites](docs/project.md#local-installation) available, install the isolated computational environment once:
-
-```bash
-python scripts/setup_local.py
-```
-
-Launch the graphical interface (adjust the path to your C-12 base neutron ENDF file):
-
-```bash
-python scripts/launch.py --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
-```
-
-The browser opens automatically and the calculation runs on your computer. No GitHub account or environment activation is required. The base neutron ENDF file is required for the mandatory ACE check. The local interface currently supports the graphite pilot and 1–10 samples.
-
-[Installation, existing environments and command-line export](docs/project.md#local-installation)
-
-### Option 2 — GitHub Actions
-
-The hosted pilot uses the **graphite development dataset** and accepts **1–10 stochastic samples**.
-
-1. Sign in to GitHub and [open the Actions page](https://github.com/AitorBengoechea/TARA_Samples/actions) if you have write access. Otherwise, fork the repository and open the **Actions** tab in your fork. Enable workflows if GitHub prompts you.
-2. Choose **⚛️ Generate ENDF ZIP** in the sidebar and click **Run workflow**.
-3. Select the default branch and choose **graphite**. Enter a calculation temperature in kelvin and the sample count. To try the example, use **293.6 K** and **10** samples. Click **Run workflow** to submit.
-4. Open the new run, identified by its material, temperature and sample count. Click the **Generate thermal scattering data** job to follow the request validation, dataset selection (random selection for now), ENDF generation, ENDF validation, and publication steps. Expand the generation or validation step to see live percentages. When the run succeeds, review the validation results and use **Download ENDF samples** in the run summary (or **`endf-samples.zip`** under **Artifacts**). The final ZIP is retained for seven days.
-
-Both routes return a ZIP with one ENDF file per selected sample and a provenance manifest. TARA checks MF 7 / MT 4 and the encoded temperature on every file. NJOY converts one of the files to ACE as a final check before the ZIP is made available.
-
-[NCrystal command-line export and experimental writer](docs/mf7-export.md)
-
-[Project documentation and maintenance](docs/project.md)
 
 ## Acknowledgments and funding
 
