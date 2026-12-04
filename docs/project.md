@@ -25,10 +25,4 @@ python -m unittest discover -s tests -v
 
 Include the regenerated README and updated manifest in the same pull request. GitHub Actions runs the tests and checks that the tables match the manifest on pull requests and pushes to `main`. See the [runtime documentation](../.github/runtime/README.md) for the container build status.
 
-## Acknowledgments and funding
-
-The European Union’s Horizon Europe programme supported TARA through the **APRENDE** project (Grant Agreement No. 101061262). The **Autorité de Sûreté Nucléaire et de Radioprotection (ASNR)** develops TARA within APRENDE’s Task 4.2 (Thermal Neutron Scattering).
-
-<div align="center">
-  <img src="../logo/aprende_logo.png" alt="APRENDE project logo" width="200">
-</div>
+[Acknowledgments and funding](../README.md#acknowledgments-and-funding)

@@ -1,0 +1,96 @@
+name: Generate ENDF ZIP
+
+on:
+  workflow_dispatch:
+    inputs:
+      material:
+        description: Material dataset
+        type: choice
+        options: [graphite]
+        default: graphite
+        required: true
+      temperature:
+        description: Calculation temperature in kelvin
+        type: string
+        default: "293.6"
+        required: true
+      count:
+        description: Number of stochastic samples (1 to 10)
+        type: number
+        default: 10
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TARA_REVISION: 42bae4168597cb7be3f504256512cb0fe73ceb92
+  NJOY_IMAGE: ghcr.io/aitorbengoechea/tara_samples-runtime@sha256:7d37a83ac9ea2ee055759639cccdef5a385fe254f6e2c5af31271765eaed4094
+
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Validate the request
+        env:
+          MATERIAL: ${{ inputs.material }}
+          TEMPERATURE: ${{ inputs.temperature }}
+          SAMPLE_COUNT: ${{ inputs.count }}
+        run: |
+          python - <<'PY'
+          import math
+          import os
+
+          if os.environ["MATERIAL"] != "graphite":
+              raise SystemExit("Select the graphite development dataset.")
+          try:
+              temperature = float(os.environ["TEMPERATURE"])
+              count = int(os.environ["SAMPLE_COUNT"])
+          except ValueError:
+              raise SystemExit("Enter a temperature in kelvin and a whole sample count.") from None
+          if not math.isfinite(temperature) or temperature <= 0:
+              raise SystemExit("Enter a finite, positive temperature in kelvin.")
+          if not 1 <= count <= 10:
+              raise SystemExit("Enter a sample count between 1 and 10.")
+          PY
+      - uses: actions/checkout@v6
+        with:
+          repository: AitorBengoechea/TARA
+          ref: ${{ env.TARA_REVISION }}
+          path: tara-inputs
+          persist-credentials: false
+      - name: Set up TARA and NJOY
+        run: |
+          python -m pip install numpy scipy pandas numba scikit-learn spglib ncrystal endf-parserpy tables
+          python -m pip install --no-deps "tara @ git+https://github.com/AitorBengoechea/TARA.git@${TARA_REVISION}"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgfortran5
+          # Extract the validated NJOY binary. The image's TARA version is older.
+          container="$(docker create "$NJOY_IMAGE" /bin/true)"
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/usr/local/bin/njoy" "$RUNNER_TEMP/njoy"
+          chmod +x "$RUNNER_TEMP/njoy"
+      - name: Generate and validate the ENDF ZIP
+        env:
+          MATERIAL: ${{ inputs.material }}
+          TEMPERATURE: ${{ inputs.temperature }}
+          SAMPLE_COUNT: ${{ inputs.count }}
+        run: |
+          mkdir -p output
+          python scripts/generate_sample_endf.py "$MATERIAL" "$TEMPERATURE" "$SAMPLE_COUNT" \
+            output/endf-samples.zip --njoy "$RUNNER_TEMP/njoy" \
+            --base-endf tara-inputs/tests/fixtures/n_6-C-012g.jeff
+      - name: Upload the validated ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          path: output/endf-samples.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
