@@ -1,0 +1,113 @@
+"""Regression coverage for reproducible statistical sample selection."""
+
+from importlib.util import find_spec
+import os
+import unittest
+from unittest.mock import patch
+
+from scripts import generate_sample_endf as export
+from scripts import statistical_selection as selection
+from scripts import thermodynamic_scan
+
+
+@unittest.skipUnless(find_spec("sklearn"), "Statistical selection requires the scientific runtime")
+class StatisticalSelectionTests(unittest.TestCase):
+    """Check calibration, deterministic assignment and invalid input handling."""
+
+    def test_seeded_calibration_reproduces_selection_with_correlated_features(self):
+        """Keep selected outcomes stable and exclude a distant synthetic cluster."""
+        import numpy as np
+
+        rng = np.random.default_rng(16)
+        points = np.vstack((rng.normal(size=(500, 3)), rng.normal(12, 1, (30, 3))))
+        features = np.column_stack((points, 2 * points[:, 0]))
+        ids = np.arange(10, len(features) + 10)
+        first = selection.select_ensemble(ids, features, 10, seed=2**63 + 13, calibration_size=200)
+        second = selection.select_ensemble(ids, features, 10, seed=2**63 + 13, calibration_size=200)
+        self.assertEqual(first.selected_ids, second.selected_ids)
+        np.testing.assert_array_equal(first.inlier_mask, second.inlier_mask)
+        self.assertFalse(first.inlier_mask[-30:].any())
+        self.assertEqual(tuple(sorted(set(first.selected_ids))), first.selected_ids)
+        self.assertEqual(len(first.selected_ids), 10)
+        self.assertEqual(first.policy["calibration_count"], 200)
+        self.assertTrue(np.all(np.isin(first.selected_ids, ids[first.inlier_mask])))
+
+    def test_reports_insufficient_inliers_and_rejects_nonfinite_values(self):
+        """Report a shortage and fail before fitting nonfinite features."""
+        import numpy as np
+
+        ids = np.arange(1, 5)
+        values = np.arange(8, dtype=float).reshape(4, 2)
+        with patch.object(selection, "_classify", return_value=(np.array([True, False, False, False]), 4, {})):
+            with self.assertRaisesRegex(ValueError, "Only 1 statistical inliers qualify; requested 2"):
+                selection.select_ensemble(ids, values, 2)
+        values[0, 0] = np.nan
+        with self.assertRaisesRegex(ValueError, "finite"):
+            selection.select_ensemble(ids, values, 2)
+        with self.assertRaisesRegex(ValueError, "strictly increasing positive"):
+            selection.select_ensemble([0, 1, 2, 3], values, 2)
+        with self.assertRaisesRegex(ValueError, "strictly increasing positive"):
+            selection.select_ensemble([1, 1, 2, 3], values, 2)
+
+    def test_calibration_budget_is_enforced(self):
+        """Cap the data given to the legacy-style dynamic neighbor search."""
+        import numpy as np
+
+        size = selection.DEFAULT_CALIBRATION_SIZE
+        ids = np.arange(1, size + 22)
+        with patch.object(selection, "_classify", wraps=selection._classify) as classify:
+            result = selection.select_ensemble(ids, np.ones((len(ids), 2)), 3)
+        self.assertEqual(len(classify.call_args.args[1]), size)
+        self.assertEqual(result.selected_ids, (1, 2, 3))
+        self.assertEqual(result.policy["cluster_seed"], 42)
+        with self.assertRaisesRegex(ValueError, "Calibration size"):
+            selection.select_ensemble(ids, np.ones((len(ids), 2)), 3, calibration_size=size + 1)
+
+    def test_batched_neighbors_match_full_query(self):
+        """Keep the legacy kth-neighbor distances when splitting query rows."""
+        import numpy as np
+        from sklearn.neighbors import NearestNeighbors
+
+        points = np.random.default_rng(42).normal(size=(64, 4))
+        model = NearestNeighbors(n_neighbors=17, n_jobs=1).fit(points)
+        expected = model.kneighbors(points)[0][:, -1]
+        with patch.object(selection, "_NEIGHBOR_QUERY_ROWS", 11):
+            np.testing.assert_array_equal(selection._kth_distances(points, 17), expected)
+
+    def test_centroid_collisions_choose_distinct_ids_with_stable_ties(self):
+        """Resolve equal distances across tiles and assign each ID at most once."""
+        import numpy as np
+
+        ids = np.array([3, 5, 9, 20])
+        values = np.array([[-3.0], [-1.0], [1.0], [3.0]])
+        with (
+            patch("sklearn.cluster.MiniBatchKMeans") as kmeans,
+            patch.object(selection, "_SCORE_BATCH_SIZE", 2),
+        ):
+            kmeans.return_value.fit.return_value.cluster_centers_ = np.zeros((2, 1))
+            self.assertEqual(selection._representatives(ids, values, 2, 42), (5, 9))
+
+
+@unittest.skipUnless(os.environ.get("TARA_SAMPLES_NATIVE_THERMO") == "1", "Native statistical selection is opt-in")
+class NativeStatisticalSelectionTests(unittest.TestCase):
+    """Qualify the selector on matching stored candidates from two scan schedules."""
+
+    def test_same_sample_ids_across_worker_counts_and_batch_sizes(self):
+        """Require identical eligibility and selection across a graphite case boundary."""
+        import numpy as np
+        import tables
+
+        dataset = export._dataset_path("graphite")
+        with tables.open_file(dataset, "r") as data:
+            first = int(data.root.case_index[0]["stop_sample_id"]) - 100
+        results = []
+        for workers, size in ((1, 32), (2, 64)):
+            scan = thermodynamic_scan.ThermodynamicScan(
+                dataset, 293.6, thermodynamic_scan.QUALIFICATION_PROPERTIES, 200,
+                first_id=first, n_jobs=workers, batch_size=size,
+            )
+            results.append(selection.select_from_scan(scan, 10, seed=42, calibration_size=128))
+        np.testing.assert_array_equal(results[0].inlier_mask, results[1].inlier_mask)
+        self.assertEqual(results[0].selected_ids, results[1].selected_ids)
+        self.assertEqual(results[0].policy, results[1].policy)
+        self.assertNotIn("mass_amu", results[0].policy)
