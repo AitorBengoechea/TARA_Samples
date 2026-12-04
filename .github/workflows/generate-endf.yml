@@ -1,5 +1,5 @@
-name: Generate ENDF ZIP
-run-name: "${{ inputs.material }} · ${{ inputs.temperature }} K · ${{ inputs.count }} stochastic sample(s)"
+name: ⚛️ Generate ENDF ZIP
+run-name: "⚛️ ${{ inputs.material }} · 🌡️ ${{ inputs.temperature }} K · 🎲 ${{ inputs.count }} sample(s)"
 
 on:
   workflow_dispatch:
@@ -29,7 +29,7 @@ env:
 
 jobs:
   generate:
-    name: Generate thermal scattering data
+    name: 🧪 Generate thermal scattering data
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:
@@ -37,12 +37,12 @@ jobs:
     env:
       TARA_SAMPLES_RUNTIME_IMAGE: *tara_runtime
     steps:
-      - name: Retrieve TARA_Samples and the material dataset
+      - name: 📦 Retrieve TARA_Samples and the material dataset
         id: checkout_samples
         uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Validate the material, temperature and sample count
+      - name: ✅ Validate the material, temperature and sample count
         id: validate_request
         env:
           MATERIAL: ${{ inputs.material }}
@@ -65,7 +65,7 @@ jobs:
           if not 1 <= count <= 10:
               raise SystemExit("Enter a sample count between 1 and 10.")
           PY
-      - name: Retrieve the selected TARA source
+      - name: 📥 Retrieve the selected TARA source
         id: checkout_tara
         uses: actions/checkout@v6
         with:
@@ -73,14 +73,14 @@ jobs:
           ref: ${{ env.TARA_REVISION }}
           path: tara-inputs
           persist-credentials: false
-      - name: Install TARA in the shared runtime
+      - name: 🛠️ Install TARA in the shared runtime
         id: install_tara
         run: |
           revision="$(git -C tara-inputs rev-parse HEAD)"
           test "$revision" = "$TARA_REVISION"
           python -m pip install --no-deps ./tara-inputs
           printf 'TARA_SAMPLES_TARA_COMMIT=%s\n' "$revision" >> "$GITHUB_ENV"
-      - name: Generate ENDF samples and validate with NJOY
+      - name: ⚙️ Generate ENDF samples and validate with NJOY
         id: export_endf
         env:
           MATERIAL: ${{ inputs.material }}
@@ -91,7 +91,7 @@ jobs:
           python scripts/generate_sample_endf.py "$MATERIAL" "$TEMPERATURE" "$SAMPLE_COUNT" \
             output/endf-samples.zip \
             --base-endf tara-inputs/tests/fixtures/n_6-C-012g.jeff
-      - name: Publish the validated ENDF ZIP
+      - name: ⬆️ Publish the validated ENDF ZIP
         id: upload_zip
         uses: actions/upload-artifact@v7
         with:
@@ -99,7 +99,7 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 7
-      - name: Display the results and download link
+      - name: 🧾 Display the results and download link
         if: ${{ success() && steps.upload_zip.outcome == 'success' }}
         continue-on-error: true
         env:
@@ -109,7 +109,7 @@ jobs:
             echo '::warning::Could not render the detailed ENDF results summary.'
             printf '## ENDF files are ready\n\nDownload **endf-samples.zip** from **Artifacts** below.\n' >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Explain an unsuccessful request
+      - name: ❌ Explain an unsuccessful request
         if: ${{ failure() && !cancelled() }}
         env:
           FAILED_STAGE: >-
