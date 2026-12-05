@@ -7,8 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from scripts import generate_sample_endf as pipeline
-from scripts import ncrystal_mf7 as mf7
+from tara_samples.export import generate_sample_endf as pipeline
+from tara_samples.export import ncrystal_mf7 as mf7
 
 
 PARAMETERS = {

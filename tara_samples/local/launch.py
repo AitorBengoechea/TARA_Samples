@@ -450,7 +450,7 @@ def main():
         if Path(sys.prefix).resolve() != python.parent.parent.resolve():
             # Keep the original working directory, flags and exit status; no activation required.
             print("Using the managed local TARA runtime...", flush=True)
-            os.execve(str(python), [str(python), "-E", "-s", str(ROOT / "scripts" / "launch.py"),
+            os.execve(str(python), [str(python), "-E", "-s", "-m", "tara_samples.local.launch",
                                     *sys.argv[1:]], setup_local.runtime_environment())
         njoy_exec = args.njoy or str(njoy)
         # Do not attribute a native run to a previously used hosted container.
@@ -474,7 +474,7 @@ def main():
         print("Local runtime check failed:", file=sys.stderr)
         for error in errors:
             print(f"- {error}", file=sys.stderr)
-        print("Use python scripts/setup_local.py to prepare an isolated Linux/WSL runtime, "
+        print("Use python -m tara_samples.local.setup_local to prepare an isolated Linux/WSL runtime, "
               "or repair your active environment.", file=sys.stderr)
         print("No calculation or web server was started.", file=sys.stderr)
         raise SystemExit(1)

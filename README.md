@@ -28,7 +28,7 @@ Ensure the graphite HDF5 dataset is available at `materials/graphite.h5` and obt
 Install the isolated scientific runtime once:
 
 ```bash
-python scripts/setup_local.py
+python -m tara_samples.local.setup_local
 ```
 
 This creates `.tara-local/`, installs the pinned TARA revision (1.1.10 for the current prototype), and builds NJOY 2016.78. No manual virtual environment activation is required. Internet access is required for installation, not for subsequent local calculations once all inputs are available.
@@ -36,7 +36,7 @@ This creates `.tara-local/`, installs the pinned TARA revision (1.1.10 for the c
 ### 2. Launch the application
 
 ```bash
-python scripts/launch.py --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+python -m tara_samples.local.launch --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
 ```
 
 Replace the example base ENDF path with your own file. To verify the runtime and inputs without opening the interface, add `--check` to the launch command.

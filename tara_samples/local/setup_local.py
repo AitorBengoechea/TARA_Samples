@@ -58,7 +58,7 @@ def installed_runtime(root=ROOT, runtime=RUNTIME):
                 raise ValueError(f"Missing executable: {path}")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise RuntimeError(f"Managed runtime is incomplete or incompatible: {error}. "
-                           "Move .tara-local aside and run python scripts/setup_local.py again, "
+                           "Move .tara-local aside and run python -m tara_samples.local.setup_local again, "
                            "or launch with --active-env to use your own installation.") from error
     return python, njoy
 
@@ -105,7 +105,7 @@ def setup(root=ROOT, runtime=RUNTIME):
     probe = '''import json, sys
 from importlib import import_module
 from importlib.metadata import distribution
-from scripts.launch import TARA_APIS
+from tara_samples.local.launch import TARA_APIS
 import numpy, tables
 for module, name in TARA_APIS:
     if not callable(getattr(import_module(module), name)):
@@ -122,7 +122,7 @@ if record.get("vcs_info", {}).get("commit_id") != sys.argv[1]:
     record = {"tara_commit": pin, "njoy_release": NJOY_RELEASE, "njoy_commit": njoy_commit}
     # Only mark the runtime usable after every installation and verification step succeeds.
     (runtime / "installed.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    print("Local runtime installed. Launch with python scripts/launch.py --base-endf /path/to/C12.endf")
+    print("Local runtime installed. Launch with python -m tara_samples.local.launch --base-endf /path/to/C12.endf")
 
 
 def main():

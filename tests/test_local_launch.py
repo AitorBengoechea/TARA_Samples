@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from scripts import launch
+from tara_samples.local import launch
 
 
 REQUEST = {"material": "graphite", "temperature_k": 293.6, "count": 2}

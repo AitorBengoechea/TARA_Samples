@@ -14,7 +14,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from scripts import compare_endf_bundles, generate_sample_endf as export, hosted_endf, parallel_tasks, performance
+from scripts import compare_endf_bundles
+from tara_samples.execution import parallel_tasks, performance
+from tara_samples.export import generate_sample_endf as export, hosted_endf
 
 # Load C-extension dependencies before any sys.modules fixture snapshots;
 # re-importing PyTables after a mock restores sys.modules can break Col identity.

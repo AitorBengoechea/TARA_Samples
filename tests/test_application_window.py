@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from scripts import application_window as app
+from tara_samples.local import application_window as app
 
 
 URL = "http://127.0.0.1:37249/"

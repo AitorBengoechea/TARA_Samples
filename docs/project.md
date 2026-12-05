@@ -92,7 +92,7 @@ not use administrator privileges or change system packages.
 From the repository root, run once (using Python 3.13):
 
 ```bash
-python scripts/setup_local.py
+python -m tara_samples.local.setup_local
 ```
 
 The setup downloads and installs the TARA source revision specified by
@@ -120,7 +120,7 @@ and a compatible C-12 base neutron ENDF file. Neither input is downloaded by
 setup. The base file remains an explicit launch argument:
 
 ```bash
-python scripts/launch.py --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+python -m tara_samples.local.launch --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
 ```
 
 The launcher automatically uses the managed Python interpreter and built NJOY
@@ -137,7 +137,7 @@ base neutron ENDF file before opening the browser. To check the environment
 without starting the server or a calculation:
 
 ```bash
-python scripts/launch.py --check --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+python -m tara_samples.local.launch --check --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
 ```
 
 Missing prerequisites produce actionable errors and a nonzero exit code. Use a
@@ -176,7 +176,7 @@ stochastic graphite samples from the repository root:
 
 ```bash
 mkdir -p output
-.tara-local/venv/bin/python scripts/generate_sample_endf.py graphite 293.6 100 output/graphite-100.zip \
+.tara-local/venv/bin/python -m tara_samples.export.generate_sample_endf graphite 293.6 100 output/graphite-100.zip \
   --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff \
   --njoy "$PWD/.tara-local/njoy-build/njoy"
 ```
@@ -244,7 +244,7 @@ identical seeds, inputs and runtime, without running benchmarks concurrently:
 ```bash
 mkdir -p output/profile
 for jobs in 1 2 4 -1; do
-  .tara-local/venv/bin/python scripts/generate_sample_endf.py graphite 293.6 100 \
+  .tara-local/venv/bin/python -m tara_samples.export.generate_sample_endf graphite 293.6 100 \
     "output/profile/jobs_${jobs}.zip" --seed 42 --n-jobs "$jobs" \
     --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff \
     --njoy "$PWD/.tara-local/njoy-build/njoy" \

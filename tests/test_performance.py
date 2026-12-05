@@ -11,7 +11,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile, ZIP_STORED, ZIP_DEFLATED
 
-from scripts import compare_endf_bundles, generate_sample_endf, parallel_tasks, performance
+from scripts import compare_endf_bundles
+from tara_samples.execution import parallel_tasks, performance
+from tara_samples.export import generate_sample_endf
 
 
 def _value(i):
