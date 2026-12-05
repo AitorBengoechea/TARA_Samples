@@ -31,6 +31,12 @@ class StatisticalSelectionTests(unittest.TestCase):
         self.assertEqual(len(first.selected_ids), 10)
         self.assertEqual(first.policy["calibration_count"], 200)
         self.assertTrue(np.all(np.isin(first.selected_ids, ids[first.inlier_mask])))
+        parts = {name: seconds for name, seconds in first.timings.items() if name.startswith("calibration_")}
+        self.assertEqual(set(parts), {"calibration_standardization", "calibration_elbow_neighbors",
+                                     "calibration_pca", "calibration_density_neighbors",
+                                     "calibration_core_ranking", "calibration_svm_fit"})
+        self.assertTrue(all(seconds >= 0 for seconds in parts.values()))
+        self.assertLessEqual(sum(parts.values()), first.timings["calibration"])
 
     def test_reports_insufficient_inliers_and_rejects_nonfinite_values(self):
         """Report a shortage and fail before fitting nonfinite features."""
@@ -73,6 +79,31 @@ class StatisticalSelectionTests(unittest.TestCase):
         expected = model.kneighbors(points)[0][:, -1]
         with patch.object(selection, "_NEIGHBOR_QUERY_ROWS", 11):
             np.testing.assert_array_equal(selection._kth_distances(points, 17), expected)
+
+    def test_density_center_matches_exhaustive_search(self):
+        """Preserve the exact center on random data, ties and near ties."""
+        import numpy as np
+
+        rng = np.random.default_rng(42)
+        grid = np.linspace(-1.0, 1.0, 256)[:, None]
+        near_tie = grid.copy()
+        near_tie[127] = np.nextafter(near_tie[127], np.inf)
+        cases = ((rng.normal(size=(257, 4)), 64), (grid, 64), (near_tie, 64),
+                 (np.repeat(grid[:128], 2, axis=0), 2), (np.zeros((256, 1)), 64))
+        for points, k in cases:
+            with self.subTest(k=k, first=points[0].tolist()):
+                reference = np.argmin(selection._kth_distances(points, k))
+                self.assertEqual(selection._density_center(points, k), reference)
+
+    def test_unverified_density_screen_falls_back_to_full_search(self):
+        """Use exhaustive ranks if the radius query excludes the best probe."""
+        import numpy as np
+
+        points = np.random.default_rng(42).normal(size=(256, 4))
+        reference = np.argmin(selection._kth_distances(points, 64))
+        with patch("sklearn.neighbors.KDTree") as tree:
+            tree.return_value.query_radius.return_value = np.zeros(len(points), dtype=int)
+            self.assertEqual(selection._density_center(points, 64), reference)
 
     def test_centroid_collisions_choose_distinct_ids_with_stable_ties(self):
         """Resolve equal distances across tiles and assign each ID at most once."""

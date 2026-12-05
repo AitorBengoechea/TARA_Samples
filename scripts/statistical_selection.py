@@ -112,10 +112,29 @@ def _kth_distances(points, neighbors):
     numpy.ndarray
         One distance per calibration row in input order.
     """
-    import numpy as np
     from sklearn.neighbors import NearestNeighbors
 
     model = NearestNeighbors(n_neighbors=neighbors, n_jobs=1).fit(points)
+    return _query_kth_distances(model, points)
+
+
+def _query_kth_distances(model, points):
+    """Query a fitted neighbor model in bounded row batches.
+
+    Parameters
+    ----------
+    model : sklearn.neighbors.NearestNeighbors
+        Model fitted on the complete calibration population at the desired rank.
+    points : numpy.ndarray
+        Query coordinates in input order.
+
+    Returns
+    -------
+    numpy.ndarray
+        One kth-neighbor distance per query row.
+    """
+    import numpy as np
+
     kth = np.empty(len(points), dtype=np.float64)
     for first in range(0, len(points), _NEIGHBOR_QUERY_ROWS):
         rows = slice(first, first + _NEIGHBOR_QUERY_ROWS)
@@ -124,7 +143,51 @@ def _kth_distances(points, neighbors):
     return kth
 
 
-def _fit_core(standardized, core_size):
+def _density_center(points, neighbors):
+    """Find the first minimum kth-neighbor distance using exact queries.
+
+    Parameters
+    ----------
+    points : numpy.ndarray
+        Whitened float64 calibration coordinates in sample order.
+    neighbors : int
+        Rank defining local density, including the query point itself.
+
+    Returns
+    -------
+    int
+        Position of the density center. Ties favor the earliest row.
+    """
+    import numpy as np
+    from sklearn.neighbors import KDTree, NearestNeighbors
+
+    if len(points) <= _NEIGHBOR_QUERY_ROWS:
+        return int(np.argmin(_kth_distances(points, neighbors)))
+
+    model = NearestNeighbors(n_neighbors=neighbors, n_jobs=1).fit(points)
+    probes = np.linspace(0, len(points) - 1, num=_NEIGHBOR_QUERY_ROWS, dtype=np.intp)
+    probe_distances = _query_kth_distances(model, points[probes])
+    best_probe = int(np.argmin(probe_distances))
+    upper = float(probe_distances[best_probe])
+    # Expand the exact probe bound outward to include ties and accommodate
+    # floating-point differences between distance and radius comparisons.
+    scale = max(upper, float(np.max(np.abs(points))))
+    margin = 64 * np.finfo(np.float64).eps * points.shape[1] * scale
+    radius = np.nextafter(upper + margin, np.inf)
+    if not np.isfinite(radius) or radius <= 0.0:
+        return int(np.argmin(_query_kth_distances(model, points)))
+
+    # A row with fewer than k neighbors within this radius cannot improve
+    # on the probe. Resolve the actual rank using the original fitted model.
+    counts = KDTree(points, metric="euclidean").query_radius(points, r=radius, count_only=True)
+    if counts[probes[best_probe]] < neighbors:
+        return int(np.argmin(_query_kth_distances(model, points)))
+    candidates = np.flatnonzero(counts >= neighbors)
+    distances = _query_kth_distances(model, points[candidates])
+    return int(candidates[np.argmin(distances)])
+
+
+def _fit_core(standardized, core_size, timings):
     """Fit the legacy-style SVM to the density peak's nearest calibration rows.
 
     Parameters
@@ -133,6 +196,8 @@ def _fit_core(standardized, core_size):
         Calibration rows standardized by feature.
     core_size : int
         Number of rows to use for SVM training.
+    timings : dict
+        Calibration wall times in seconds, updated in place.
 
     Returns
     -------
@@ -143,6 +208,7 @@ def _fit_core(standardized, core_size):
     from sklearn.decomposition import PCA
     from sklearn.svm import OneClassSVM
 
+    start = perf_counter()
     pca = PCA(whiten=True)
     projected = pca.fit_transform(standardized)
     singular = pca.singular_values_
@@ -152,11 +218,19 @@ def _fit_core(standardized, core_size):
     if not np.any(keep):
         raise ValueError("Calibration has no resolvable feature variation.")
     whitened = projected[:, keep]
+    timings["calibration_pca"] = perf_counter() - start
+    start = perf_counter()
     k = min(len(whitened), max(5, core_size // 4))
-    center = whitened[np.argmin(_kth_distances(whitened, k))]
+    center = whitened[_density_center(whitened, k)]
+    timings["calibration_density_neighbors"] = perf_counter() - start
+    start = perf_counter()
     distances_to_center = np.sum((whitened - center) ** 2, axis=1)
     rows = np.argsort(distances_to_center, kind="stable")[:core_size]
-    return OneClassSVM(kernel="rbf", nu=_SVM_NU, gamma="scale").fit(standardized[rows])
+    timings["calibration_core_ranking"] = perf_counter() - start
+    start = perf_counter()
+    model = OneClassSVM(kernel="rbf", nu=_SVM_NU, gamma="scale").fit(standardized[rows])
+    timings["calibration_svm_fit"] = perf_counter() - start
+    return model
 
 
 def _classify(features, calibration_rows):
@@ -186,17 +260,21 @@ def _classify(features, calibration_rows):
             "calibration": perf_counter() - start, "scoring": 0.0,
         }
 
+    stage_start = perf_counter()
     scaler = StandardScaler()
     standardized = scaler.fit_transform(calibration)
+    timings = {"calibration_standardization": perf_counter() - stage_start}
+    stage_start = perf_counter()
     estimated = _core_size(standardized)
+    timings["calibration_elbow_neighbors"] = perf_counter() - stage_start
     core_size = min(len(calibration), max(10, estimated))
-    model = _fit_core(standardized, core_size)
+    model = _fit_core(standardized, core_size, timings)
     fitted = perf_counter()
     eligible = np.empty(len(features), dtype=bool)
     for begin in range(0, len(features), _SCORE_BATCH_SIZE):
         rows = slice(begin, begin + _SCORE_BATCH_SIZE)
         eligible[rows] = model.predict(scaler.transform(features[rows])) == 1
-    return eligible, core_size, {"calibration": fitted - start, "scoring": perf_counter() - fitted}
+    return eligible, core_size, {"calibration": fitted - start, **timings, "scoring": perf_counter() - fitted}
 
 
 def _nearest_positions(centers, points, used):
