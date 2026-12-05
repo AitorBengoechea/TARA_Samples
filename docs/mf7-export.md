@@ -6,7 +6,7 @@ The command-line workflow also accepts `--backend ncrystal` for solid monoatomic
 
 ```bash
 mkdir -p output
-python scripts/generate_sample_endf.py graphite 293.6 10 output/graphite-ncrystal.zip \
+python -m tara_samples.export.generate_sample_endf graphite 293.6 10 output/graphite-ncrystal.zip \
   --backend ncrystal --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
 ```
 

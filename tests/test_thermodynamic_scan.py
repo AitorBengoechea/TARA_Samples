@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from scripts import generate_sample_endf as export
-from scripts import thermodynamic_scan as scan
+from tara_samples.export import generate_sample_endf as export
+from tara_samples.selection import thermodynamic_scan as scan
 
 
 class OrderedBatchTests(unittest.TestCase):

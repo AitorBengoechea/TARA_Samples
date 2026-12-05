@@ -7,7 +7,7 @@ import json
 import os
 import unittest
 
-from scripts import generate_sample_endf as export
+from tara_samples.export import generate_sample_endf as export
 
 
 TEMPERATURES_K = (293.6, 600.0)

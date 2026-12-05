@@ -10,9 +10,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from scripts import generate_sample_endf as export
-from scripts import hosted_endf as hosted
-from scripts import statistical_selection, thermodynamic_scan
+from tara_samples.export import generate_sample_endf as export
+from tara_samples.export import hosted_endf as hosted
+from tara_samples.selection import statistical_selection, thermodynamic_scan
 
 
 class HostedEndfTests(unittest.TestCase):

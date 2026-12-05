@@ -86,23 +86,23 @@ jobs:
           MATERIAL: ${{ inputs.material }}
           TEMPERATURE: ${{ inputs.temperature }}
           SAMPLE_COUNT: ${{ inputs.count }}
-        run: python scripts/hosted_endf.py select "$MATERIAL" "$TEMPERATURE" "$SAMPLE_COUNT"
+        run: python -m tara_samples.export.hosted_endf select "$MATERIAL" "$TEMPERATURE" "$SAMPLE_COUNT"
       - name: ⚛️ Generate ENDF from samples (live progress)
         id: generate_endf
         env:
           SELECTION_PLAN: ${{ steps.select.outputs.plan }}
-        run: python -u scripts/hosted_endf.py generate intermediate
+        run: python -u -m tara_samples.export.hosted_endf generate intermediate
       - name: 🛡️ Validate ENDF files and ACE (live progress)
         id: validate_endf
         env:
           SELECTION_PLAN: ${{ steps.select.outputs.plan }}
-        run: python -u scripts/hosted_endf.py validate intermediate tara-inputs/tests/fixtures/n_6-C-012g.jeff
+        run: python -u -m tara_samples.export.hosted_endf validate intermediate tara-inputs/tests/fixtures/n_6-C-012g.jeff
       - name: 📦 Package validated ENDF files and provenance
         id: package_zip
         env:
           SELECTION_PLAN: ${{ steps.select.outputs.plan }}
           VALIDATION_RECEIPT: ${{ steps.validate_endf.outputs.receipt }}
-        run: python scripts/hosted_endf.py publish intermediate output/endf-samples.zip
+        run: python -m tara_samples.export.hosted_endf publish intermediate output/endf-samples.zip
       - name: ⬆️ Upload the validated ENDF ZIP
         id: upload_zip
         uses: actions/upload-artifact@v7

@@ -80,9 +80,9 @@ def _command(args, workload, workers, batch_size, archive):
     request = [args.material, str(args.temperature)]
     options = ["--seed", str(args.seed), "--n-jobs", str(workers)]
     if workload == "selection":
-        return [sys.executable, "-m", "scripts.statistical_selection", *request,
+        return [sys.executable, "-m", "tara_samples.selection.statistical_selection", *request,
                 str(args.candidates), str(args.count), "--batch-size", str(batch_size), *options]
-    return [sys.executable, "-m", "scripts.generate_sample_endf", *request,
+    return [sys.executable, "-m", "tara_samples.export.generate_sample_endf", *request,
             str(args.count), str(archive), "--base-endf", str(args.base_endf), "--njoy", args.njoy, *options]
 
 

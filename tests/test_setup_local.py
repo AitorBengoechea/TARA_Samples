@@ -11,7 +11,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import launch, setup_local as setup
+from tara_samples.local import launch, setup_local as setup
 
 
 class SetupTests(unittest.TestCase):
@@ -126,7 +126,8 @@ class ManagedLauncherTests(unittest.TestCase):
               redirect_stdout(StringIO()), self.assertRaises(SystemExit)):
             launch.main()
         self.assertEqual(execute.call_args.args[0], str(python))
-        self.assertEqual(execute.call_args.args[1][-3:], args[1:])
+        self.assertEqual(execute.call_args.args[1],
+                         [str(python), "-E", "-s", "-m", "tara_samples.local.launch", *args[1:]])
 
     def test_managed_njoy_and_explicit_override(self):
         python = Path("/managed/venv/bin/python")

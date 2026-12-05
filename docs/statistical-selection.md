@@ -32,7 +32,7 @@ the number of candidates to evaluate and the number of representative samples
 to return. Use the complete million-candidate population for full qualification.
 
 ```bash
-.tara-local/venv/bin/python -m scripts.statistical_selection \
+.tara-local/venv/bin/python -m tara_samples.selection.statistical_selection \
   graphite 293.6 1000000 300 --seed 42 --n-jobs -1 --batch-size 512
 ```
 

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from scripts import generate_sample_endf as pipeline
+from tara_samples.export import generate_sample_endf as pipeline
 
 
 class GenerateSampleEndfTests(unittest.TestCase):

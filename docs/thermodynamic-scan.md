@@ -7,7 +7,7 @@ environment on an allocated compute node. A single scheduler task can
 allocate multiple CPUs for the Python worker pool.
 
 ```bash
-.tara-local/venv/bin/python -m scripts.thermodynamic_scan graphite 293.6 10000 \
+.tara-local/venv/bin/python -m tara_samples.selection.thermodynamic_scan graphite 293.6 10000 \
   --batch-size 512 --n-jobs -1 --profile output/scan-profile.json
 ```
 

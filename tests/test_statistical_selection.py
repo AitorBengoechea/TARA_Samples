@@ -5,9 +5,9 @@ import os
 import unittest
 from unittest.mock import patch
 
-from scripts import generate_sample_endf as export
-from scripts import statistical_selection as selection
-from scripts import thermodynamic_scan
+from tara_samples.export import generate_sample_endf as export
+from tara_samples.selection import statistical_selection as selection
+from tara_samples.selection import thermodynamic_scan
 
 
 @unittest.skipUnless(find_spec("sklearn"), "Statistical selection requires the scientific runtime")
