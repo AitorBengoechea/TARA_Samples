@@ -232,6 +232,10 @@ separate GitHub Actions pilot retains its seeded random selection.
 
 ### Performance profiling and exact-output comparison
 
+Use the [thermodynamic benchmark](thermodynamic-benchmark.md) to compare
+worker counts and batch sizes on a personal computer and verify scientific
+agreement across repeated runs.
+
 Use `--profile PATH` on the NJOY export CLI to record a JSON sidecar after
 successful export. Both the profile and ZIP must be new paths. Profiling is
 opt-in and is not included in the ZIP or the GUI. Compare worker counts with
