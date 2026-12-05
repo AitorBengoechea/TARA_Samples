@@ -124,7 +124,7 @@ def _kth_distances(points, neighbors):
     return kth
 
 
-def _fit_core(standardized, core_size):
+def _fit_core(standardized, core_size, timings):
     """Fit the legacy-style SVM to the density peak's nearest calibration rows.
 
     Parameters
@@ -133,6 +133,8 @@ def _fit_core(standardized, core_size):
         Calibration rows standardized by feature.
     core_size : int
         Number of rows to use for SVM training.
+    timings : dict
+        Calibration wall times in seconds, updated in place.
 
     Returns
     -------
@@ -143,6 +145,7 @@ def _fit_core(standardized, core_size):
     from sklearn.decomposition import PCA
     from sklearn.svm import OneClassSVM
 
+    start = perf_counter()
     pca = PCA(whiten=True)
     projected = pca.fit_transform(standardized)
     singular = pca.singular_values_
@@ -152,11 +155,19 @@ def _fit_core(standardized, core_size):
     if not np.any(keep):
         raise ValueError("Calibration has no resolvable feature variation.")
     whitened = projected[:, keep]
+    timings["calibration_pca"] = perf_counter() - start
+    start = perf_counter()
     k = min(len(whitened), max(5, core_size // 4))
     center = whitened[np.argmin(_kth_distances(whitened, k))]
+    timings["calibration_density_neighbors"] = perf_counter() - start
+    start = perf_counter()
     distances_to_center = np.sum((whitened - center) ** 2, axis=1)
     rows = np.argsort(distances_to_center, kind="stable")[:core_size]
-    return OneClassSVM(kernel="rbf", nu=_SVM_NU, gamma="scale").fit(standardized[rows])
+    timings["calibration_core_ranking"] = perf_counter() - start
+    start = perf_counter()
+    model = OneClassSVM(kernel="rbf", nu=_SVM_NU, gamma="scale").fit(standardized[rows])
+    timings["calibration_svm_fit"] = perf_counter() - start
+    return model
 
 
 def _classify(features, calibration_rows):
@@ -186,17 +197,21 @@ def _classify(features, calibration_rows):
             "calibration": perf_counter() - start, "scoring": 0.0,
         }
 
+    stage_start = perf_counter()
     scaler = StandardScaler()
     standardized = scaler.fit_transform(calibration)
+    timings = {"calibration_standardization": perf_counter() - stage_start}
+    stage_start = perf_counter()
     estimated = _core_size(standardized)
+    timings["calibration_elbow_neighbors"] = perf_counter() - stage_start
     core_size = min(len(calibration), max(10, estimated))
-    model = _fit_core(standardized, core_size)
+    model = _fit_core(standardized, core_size, timings)
     fitted = perf_counter()
     eligible = np.empty(len(features), dtype=bool)
     for begin in range(0, len(features), _SCORE_BATCH_SIZE):
         rows = slice(begin, begin + _SCORE_BATCH_SIZE)
         eligible[rows] = model.predict(scaler.transform(features[rows])) == 1
-    return eligible, core_size, {"calibration": fitted - start, "scoring": perf_counter() - fitted}
+    return eligible, core_size, {"calibration": fitted - start, **timings, "scoring": perf_counter() - fitted}
 
 
 def _nearest_positions(centers, points, used):

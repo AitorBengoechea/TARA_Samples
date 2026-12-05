@@ -43,6 +43,12 @@ unprofiled runs. Profiles include sampled process-tree RSS on Linux, which
 can count shared pages more than once. Worker timings overlap and should
 be read separately from command wall time.
 
+Selection diagnostics include calibration timings for standardization, the
+k-distance elbow, PCA, the density-neighbor search, core ranking, and SVM
+fitting. These measurements are included in the calibration total. Use the
+individual timings to find the slowest step. Runs with identical feature
+rows skip fitting and only report the calibration total.
+
 All selection trials must preserve the inlier-mask checksum, selected IDs,
 and policy for the same workload. Export trials compare the manifest,
 individual ENDF checksums, and ACE provenance against the first validated

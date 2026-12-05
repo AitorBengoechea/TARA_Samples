@@ -31,6 +31,12 @@ class StatisticalSelectionTests(unittest.TestCase):
         self.assertEqual(len(first.selected_ids), 10)
         self.assertEqual(first.policy["calibration_count"], 200)
         self.assertTrue(np.all(np.isin(first.selected_ids, ids[first.inlier_mask])))
+        parts = {name: seconds for name, seconds in first.timings.items() if name.startswith("calibration_")}
+        self.assertEqual(set(parts), {"calibration_standardization", "calibration_elbow_neighbors",
+                                     "calibration_pca", "calibration_density_neighbors",
+                                     "calibration_core_ranking", "calibration_svm_fit"})
+        self.assertTrue(all(seconds >= 0 for seconds in parts.values()))
+        self.assertLessEqual(sum(parts.values()), first.timings["calibration"])
 
     def test_reports_insufficient_inliers_and_rejects_nonfinite_values(self):
         """Report a shortage and fail before fitting nonfinite features."""
