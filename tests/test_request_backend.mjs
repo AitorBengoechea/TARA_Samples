@@ -7,7 +7,7 @@ const input = {material: 'graphite', temperature_k: 293.6, count: 10};
 test('input validation preserves the three scientific inputs', () => {
   assert.deepEqual(validateRequest(input), input);
   for (const change of [{material:'liquid'}, {temperature_k:0}, {temperature_k:Infinity},
-    {temperature_k:'293.6'}, {count:0}, {count:11}, {count:2.5}]) {
+    {temperature_k:'293.6'}, {count:0}, {count:Number.MAX_SAFE_INTEGER + 1}, {count:2.5}]) {
     assert.throws(() => validateRequest({...input, ...change}));
   }
 });
@@ -37,6 +37,7 @@ test('reject invalid and overlapping requests, allow a new completed preview', a
   let clock = 0;
   const backend = createSimulationBackend({now: () => clock});
   await assert.rejects(backend.submit({...input, count: 0}));
+  await assert.rejects(backend.submit({...input, count: 11}), /preview accepts/);
   await assert.rejects(backend.getStatus('unknown'));
   await assert.rejects(backend.getDownload('unknown'));
   const {id} = await backend.submit(input);
@@ -53,6 +54,7 @@ test('reject invalid and overlapping requests, allow a new completed preview', a
 
 test('local adapter authenticates same-origin requests and downloads only a validated result', async () => {
   const {createLocalBackend} = await import('../docs/request-backend.mjs');
+  const localInput = {...input, count: 11};
   let done = false;
   const calls = [];
   const backend = createLocalBackend('test-token', {
@@ -61,14 +63,14 @@ test('local adapter authenticates same-origin requests and downloads only a vali
       assert.equal(options.headers['X-TARA-Session'], 'test-token');
       if (path === '/api/requests') {
         assert.equal(options.method, 'POST');
-        assert.deepEqual(JSON.parse(options.body), input);
+        assert.deepEqual(JSON.parse(options.body), localInput);
         return {ok: true, json: async () => ({id: 'local-id'})};
       }
       if (path.endsWith('/download')) return {ok: true, blob: async () => 'zip'};
       return {ok: true, json: async () => ({state: done ? 'succeeded' : 'running', download_available: done})};
     }, makeDownloadURL: blob => `blob:${blob}`,
   });
-  const {id} = await backend.submit(input);
+  const {id} = await backend.submit(localInput);
   assert.equal(id, 'local-id');
   assert.equal(await backend.getDownload(id), null);
   assert.equal(calls.length, 2);
