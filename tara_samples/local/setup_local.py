@@ -1,0 +1,141 @@
+"""Install the Linux/WSL TARA_Samples runtime in an isolated local directory."""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNTIME = ROOT / ".tara-local"
+TARA_URL = "https://github.com/AitorBengoechea/TARA.git"
+NJOY_URL = "https://github.com/njoy/NJOY2016.git"
+# Same NJOY release as TARA's reference CI Dockerfile.
+NJOY_RELEASE = "2016.78"
+TOOLS = ("git", "cmake", "gcc", "g++", "gfortran", "make")
+
+
+def tara_revision(root=ROOT):
+    """Use the scientific source pin already maintained by the hosted workflow."""
+    workflow = (root / ".github/workflows/generate-endf.yml").read_text(encoding="utf-8")
+    pins = re.findall(r"^\s*TARA_REVISION:\s*([0-9a-f]{40})\s*$", workflow, re.MULTILINE)
+    if len(pins) != 1:
+        raise ValueError("Cannot identify exactly one TARA source pin in generate-endf.yml.")
+    return pins[0]
+
+
+def runtime_paths(runtime=RUNTIME):
+    return runtime / "venv/bin/python", runtime / "njoy-build/njoy"
+
+
+def runtime_environment(runtime=RUNTIME):
+    """Keep inherited Python/pip settings and hosted provenance out of the managed runtime."""
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("PYTHON", "PIP_", "TARA_SAMPLES_RUNTIME_"))
+           and key not in ("TARA_SAMPLES_TARA_COMMIT", "NJOY_EXEC", "TARA_NJOY_EXEC", "VIRTUAL_ENV")}
+    env["PATH"] = str(runtime / "venv/bin") + os.pathsep + env.get("PATH", os.defpath)
+    env["VIRTUAL_ENV"] = str(runtime / "venv")
+    env["MPLBACKEND"] = "Agg"
+    return env
+
+
+def installed_runtime(root=ROOT, runtime=RUNTIME):
+    """Return managed executables, or None if no installation has been attempted."""
+    if not runtime.exists() and not runtime.is_symlink():
+        return None
+    try:
+        record = json.loads((runtime / "installed.json").read_text(encoding="utf-8"))
+        if (record["tara_commit"] != tara_revision(root)
+                or record["njoy_release"] != NJOY_RELEASE):
+            raise ValueError("Runtime pins have changed.")
+        python, njoy = runtime_paths(runtime)
+        for path in (python, njoy):
+            if not path.is_file() or not os.access(path, os.X_OK):
+                raise ValueError(f"Missing executable: {path}")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise RuntimeError(f"Managed runtime is incomplete or incompatible: {error}. "
+                           "Move .tara-local aside and run python scripts/setup_local.py again, "
+                           "or launch with --active-env to use your own installation.") from error
+    return python, njoy
+
+
+def setup(root=ROOT, runtime=RUNTIME):
+    """Build the pinned source runtime without changing an existing installation."""
+    if sys.platform != "linux":
+        raise RuntimeError("Automated installation currently supports Linux and WSL only.")
+    if sys.version_info < (3, 13):
+        raise RuntimeError("Run setup with Python 3.13 or newer (3.13 recommended).")
+    pin = tara_revision(root)
+    if installed_runtime(root, runtime) is not None:
+        print("Managed runtime already installed. No changes made.")
+        return
+    missing = [tool for tool in TOOLS if shutil.which(tool) is None]
+    if missing:
+        raise RuntimeError("Install the missing system tools first: " + ", ".join(missing))
+    # Never overwrite an existing runtime or touch a sibling TARA checkout.
+    runtime.mkdir(exist_ok=False)
+    python, njoy = runtime_paths(runtime)
+    env = runtime_environment(runtime)
+
+    def run(*args, capture=False):
+        result = subprocess.run([str(arg) for arg in args], cwd=root, env=env,
+                                check=True, text=True, capture_output=capture)
+        return result.stdout.strip() if capture else None
+
+    print("[1/4] Create isolated Python environment", flush=True)
+    run(sys.executable, "-I", "-m", "venv", runtime / "venv")
+    print("[2/4] Install pinned TARA and scientific dependencies", flush=True)
+    run(python, "-I", "-m", "pip", "--isolated", "--require-virtualenv", "install",
+        f"tara[plot] @ git+{TARA_URL}@{pin}")
+    run(python, "-I", "-m", "pip", "--isolated", "check")
+    print("[3/4] Build NJOY " + NJOY_RELEASE, flush=True)
+    source, build = runtime / "njoy-source", runtime / "njoy-build"
+    run("git", "clone", "--depth", "1", "--branch", NJOY_RELEASE, NJOY_URL, source)
+    njoy_commit = run("git", "-C", source, "rev-parse", "HEAD", capture=True)
+    run("cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release")
+    run("cmake", "--build", build, "--parallel", "2")
+    if not njoy.is_file() or not os.access(njoy, os.X_OK):
+        raise RuntimeError(f"NJOY build did not produce the expected executable: {njoy}")
+    print("[4/4] Verify runtime imports and record installed versions", flush=True)
+    # The same entry points that launch.py checks, without needing the dataset or base ENDF yet.
+    probe = '''import json, sys
+from importlib import import_module
+from importlib.metadata import distribution
+from scripts.launch import TARA_APIS
+import numpy, tables
+for module, name in TARA_APIS:
+    if not callable(getattr(import_module(module), name)):
+        raise TypeError(f"{module}.{name} is not callable")
+from processing.backends.njoy_executable import resolve_njoy_executable
+resolve_njoy_executable(sys.argv[2])
+record = json.loads(distribution("tara").read_text("direct_url.json") or "{}")
+if record.get("vcs_info", {}).get("commit_id") != sys.argv[1]:
+    raise RuntimeError("Installed TARA commit does not match the reference pin")
+'''
+    run(python, "-E", "-s", "-c", probe, pin, njoy)
+    freeze = run(python, "-I", "-m", "pip", "--isolated", "freeze", capture=True)
+    (runtime / "requirements-installed.txt").write_text(freeze + "\n", encoding="utf-8")
+    record = {"tara_commit": pin, "njoy_release": NJOY_RELEASE, "njoy_commit": njoy_commit}
+    # Only mark the runtime usable after every installation and verification step succeeds.
+    (runtime / "installed.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    print("Local runtime installed. Launch with python scripts/launch.py --base-endf /path/to/C12.endf")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.parse_args()
+    try:
+        setup()
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"Local setup failed: {error}", file=sys.stderr)
+        print("No existing scientific environment was modified. If .tara-local was created, "
+              "move it aside before retrying.", file=sys.stderr)
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
