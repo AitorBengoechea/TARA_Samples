@@ -112,16 +112,79 @@ def _kth_distances(points, neighbors):
     numpy.ndarray
         One distance per calibration row in input order.
     """
-    import numpy as np
     from sklearn.neighbors import NearestNeighbors
 
     model = NearestNeighbors(n_neighbors=neighbors, n_jobs=1).fit(points)
+    return _query_kth_distances(model, points)
+
+
+def _query_kth_distances(model, points):
+    """Query a fitted neighbor model in bounded row batches.
+
+    Parameters
+    ----------
+    model : sklearn.neighbors.NearestNeighbors
+        Model fitted on the complete calibration population at the desired rank.
+    points : numpy.ndarray
+        Query coordinates in input order.
+
+    Returns
+    -------
+    numpy.ndarray
+        One kth-neighbor distance per query row.
+    """
+    import numpy as np
+
     kth = np.empty(len(points), dtype=np.float64)
     for first in range(0, len(points), _NEIGHBOR_QUERY_ROWS):
         rows = slice(first, first + _NEIGHBOR_QUERY_ROWS)
         distances, _ = model.kneighbors(points[rows])
         kth[rows] = distances[:, -1]
     return kth
+
+
+def _density_center(points, neighbors):
+    """Find the first minimum kth-neighbor distance using exact queries.
+
+    Parameters
+    ----------
+    points : numpy.ndarray
+        Whitened float64 calibration coordinates in sample order.
+    neighbors : int
+        Rank defining local density, including the query point itself.
+
+    Returns
+    -------
+    int
+        Position of the density center. Ties favor the earliest row.
+    """
+    import numpy as np
+    from sklearn.neighbors import KDTree, NearestNeighbors
+
+    if len(points) <= _NEIGHBOR_QUERY_ROWS:
+        return int(np.argmin(_kth_distances(points, neighbors)))
+
+    model = NearestNeighbors(n_neighbors=neighbors, n_jobs=1).fit(points)
+    probes = np.linspace(0, len(points) - 1, num=_NEIGHBOR_QUERY_ROWS, dtype=np.intp)
+    probe_distances = _query_kth_distances(model, points[probes])
+    best_probe = int(np.argmin(probe_distances))
+    upper = float(probe_distances[best_probe])
+    # Expand the exact probe bound outward to include ties and accommodate
+    # floating-point differences between distance and radius comparisons.
+    scale = max(upper, float(np.max(np.abs(points))))
+    margin = 64 * np.finfo(np.float64).eps * points.shape[1] * scale
+    radius = np.nextafter(upper + margin, np.inf)
+    if not np.isfinite(radius) or radius <= 0.0:
+        return int(np.argmin(_query_kth_distances(model, points)))
+
+    # A row with fewer than k neighbors within this radius cannot improve
+    # on the probe. Resolve the actual rank using the original fitted model.
+    counts = KDTree(points, metric="euclidean").query_radius(points, r=radius, count_only=True)
+    if counts[probes[best_probe]] < neighbors:
+        return int(np.argmin(_query_kth_distances(model, points)))
+    candidates = np.flatnonzero(counts >= neighbors)
+    distances = _query_kth_distances(model, points[candidates])
+    return int(candidates[np.argmin(distances)])
 
 
 def _fit_core(standardized, core_size, timings):
@@ -158,7 +221,7 @@ def _fit_core(standardized, core_size, timings):
     timings["calibration_pca"] = perf_counter() - start
     start = perf_counter()
     k = min(len(whitened), max(5, core_size // 4))
-    center = whitened[np.argmin(_kth_distances(whitened, k))]
+    center = whitened[_density_center(whitened, k)]
     timings["calibration_density_neighbors"] = perf_counter() - start
     start = perf_counter()
     distances_to_center = np.sum((whitened - center) ** 2, axis=1)

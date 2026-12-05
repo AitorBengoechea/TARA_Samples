@@ -49,6 +49,13 @@ fitting. These measurements are included in the calibration total. Use the
 individual timings to find the slowest step. Runs with identical feature
 rows skip fitting and only report the calibration total.
 
+The density search uses exact probe queries to set an upper bound on the
+minimum kth-neighbor distance. A radius count keeps every row that could
+match or improve that bound. The original neighbor estimator evaluates
+those candidates and resolves ties in stored row order. The calibration
+population, feature scaling, classifier and representative selection use
+the same settings as the exhaustive search.
+
 All selection trials must preserve the inlier-mask checksum, selected IDs,
 and policy for the same workload. Export trials compare the manifest,
 individual ENDF checksums, and ACE provenance against the first validated
