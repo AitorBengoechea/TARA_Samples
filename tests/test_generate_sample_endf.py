@@ -11,6 +11,14 @@ from scripts import generate_sample_endf as pipeline
 
 
 class GenerateSampleEndfTests(unittest.TestCase):
+    def test_command_line_uses_statistical_selection(self):
+        args = ["generate_sample_endf.py", "graphite", "293.6", "3", "out.zip",
+                "--base-endf", "neutron.endf", "--seed", "42"]
+        with patch("sys.argv", args), patch.object(pipeline, "generate_bundle") as generate:
+            pipeline.main()
+        self.assertTrue(generate.call_args.kwargs["statistical"])
+        self.assertEqual(generate.call_args.kwargs["seed"], 42)
+
     def test_seed_selects_distinct_positive_ids(self):
         selected = pipeline._select_ids(10, 100000, 42)
         self.assertEqual(selected, pipeline._select_ids(10, 100000, 42))

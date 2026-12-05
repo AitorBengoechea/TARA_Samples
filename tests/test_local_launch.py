@@ -245,6 +245,7 @@ class LocalLaunchTests(unittest.TestCase):
               patch.object(launch.pipeline, "publish", side_effect=publish)):
             launch.run_pipeline(REQUEST, output, lambda *args: updates.append(args), base_endf=base, njoy_exec="njoy", n_jobs=1)
         self.assertEqual(select.call_args.args[:3], ("graphite", 293.6, 2))
+        self.assertEqual(select.call_args.kwargs, {"statistical": True, "n_jobs": 1})
         self.assertEqual(updates, [("validate_request",), ("filter_dataset",), ("generate_endf", 0),
                                    ("generate_endf", 0, None), ("generate_endf", 100, None),
                                    ("validate_endf", 0), ("validate_endf", 100, "ace"), ("publish_results",)])
@@ -272,6 +273,22 @@ class LocalLaunchTests(unittest.TestCase):
         self.assertIs(validate.call_args.kwargs['checked'], checked)
         self.assertEqual(validate.call_args.kwargs['n_jobs'], -1)
 
+    def test_filter_failure_never_starts_generation_or_publishes(self):
+        base = self.root / "base.endf"
+        base.touch()
+        dataset = self.root / "graphite.h5"
+        dataset.touch()
+        with (patch.object(launch.pipeline.export, "_dataset_path", return_value=dataset),
+              patch.object(launch.pipeline, "select", side_effect=ValueError("Only 1 statistical inliers qualify")),
+              patch.object(launch.pipeline, "generate") as generate,
+              patch.object(launch.pipeline, "publish") as publish):
+            with self.assertRaisesRegex(ValueError, "Only 1 statistical inliers qualify"):
+                launch.run_pipeline(REQUEST, self.root, lambda *args: None,
+                                    base_endf=base, njoy_exec="njoy", n_jobs=1, seed=42)
+        generate.assert_not_called()
+        publish.assert_not_called()
+        self.assertFalse((self.root / "endf-samples.zip").exists())
+
 
 class EnvironmentCheckTests(unittest.TestCase):
     def setUp(self):
@@ -281,7 +298,7 @@ class EnvironmentCheckTests(unittest.TestCase):
         self.base, self.dataset, self.njoy = (root / name for name in ("base.endf", "graphite.h5", "njoy"))
         for path in (self.base, self.dataset, self.njoy):
             path.write_bytes(b"fixture")
-        self.modules = {"numpy": SimpleNamespace(),
+        self.modules = {"numpy": SimpleNamespace(), "sklearn": SimpleNamespace(),
                         "tables": SimpleNamespace(open_file=lambda *a, **k: nullcontext())}
         for module, name in launch.TARA_APIS:
             self.modules.setdefault(module, SimpleNamespace())

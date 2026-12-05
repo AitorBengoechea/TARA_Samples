@@ -38,8 +38,9 @@ to return. Use the complete million-candidate population for full qualification.
 
 The diagnostic command prints the selected IDs and policy settings along with
 separate elapsed times for the scan, calibration, scoring and selection.
-Statistical selection becomes the application and export CLI default in the
-integration task. Optional CLI property bounds are future work.
+The local application and export CLI use the selector in TH05. Full-ensemble
+rollout requires separate qualification. Optional CLI property bounds are
+future work.
 
 Run the reproducibility test with the published graphite development fixture:
 
