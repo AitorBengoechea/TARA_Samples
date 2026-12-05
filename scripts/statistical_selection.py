@@ -5,6 +5,8 @@ from contextlib import closing
 from dataclasses import dataclass
 from importlib.metadata import version
 import json
+from hashlib import sha256
+from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
 
@@ -13,9 +15,10 @@ if TYPE_CHECKING:
 
 if __package__:
     from . import generate_sample_endf as export
-    from . import thermodynamic_scan
+    from . import performance, thermodynamic_scan
 else:
     import generate_sample_endf as export
+    import performance
     import thermodynamic_scan
 
 
@@ -401,6 +404,7 @@ def main():
     parser.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE)
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--n-jobs", type=int, default=-1)
+    parser.add_argument("--profile", type=Path, help="Write diagnostics to a new JSON file")
     args = parser.parse_args()
     try:
         scan = thermodynamic_scan.ThermodynamicScan(
@@ -408,8 +412,25 @@ def main():
             thermodynamic_scan.QUALIFICATION_PROPERTIES, args.candidates,
             batch_size=args.batch_size, n_jobs=args.n_jobs,
         )
-        result = select_from_scan(scan, args.count, seed=args.seed, calibration_size=args.calibration_size)
+        options = {"seed": args.seed, "calibration_size": args.calibration_size}
+        if args.profile is None:
+            result = select_from_scan(scan, args.count, **options)
+        else:
+            if args.profile.exists() or not args.profile.parent.is_dir():
+                raise ValueError("Choose a new profile file in an existing directory.")
+            report = performance.Report(workers=scan.workers, request={
+                "material": args.material, "temperature_k": args.temperature,
+                "candidates": scan.count, "count": args.count, "batch_size": scan.batch_size,
+                "requested_workers": args.n_jobs, **options,
+            })
+            with report.capture():
+                result = select_from_scan(scan, args.count, **options)
+                for stage, seconds in result.timings.items():
+                    report.add(f"selection_{stage}", seconds)
+            with args.profile.open("x", encoding="utf-8") as stream:
+                report.write(stream)
         print(json.dumps({"selected_ids": result.selected_ids, "policy": result.policy,
+                          "inlier_mask_sha256": sha256(result.inlier_mask.tobytes()).hexdigest(),
                           "stage_seconds": result.timings, "scan_workers": scan.workers,
                           "scan_batch_size": scan.batch_size}, allow_nan=False))
     except (OSError, ValueError, RuntimeError, ImportError) as error:
