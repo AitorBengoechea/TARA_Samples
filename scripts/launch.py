@@ -63,6 +63,7 @@ TARA_APIS = (
     ("core.data.input_pdos", "PhononSpectra"),
     ("core.config", "TaraConfig"),
     ("core.sampler.concrete_samplers", "TaraSampler"),
+    ("analyzer.physics.thermodynamics", "ThermodynamicBatchCalculator"),
     ("processing.backends.njoy_processor", "NjoyProcessor"),
     ("processing.deck_builders.leapr_builder", "build_leapr_deck_from_module"),
     ("processing.validators.endf_validator", "EndfValidator"),
@@ -83,7 +84,7 @@ def check_environment(base_endf, njoy_exec):
         errors.append("Use Python 3.13 or newer, as required by the hosted TARA reference revision.")
 
     dependencies = {}
-    for name in ("numpy", "tables"):
+    for name in ("numpy", "tables", "sklearn"):
         try:
             dependencies[name] = import_module(name)
         except Exception as error:
@@ -135,7 +136,7 @@ def check_environment(base_endf, njoy_exec):
     return errors
 
 
-def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=-1):
+def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=-1, seed=None):
     """Run the existing staged NJOY pipeline in a single local workspace."""
     update(STAGES[0])
     request = validate_request(request)
@@ -145,7 +146,9 @@ def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=-1)
     if not dataset.is_file():
         raise ValueError(f"Material dataset not found: {dataset}. Obtain the development HDF5 dataset first.")
     update(STAGES[1])
-    plan = pipeline.select(request["material"], request["temperature_k"], request["count"], secrets.randbits(64))
+    seed = secrets.randbits(64) if seed is None else seed
+    plan = pipeline.select(request["material"], request["temperature_k"], request["count"], seed,
+                           statistical=True, n_jobs=n_jobs)
     with TemporaryDirectory(dir=directory) as temporary:
         work = Path(temporary) / "generated"
         update(STAGES[2], 0)

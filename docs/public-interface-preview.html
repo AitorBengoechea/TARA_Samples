@@ -69,7 +69,7 @@ closeApp.addEventListener('click', async () => {
 });
 if (local) {
   document.title = 'TARA Samples — Local execution';
-  document.getElementById('mode-notice').textContent = 'Prototype — not fully operational and under development. Graphite is development data; no thermodynamic filtering is applied yet.';
+  document.getElementById('mode-notice').textContent = 'Prototype under development. Statistical filtering evaluates the graphite development data at your requested temperature.';
   document.getElementById('application-controls').hidden = false;
   closeApp.hidden = false;
   document.querySelector('footer').lastChild.textContent = 'Prototype · APRENDE · ASNR · Horizon Europe';

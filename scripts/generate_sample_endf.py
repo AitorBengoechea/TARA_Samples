@@ -1,4 +1,4 @@
-"""Export randomly selected published samples and validate one by ACE conversion."""
+"""Export selected published samples and validate one by ACE conversion."""
 
 import argparse
 import hashlib
@@ -15,11 +15,12 @@ from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
 
 if __package__:
-    from . import ncrystal_mf7, parallel_tasks, performance
+    from . import ncrystal_mf7, parallel_tasks, performance, selection_plan
 else:
     import ncrystal_mf7
     import parallel_tasks
     import performance
+    import selection_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -467,9 +468,9 @@ def _dataset_metadata(data, material, temperature, backend):
 
 def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature,
                      backend, sample_writer, runtime, seed, sample_ids, files,
-                     ace_hash, base_endf_sha256):
+                     ace_hash, base_endf_sha256, *, plan=None):
     """Construct the common local and hosted provenance manifest."""
-    return {
+    manifest = {
         "material": material,
         "dataset_id": dataset_id,
         "dataset_sha256": dataset_sha256,
@@ -490,10 +491,15 @@ def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature
         "ace_validation": {"sample_id": sample_ids[0], "ace_sha256": ace_hash,
                            "base_endf_sha256": base_endf_sha256},
     }
+    selection = selection_plan.manifest_entry(plan)
+    if selection is not None:
+        manifest["selection"] = selection
+    return manifest
 
 
 def generate_bundle(material, temperature, count, output, *, seed, base_endf, njoy_exec,
-                    backend="njoy", sample_writer="native", elastic_mode=None, n_jobs=None):
+                    backend="njoy", sample_writer="native", elastic_mode=None, n_jobs=None,
+                    statistical=False):
     """Publish a new ZIP only after all ENDF files and the ACE spot check pass."""
     _check_writer(backend, sample_writer, elastic_mode)
     if n_jobs is None:
@@ -516,11 +522,21 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
         work = Path(directory)
         reference = None
         ace_results = []
+        plan = None
+        if statistical:
+            with performance.measure("statistical_selection"):
+                plan = selection_plan.build_statistical_plan(
+                    material, temperature, count, seed, backend=backend, n_jobs=n_jobs,
+                )
         with tables.open_file(dataset, mode="r") as data:
             with performance.measure("metadata_and_selection"):
                 metadata, dataset_id = _dataset_metadata(data, material, temperature, backend)
                 parameters_path = f"/reconstruction/{backend}/parameters_json"
-                sample_ids = _select_ids(count, metadata["n_samples"], seed)
+                if plan is None:
+                    sample_ids = _select_ids(count, metadata["n_samples"], seed)
+                else:
+                    selection_plan.validate_statistical_plan(plan, dataset_id, metadata["n_samples"])
+                    sample_ids = plan["sample_ids"]
             if backend == "njoy":
                 with performance.measure("generation_and_validation"):
                     if workers > 1:
@@ -546,6 +562,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
         ace_seconds = perf_counter() - ace_start
         with performance.measure("dataset_checksum"):
             dataset_sha256 = _sha256(dataset)
+            if plan is not None and dataset_sha256 != plan["dataset_sha256"]:
+                raise ValueError("The dataset changed after statistical selection.")
         with performance.measure("runtime_and_base_checksum"):
             runtime = _runtime_provenance(njoy_exec)
             base_sha256 = _sha256(base_endf)
@@ -554,6 +572,7 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
         manifest = _bundle_manifest(
             material, dataset_id, dataset_sha256, metadata, temperature, backend,
             sample_writer, runtime, seed, sample_ids, files, ace_hash, base_sha256,
+            plan=plan,
         )
         reference_path = None
         if reference is not None:
@@ -594,7 +613,7 @@ def main() -> None:
             args.material, args.temperature, args.count, args.output, seed=seed,
             base_endf=args.base_endf, njoy_exec=args.njoy,
             backend=args.backend, sample_writer=args.sample_writer, elastic_mode=args.elastic_mode,
-            n_jobs=args.n_jobs,
+            n_jobs=args.n_jobs, statistical=True,
         )
 
     try:

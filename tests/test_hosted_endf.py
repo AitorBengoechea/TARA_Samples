@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 from scripts import generate_sample_endf as export
 from scripts import hosted_endf as hosted
+from scripts import statistical_selection, thermodynamic_scan
 
 
 class HostedEndfTests(unittest.TestCase):
@@ -66,6 +67,48 @@ class HostedEndfTests(unittest.TestCase):
         ace.assert_called_once()
         self.assertEqual(ace.call_args.args[0].name, f"sample_{self.plan['sample_ids'][0]:06d}.endf")
         return receipt, log.getvalue()
+
+    def statistical_plan(self):
+        """Use a controlled set of IDs from the statistical selection stage."""
+        policy = {"method": "ensemble_statistical", "dataset_id": "fixture", "requested_count": 4,
+                  "candidate_count": 100, "inlier_count": 80, "first_sample_id": 1,
+                  "temperature_k": 293.6, "seed": 42, "properties": ("cv", "teff", "entropy")}
+        result = SimpleNamespace(selected_ids=(2, 3, 7, 90), policy=policy)
+        with (patch.object(thermodynamic_scan, "ThermodynamicScan") as scan,
+              patch.object(statistical_selection, "select_from_scan", return_value=result) as select):
+            plan = hosted.select("graphite", 293.6, 4, 42, statistical=True, n_jobs=2)
+        select.assert_called_once_with(scan.return_value, 4, seed=42)
+        self.assertEqual(scan.call_args.args[3], 100)
+        self.assertEqual(scan.call_args.kwargs["n_jobs"], 2)
+        return plan
+
+    def test_statistical_selection_is_used_without_reselection(self):
+        self.plan = json.loads(json.dumps(self.statistical_plan()))
+        output = self.root / "statistical.zip"
+        with patch.object(export, "_select_ids", side_effect=AssertionError("Unexpected seeded draw")):
+            self.generate_fixture()
+            receipt, _ = self.receipt()
+            hosted.publish(self.plan, self.work, receipt, output)
+        with ZipFile(output) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        self.assertEqual([entry["sample_id"] for entry in manifest["samples"]], [2, 3, 7, 90])
+        self.assertEqual(manifest["selection"]["policy"], self.plan["selection_policy"])
+        self.assertEqual(manifest["selection"]["plan_sha256"], self.plan["selection_plan_sha256"])
+
+    def test_tampered_statistical_plan_or_receipt_is_rejected(self):
+        self.plan = self.statistical_plan()
+        altered = dict(self.plan, sample_ids=[2, 3, 7, 91])
+        with patch.object(export, "_generate_raw_endf") as generate:
+            with self.assertRaisesRegex(ValueError, "plan checksum mismatch"):
+                hosted.generate(altered, self.root / "tampered")
+            generate.assert_not_called()
+        self.generate_fixture()
+        receipt, _ = self.receipt()
+        receipt["manifest"].pop("selection")
+        output = self.root / "tampered.zip"
+        with self.assertRaisesRegex(ValueError, "selection provenance"):
+            hosted.publish(self.plan, self.work, receipt, output)
+        self.assertFalse(output.exists())
 
     def test_staged_pipeline_matches_local_manifest_and_bytes(self):
         self.assertEqual(self.plan["sample_ids"], export._select_ids(4, 100, 42))

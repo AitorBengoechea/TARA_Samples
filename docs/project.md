@@ -182,10 +182,11 @@ mkdir -p output
 ```
 
 Use a new ZIP filename and adjust the base file path to your own evaluation.
-The seed reproduces sample selection; omit it for a fresh draw. Sample ID 0
-is the unperturbed reference and is excluded from stochastic selection; the
-original IDs are preserved. With an existing compatible environment, use its
-Python and NJOY executable instead.
+The local application and export CLI use [ensemble-based statistical selection](statistical-selection.md).
+The seed reproduces calibration and clustering for the same dataset and runtime.
+Sample ID 0 is reserved for the unperturbed reference. The ZIP records the
+original selected IDs, policy provenance and selection-plan checksum. With an
+existing compatible environment, use its Python and NJOY executable instead.
 
 ### Parallel NJOY processing
 
@@ -225,8 +226,9 @@ an explicit comparison. Native equivalence and performance have been qualified f
 configuration described below. Further changes require fresh qualification.
 Use identical inputs, runtime, seed and thread settings, with no competing
 benchmarks. Compare individual ENDF members and provenance rather than the
-compressed archive itself. The current `Filter dataset` stage performs random
-selection only; thermodynamic filtering is a separate development.
+compressed archive itself. The local `Filter dataset` stage completes the
+thermodynamic scan and releases its workers before the ENDF stage. The
+separate GitHub Actions pilot retains its seeded random selection.
 
 ### Performance profiling and exact-output comparison
 
@@ -279,8 +281,10 @@ physics discrepancy. The comparison does not replace native validation.
 
 ### Prototype performance and reproducibility
 
-The parallel prototype was qualified on an eight-core laptop using 100 graphite
-samples at 293.6 K with seed 42. Automatic allocation selected ten workers.
+Before statistical selection was integrated, the parallel ENDF stage was
+qualified on an eight-core laptop using 100 graphite samples at 293.6 K with
+seed 42. Automatic allocation selected ten workers. The timings below cover
+that earlier workflow; the TH05 filter adds a separate computation stage.
 
 | Implementation | Execution time | Speedup |
 | --- | ---: | ---: |
