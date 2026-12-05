@@ -34,13 +34,13 @@ ASSETS = {
 
 
 def validate_request(value):
-    """Validate the existing graphite pilot's public input contract server-side."""
+    """Validate local request inputs before the shared selector checks availability."""
     if not isinstance(value, dict) or set(value) != {"material", "temperature_k", "count"}:
         raise ValueError("Provide material, temperature_k and count.")
     temperature, count = value["temperature_k"], value["count"]
     if (value["material"] != "graphite" or type(temperature) not in (int, float)
-            or type(count) is not int or not 1 <= count <= 10):
-        raise ValueError("Select graphite, a positive finite temperature and 1–10 whole samples.")
+            or type(count) is not int or count < 1):
+        raise ValueError("Select graphite, a positive finite temperature and a positive whole sample count.")
     try:
         temperature = float(temperature)
     except OverflowError as error:
@@ -463,7 +463,7 @@ def main():
     print(f"Checking local runtime (Python {platform.python_version()}, {sys.executable})...", flush=True)
     errors = check_environment(base_endf, njoy_exec)
     try:
-        pipeline.export.parallel_tasks.worker_count(args.n_jobs, 10)
+        pipeline.export.parallel_tasks.worker_count(args.n_jobs, 1)
         if args.n_jobs != 1:
             from parallel_execution import create_executor
             if not callable(create_executor):

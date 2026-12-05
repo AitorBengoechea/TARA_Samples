@@ -63,9 +63,8 @@ per-file validation: 100% file validation does not indicate ACE success.
 scientific download; its success means only that the demonstration finished.
 Real adapters must validate inputs server-side, protect request status and
 download access, and publish only after all required validation succeeds.
-The public Pages frontend remains explicitly simulation-only. Its limits match
-the graphite pilot; the local launcher initially uses the same limits for
-controlled testing. They are not permanent scientific restrictions.
+The public Pages frontend simulates graphite requests of 1–10 samples. The
+local launcher checks sample availability through the shared selector.
 
 Run the adapter tests using Node.js (no third-party packages):
 
@@ -161,8 +160,8 @@ generation; the validation stage verifies all results before publishing. A faile
 request does not expose a downloadable archive. Only the latest request is
 available through that launcher's API. Completed validated ZIPs remain under
 `output/local-requests/<request-id>/endf-samples.zip`; the browser can also save
-a copy. Generated intermediate files are cleaned up. The browser downloads
-the small pilot ZIP as a blob; large-request handling is a later development.
+a copy. Generated intermediate files are cleaned up. The browser loads the
+ZIP as a blob for download. The saved ZIP is also directly accessible on disk.
 The Thermal Scattering Summary appears automatically after a successful validated export, using its manifest; the complete provenance remains in the ZIP. The interface is a prototype under development. Click **Close application** when idle to stop the local server and close its dedicated application window. Normal browser tabs opened as a fallback or manually must be closed manually. Other browser sessions are not affected. The button does not cancel active calculations. Press Ctrl+C in the terminal if needed; any active calculation is allowed to finish.
 No external network access or GitHub authentication is needed for execution
 once the required local inputs and dependencies are installed. The public
@@ -170,9 +169,10 @@ Pages website remains in simulation mode.
 
 ### Command-line export
 
-The CLI supports larger requests than the graphical pilot (currently 1–10
-samples). For example, after managed installation on Linux/WSL, generate 100
-stochastic graphite samples from the repository root:
+The local interface and CLI both validate the requested count against the
+available candidates and report a shortage if too few samples qualify. For
+example, after managed installation on Linux/WSL, generate 100 stochastic
+graphite samples from the repository root:
 
 ```bash
 mkdir -p output

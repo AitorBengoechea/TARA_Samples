@@ -3,11 +3,10 @@ export const STAGES = Object.freeze([
   'validate_request', 'filter_dataset', 'generate_endf', 'validate_endf', 'publish_results',
 ]);
 
-// The current graphite pilot limits are not general scientific constraints.
 export function validateRequest({material, temperature_k, count}) {
   if (material !== 'graphite' || !Number.isFinite(temperature_k) || temperature_k <= 0 ||
-      !Number.isInteger(count) || count < 1 || count > 10) {
-    throw new Error('Select graphite, enter a positive finite temperature and 1–10 whole samples.');
+      !Number.isSafeInteger(count) || count < 1) {
+    throw new Error('Select graphite, enter a positive finite temperature and a positive whole sample count.');
   }
   return {material, temperature_k, count};
 }
@@ -59,6 +58,7 @@ export function createSimulationBackend({now = () => performance.now()} = {}) {
   return {
     async submit(input) {
       const request = validateRequest(input);
+      if (request.count > 10) throw new Error('The preview accepts 1–10 samples.');
       if (activeRequest && now() - activeRequest.started < DURATIONS.reduce((a, b) => a + b, 0)) {
         throw new Error('A preview request is already running.');
       }

@@ -112,10 +112,20 @@ class LocalLaunchTests(unittest.TestCase):
         self.assertEqual(self.http("POST", "/api/requests", REQUEST, auth=False)[0], 403)
         self.assertEqual(self.http("POST", "/api/requests", REQUEST,
                                    headers={"Origin": "https://evil.example"})[0], 403)
-        for change in ({"count": True}, {"count": 11}, {"temperature_k": -1},
+        for change in ({"count": True}, {"count": 0}, {"count": 2.5}, {"temperature_k": -1},
                        {"temperature_k": float("inf")}, {"temperature_k": True}, {"material": "../graphite"}):
             self.assertEqual(self.http("POST", "/api/requests", {**REQUEST, **change})[0], 400)
         self.assertIsNone(self.requests.current)
+
+    def test_accepts_local_requests_above_preview_limit(self):
+        """Pass a request above ten samples to the local pipeline unchanged."""
+        request = {**REQUEST, "count": 11}
+        code, data = self.http("POST", "/api/requests", request)
+        self.assertEqual(code, 202)
+        self.assertTrue(self.started.wait(3))
+        identifier = json.loads(data)["id"]
+        status = json.loads(self.http("GET", f"/api/requests/{identifier}")[1])
+        self.assertEqual(status["request"], request)
 
     def test_progress_busy_and_validated_zip_retrieval(self):
         identifier = self.submit()

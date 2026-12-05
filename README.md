@@ -43,7 +43,7 @@ Replace the example base ENDF path with your own file. To verify the runtime and
 
 The launcher automatically opens a dedicated application window using a supported browser, or falls back to a normal browser tab. Select the material, enter the temperature in kelvin and choose the number of stochastic samples. Click **Generate ENDF samples**.
 
-The local interface currently supports graphite and requests of 1–10 samples. It displays completed computational progress and an automatic Thermal Scattering Summary. Download the validated ZIP when the calculation succeeds. Click **Close application** when idle to stop the server and close the dedicated window; ordinary fallback tabs must be closed manually.
+The local interface supports graphite and uses the same sample availability checks as the export CLI. It displays completed computational progress and an automatic Thermal Scattering Summary. Download the validated ZIP when the calculation succeeds. Click **Close application** when idle to stop the server and close the dedicated window; ordinary fallback tabs must be closed manually.
 
 No GitHub authentication is needed for local execution. The public GitHub Pages interface is a simulation, not a remote computation service.
 

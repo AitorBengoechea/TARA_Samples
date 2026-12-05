@@ -17,6 +17,8 @@ const backend = local ? createLocalBackend(localToken) : createSimulationBackend
 const names = ['📋 Validate request','🔎 Filter dataset / select samples','⚛️ Generate ENDF from samples','🛡️ Validate ENDF files and ACE','📦 Package and publish results'];
 const stages = document.getElementById('stages');
 const form = document.getElementById('form');
+const countInput = document.getElementById('count');
+if (local) countInput.removeAttribute('max');
 const message = document.getElementById('message');
 const result = document.getElementById('result');
 const download = document.getElementById('download');
@@ -113,7 +115,7 @@ form.addEventListener('submit', async event => {
   try {
     request = validateRequest({material: document.getElementById('material').value,
       temperature_k: Number(document.getElementById('temp').value),
-      count: Number(document.getElementById('count').value)});
+      count: Number(countInput.value)});
   } catch (error) {
     message.textContent = error.message;
     return;
