@@ -6,6 +6,8 @@
 
 TARA_Samples provides stochastic thermal scattering law evaluations in ENDF-6 format (MF 7 / MT 4) at a requested temperature. It reconstructs previously generated stochastic vibrational spectra from compact HDF5 datasets using [TARA](https://github.com/AitorBengoechea/TARA), processes them with NJOY, validates the results and packages them in a downloadable ZIP.
 
+Expert dataset generation has a separate [generator guide](docs/generator.md).
+
 > **Prototype under development.** The local application and command-line exporter use statistical selection at the requested temperature. The graphite dataset is for development. Full-ensemble statistical selection is pending qualification.
 
 [**Explore the graphical interface (simulation only)**](https://aitorbengoechea.github.io/TARA_Samples/)
