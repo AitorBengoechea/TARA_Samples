@@ -16,3 +16,12 @@ test_output.txt
 
 # Managed native runtime
 /.tara-local/
+
+# Expert generation outputs and authorized local inputs
+/generated_materials/
+/validation_report/
+/performance_report/
+/cluster_sampling/slurm_logs/
+/source_materials/*
+!/source_materials/.gitkeep
+/*.patch

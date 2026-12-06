@@ -107,10 +107,25 @@ hosted container versions; native compatibility and performance must be tested.
 
 The installer checks imports, package consistency and the built NJOY executable
 before marking the runtime installed. It does not run scientific validation.
-A completed compatible installation is reused; if installation fails or the
-reference pins change, move `.tara-local` aside and run setup again. The script
+Managed reuse checks the installed TARA commit and Python source hashes against
+the distribution's installation records. New setups also record and check the
+NJOY executable SHA-256. For older setups, compare the actual NJOY SHA-256
+against the external validation receipt when qualifying the runtime. Compare
+the current dependency freeze with `requirements-installed.txt` as part of the
+same qualification. If installation fails, the checks fail, or the reference
+pins change, move `.tara-local` aside and run setup again. The script
 never deletes an existing runtime. The directory is ignored by Git and should
 not be shared or moved to another machine as an installed environment.
+
+### Input lifetime
+
+Keep the dataset and base ENDF immutable during each request. Export compares
+the dataset digest at the start and end of dataset use. The staged route binds
+generation to the selection plan and validation/publication to the generated
+file hashes. ACE checks its first sample and the base ENDF during conversion and
+again when accepting the receipt. Staged packaging uses that accepted receipt
+and the generated tapes. Digest checks compare observed bytes at these
+boundaries. They cannot detect a change that is fully reverted between checks.
 
 ### Local graphical execution
 

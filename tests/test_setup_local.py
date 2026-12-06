@@ -1,5 +1,6 @@
 """Offline regression tests for the managed Linux/WSL installer and launcher."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -29,6 +30,7 @@ class SetupTests(unittest.TestCase):
         patch.object(setup.sys, "platform", "linux").start()
         patch.object(setup.sys, "version_info", (3, 13)).start()
         patch.object(setup.shutil, "which", return_value="/usr/bin/tool").start()
+        self.verify_tara = patch.object(setup, "_verify_installed_tara").start()
 
     def fake_run(self, args, **kwargs):
         self.commands.append((args, kwargs))
@@ -67,7 +69,8 @@ class SetupTests(unittest.TestCase):
         self.assertTrue(all(kwargs["check"] for _, kwargs in self.commands))
         self.assertTrue(all(kwargs["cwd"] == self.root for _, kwargs in self.commands))
         record = json.loads((self.runtime / "installed.json").read_text())
-        self.assertEqual(record, {"tara_commit": self.pin, "njoy_release": "2016.78", "njoy_commit": "b" * 40})
+        self.assertEqual(record, {"tara_commit": self.pin, "njoy_release": "2016.78", "njoy_commit": "b" * 40,
+                                  "njoy_sha256": hashlib.sha256(b"").hexdigest()})
         self.assertIn("numpy==2.0", (self.runtime / "requirements-installed.txt").read_text())
         before = len(self.commands)
         self.install()
@@ -89,6 +92,31 @@ class SetupTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "pins have changed"):
             setup.installed_runtime(self.root, self.runtime)
         self.assertTrue((self.runtime / "installed.json").exists())
+
+    def test_managed_reuse_rejects_installed_source_and_binary_drift(self):
+        """Check reuse on each call and avoid reinstalling on detected drift."""
+        self.install()
+        python, njoy = setup.runtime_paths(self.runtime)
+        self.verify_tara.side_effect = ValueError("Installed TARA source changed")
+        with self.assertRaisesRegex(RuntimeError, "Installed TARA source changed"):
+            self.install()
+        self.verify_tara.assert_called_with(python, self.pin, self.runtime)
+
+        self.verify_tara.side_effect = None
+        njoy.write_bytes(b"changed")
+        with self.assertRaisesRegex(RuntimeError, "Managed NJOY executable changed"):
+            self.install()
+        self.assertEqual(njoy.read_bytes(), b"changed")
+
+    def test_legacy_managed_record_still_checks_installed_tara(self):
+        """Reuse an installation that predates the NJOY binary hash field."""
+        self.install()
+        record_path = self.runtime / "installed.json"
+        record = json.loads(record_path.read_text())
+        record.pop("njoy_sha256")
+        record_path.write_text(json.dumps(record))
+        self.assertEqual(setup.installed_runtime(self.root, self.runtime), setup.runtime_paths(self.runtime))
+        self.verify_tara.assert_called_once()
 
     def test_missing_tools_does_not_create_directory(self):
         with patch.object(setup.shutil, "which", return_value=None):

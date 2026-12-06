@@ -16,6 +16,8 @@ Omit `--profile` for unprofiled wall time. Use `--n-jobs 1` for the one-worker
 reference. `--first-id` changes the first candidate; the positional count
 specifies the number of consecutive candidates to evaluate. The default
 qualification features are `cv`, `teff`, `entropy`, and `zero_point_energy`.
+Native `cv` is a dimensionless VDOS-weighted integral. For unit-normalized
+VDOS it expresses heat capacity per mode in units of Boltzmann's constant.
 Use `--properties` to choose TARA columns and supply a physical atomic mass with
 `--mass-amu` when requesting `msd`.
 
