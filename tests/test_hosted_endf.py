@@ -224,6 +224,28 @@ class HostedEndfTests(unittest.TestCase):
                 hosted.validate(self.plan, self.work, self.base)
         self.assertNotIn("ACE conversion: passed", log.getvalue())
 
+    def test_changed_serial_ace_input_prevents_receipt(self):
+        """Detect changed base or first sample bytes without a successful staged receipt."""
+        self.generate_fixture()
+        first = self.work / f"sample_{self.plan['sample_ids'][0]:06d}.endf"
+
+        for target in (self.base, first):
+            with self.subTest(target=target):
+                original = target.read_bytes()
+
+                def change_input(*args):
+                    """Replace the selected ACE input during conversion."""
+                    target.write_bytes(b"replacement")
+                    return "ace-digest"
+
+                with (patch.object(export, "_validate_endf_file", return_value=293.6),
+                      patch.object(export, "_validate_ace", side_effect=change_input) as ace,
+                      redirect_stdout(io.StringIO())):
+                    with self.assertRaisesRegex(ValueError, "ACE inputs changed"):
+                        hosted.validate(self.plan, self.work, self.base)
+                    ace.assert_called_once()
+                target.write_bytes(original)
+
     def test_runtime_mismatch_rejected(self):
         self.generate_fixture()
         with patch.object(export, "_runtime_provenance", return_value={"tara_version": "different"}):

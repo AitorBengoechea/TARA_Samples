@@ -378,7 +378,7 @@ def _validate_ace(endf_path, base_endf, temperature, njoy_exec, work):
 
 
 def _checked_ace(sample_id, path, base_endf, temperature, njoy_exec, work):
-    """Bind early ACE success to the exact input bytes; keep ACE outputs private."""
+    """Bind ACE success to the exact input bytes and keep ACE outputs private."""
     endf_hash, base_hash = _sha256(path), _sha256(base_endf)
     with TemporaryDirectory(dir=work) as directory:
         ace_hash = _validate_ace(path, base_endf, temperature, njoy_exec, Path(directory))
@@ -389,10 +389,10 @@ def _checked_ace(sample_id, path, base_endf, temperature, njoy_exec, work):
 
 
 def _accept_ace_receipt(receipt, sample_id, path, base_endf):
-    """Recheck early ACE inputs at the publication gate, never rerun on mismatch."""
+    """Recheck ACE inputs at the acceptance gate, never rerun on mismatch."""
     if (receipt["sample_id"] != sample_id or receipt["endf_sha256"] != _sha256(path)
             or receipt["base_endf_sha256"] != _sha256(base_endf)):
-        raise ValueError("Overlapping ACE receipt does not match the final inputs.")
+        raise ValueError("ACE receipt does not match the final inputs.")
     return receipt["ace_sha256"]
 
 
@@ -550,11 +550,10 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
         ace_id = sample_ids[0]
         ace_start = perf_counter()
         if ace_results:
-            with performance.measure("ace_receipt_verification"):
-                ace_hash = _accept_ace_receipt(ace_results[0], ace_id, files[ace_id][0], base_endf)
+            ace_receipt = ace_results[0]
         else:
             with performance.measure("ace_conversion_and_hash"):
-                ace_hash = _validate_ace(files[ace_id][0], base_endf, temperature, njoy_exec, work)
+                ace_receipt = _checked_ace(ace_id, files[ace_id][0], base_endf, temperature, njoy_exec, work)
         ace_seconds = perf_counter() - ace_start
         with performance.measure("dataset_checksum"):
             dataset_sha256 = _sha256(dataset)
@@ -562,12 +561,11 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
                 raise ValueError("The dataset changed after statistical selection.")
         with performance.measure("runtime_and_base_checksum"):
             runtime = _runtime_provenance(njoy_exec)
-            base_sha256 = _sha256(base_endf)
-            if ace_results and base_sha256 != ace_results[0]["base_endf_sha256"]:
-                raise ValueError("Base ENDF changed after overlapping ACE conversion.")
+        with performance.measure("ace_receipt_verification"):
+            ace_hash = _accept_ace_receipt(ace_receipt, ace_id, files[ace_id][0], base_endf)
         manifest = _bundle_manifest(
             material, dataset_id, dataset_sha256, metadata, temperature, backend,
-            sample_writer, runtime, seed, sample_ids, files, ace_hash, base_sha256,
+            sample_writer, runtime, seed, sample_ids, files, ace_hash, ace_receipt["base_endf_sha256"],
             plan=plan,
         )
         reference_path = None

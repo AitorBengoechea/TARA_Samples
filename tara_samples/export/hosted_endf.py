@@ -148,22 +148,18 @@ def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None, n_jobs=1
     if ace_receipt is not None:
         if checked is None:
             raise ValueError("An overlapping ACE receipt requires in-process file validation.")
-        ace_hash = export._accept_ace_receipt(ace_receipt, ids[0], files[ids[0]][0], base_endf)
     else:
         print("Final NJOY ACE conversion: running", flush=True)
         if progress is not None:
             progress(100, "ace")
-        with TemporaryDirectory() as directory:
-            ace_hash = export._validate_ace(files[ids[0]][0], base_endf, temperature, njoy_exec, Path(directory))
+        ace_receipt = export._checked_ace(ids[0], files[ids[0]][0], base_endf, temperature, njoy_exec, work)
     _read_generation(work, plan)
+    ace_hash = export._accept_ace_receipt(ace_receipt, ids[0], files[ids[0]][0], base_endf)
     print("Final NJOY ACE conversion: passed", flush=True)
-    base_hash = export._sha256(base_endf)
-    if ace_receipt is not None and base_hash != ace_receipt["base_endf_sha256"]:
-        raise ValueError("Base ENDF changed after overlapping ACE conversion.")
     manifest = export._bundle_manifest(
         plan["material"], plan["dataset_id"], plan["dataset_sha256"], record["metadata"],
         temperature, "njoy", "native", record["runtime"], plan["selection_seed"], ids,
-        files, ace_hash, base_hash,
+        files, ace_hash, ace_receipt["base_endf_sha256"],
         plan=plan,
     )
     return {"manifest": manifest, "generation_sha256": export._sha256(work / "generation.json")}

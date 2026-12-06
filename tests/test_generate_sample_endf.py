@@ -81,6 +81,30 @@ class GenerateSampleEndfTests(unittest.TestCase):
                     pipeline.generate_bundle(*request, **options)
                 self.assertFalse(output.exists())
 
+                def change_input(path, base_endf, *_):
+                    """Replace the base during the serial ACE call."""
+                    base_endf.write_bytes(b"changed evaluation")
+                    return "ace-digest"
+
+                validate.side_effect = change_input
+                with self.assertRaisesRegex(ValueError, "ACE inputs changed"):
+                    pipeline.generate_bundle(*request, **options)
+                self.assertFalse(output.exists())
+                base.write_bytes(b"test base evaluation")
+
+                def change_after_ace(_):
+                    """Change the base at the final gate, after conversion succeeded."""
+                    base.write_bytes(b"changed after ACE")
+                    return {}
+
+                validate.side_effect = None
+                validate.return_value = "ace-digest"
+                with patch.object(pipeline, "_runtime_provenance", side_effect=change_after_ace):
+                    with self.assertRaisesRegex(ValueError, "ACE receipt does not match"):
+                        pipeline.generate_bundle(*request, **options)
+                self.assertFalse(output.exists())
+                base.write_bytes(b"test base evaluation")
+
                 validate.reset_mock(side_effect=True)
                 validate.return_value = "ace-digest"
                 pipeline.generate_bundle(*request, **options)
