@@ -442,11 +442,18 @@ def select_from_scan(scan, count, *, seed=42, calibration_size=DEFAULT_CALIBRATI
     _validate_request(count, scan.count, seed, calibration_size)
     started = perf_counter()
     ids = np.empty(scan.count, dtype=np.int64)
-    features = np.empty((scan.count, len(scan.calculation.properties)), dtype=np.float64)
+    columns = len(scan.calculation.properties)
+    features = np.empty((scan.count, columns), dtype=np.float64)
     start = 0
     with closing(scan.batches()) as batches:
         for batch_ids, batch_features in batches:
-            stop = start + len(batch_ids)
+            batch_ids = np.asarray(batch_ids)
+            stop = start + batch_ids.size
+            if batch_ids.ndim != 1 or not start < stop <= scan.count:
+                raise ValueError("Invalid thermodynamic sample ID batch size or dimensions.")
+            batch_ids, batch_features = thermodynamic_scan._validate_batch(
+                batch_ids, batch_features, scan.first_id + start, scan.first_id + stop, columns,
+            )
             ids[start:stop] = batch_ids
             features[start:stop] = batch_features
             start = stop

@@ -2,6 +2,7 @@
 
 from importlib.util import find_spec
 import os
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,30 @@ from tara_samples.selection import thermodynamic_scan
 @unittest.skipUnless(find_spec("sklearn"), "Statistical selection requires the scientific runtime")
 class StatisticalSelectionTests(unittest.TestCase):
     """Check calibration, deterministic assignment and invalid input handling."""
+
+    def test_scan_rejects_malformed_results_before_selection(self):
+        """Reject broadcastable features and IDs outside the exact requested span."""
+        import numpy as np
+
+        ids = np.array([4, 5, 6])
+        values = np.ones((3, 2))
+        cases = (
+            (ids, values[:1]), (ids, values[:, :1]), (ids, [[1], [1, 2], [1]]),
+            (ids, values.astype(complex)), (ids, np.full((3, 2), np.nan)),
+            (ids.astype(float), values), (ids[:, None], values),
+            ([4, 4, 6], values), ([4, 6, 5], values),
+            (ids[:2], values[:2]), ([4, 5, 6, 7], np.ones((4, 2))),
+        )
+        for batch_ids, batch_values in cases:
+            with self.subTest(ids=batch_ids, features=batch_values):
+                scan = SimpleNamespace(
+                    count=3, first_id=4, calculation=SimpleNamespace(properties=("cv", "teff")),
+                    batches=lambda: (result for result in [(batch_ids, batch_values)]),
+                )
+                with patch.object(selection, "select_ensemble") as select:
+                    with self.assertRaises(ValueError):
+                        selection.select_from_scan(scan, 2)
+                    select.assert_not_called()
 
     def test_seeded_calibration_reproduces_selection_with_correlated_features(self):
         """Keep selected outcomes stable and exclude a distant synthetic cluster."""

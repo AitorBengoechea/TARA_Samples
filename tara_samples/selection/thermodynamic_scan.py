@@ -6,7 +6,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib.metadata import version
-from itertools import islice
+from itertools import islice, tee
 import json
 import math
 from pathlib import Path
@@ -135,7 +135,7 @@ def _read_replay(calculation, block_range, start, stop):
         generation = export._read_json(case.generation_json)
         rows = slice(start - block_range.block_first, stop - block_range.block_first)
         ids = block.sample_id[rows]
-        if not np.array_equal(ids, np.arange(start, stop, dtype=np.int64)):
+        if ids.dtype.kind not in "iu" or not np.array_equal(ids, np.arange(start, stop, dtype=np.int64)):
             raise ValueError(f"Stored sample IDs differ from the requested range [{start}, {stop}).")
         amplitude = getattr(block, "amplitude_multipliers", None)
         replay = {
@@ -145,6 +145,42 @@ def _read_replay(calculation, block_range, start, stop):
             "mode": str(case._v_attrs.evaluation_mode),
         }
     return ids, reference, cfg, generation, replay
+
+
+def _validate_batch(ids, values, start, stop, columns):
+    """Validate a batch before exposing it or assigning rows to sample IDs.
+
+    Parameters
+    ----------
+    ids, values : array_like
+        Integer sample IDs and real numeric features in native TARA units.
+    start, stop : int
+        Expected half-open sample ID interval.
+    columns : int
+        Number of requested properties in their original order.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        Ordered IDs and finite float64 features with shape (stop-start, columns).
+
+    Raises
+    ------
+    ValueError
+        If IDs, shape, dtype or finiteness violate the batch contract.
+    """
+    import numpy as np
+
+    ids, values = np.asarray(ids), np.asarray(values)
+    if ids.dtype.kind not in "iu" or not np.array_equal(ids, np.arange(start, stop, dtype=np.int64)):
+        raise ValueError(f"Thermodynamic sample IDs differ from the expected range [{start}, {stop}).")
+    if values.shape != (stop - start, columns) or values.dtype.kind not in "fiu":
+        raise ValueError(f"Invalid thermodynamic feature shape or type in sample range [{start}, {stop}).")
+    with np.errstate(over="ignore"):
+        values = values.astype(np.float64, copy=False)
+    if not np.isfinite(values).all():
+        raise ValueError(f"Nonfinite thermodynamic properties in sample range [{start}, {stop}).")
+    return ids, values
 
 
 def _evaluate(calculation, block_range, start, stop, parallel, profile):
@@ -172,7 +208,6 @@ def _evaluate(calculation, block_range, start, stop, parallel, profile):
         parallel_tasks.configure_sample_worker_threads()
 
     import numba
-    import numpy as np
     from core.config import TaraConfig
     from core.sampler.concrete_samplers import TaraSampler
     from threadpoolctl import threadpool_limits
@@ -201,8 +236,6 @@ def _evaluate(calculation, block_range, start, stop, parallel, profile):
                 calculation.properties, calculation.mass_amu,
             )
             values = calculator.evaluate(batch.density, batch.sample_lengths)
-            if not np.isfinite(values).all():
-                raise ValueError(f"Nonfinite thermodynamic properties in sample range [{start}, {stop}).")
             if profile:
                 stamps.append(clock())
         finally:
@@ -350,8 +383,12 @@ class ThermodynamicScan:
             for block in self._ranges
             for start in range(block.start, block.stop, self.batch_size)
         )
+        # The lead iterator is bounded by the submitted worker slots.
+        calls, expected = tee(calls)
         with closing(_ordered_calls(calls, self.workers)) as batches:
-            for (ids, values, timings), process in batches:
+            for (_, _, start, stop, _, _), ((ids, values, timings), process) in zip(
+                    expected, batches, strict=True):
+                ids, values = _validate_batch(ids, values, start, stop, len(self.calculation.properties))
                 if report is not None:
                     report.task("thermodynamic_batch", process)
                     for stage, seconds in zip(_BATCH_STAGES, timings):
