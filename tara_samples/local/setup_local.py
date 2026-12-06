@@ -1,6 +1,7 @@
 """Install the Linux/WSL TARA_Samples runtime in an isolated local directory."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -43,19 +44,78 @@ def runtime_environment(runtime=RUNTIME):
     return env
 
 
+def _verify_installed_tara(python, pin, runtime):
+    """Check managed TARA's pinned VCS receipt and installed Python source bytes.
+
+    Parameters
+    ----------
+    python : pathlib.Path
+        Interpreter in the managed virtual environment.
+    pin : str
+        Expected full TARA commit ID.
+    runtime : pathlib.Path
+        Root of the managed runtime providing the isolated environment.
+
+    Raises
+    ------
+    ValueError
+        If the distribution identity or recorded source hashes do not match.
+    """
+    probe = """
+import base64
+import hashlib
+from importlib.metadata import distribution
+import json
+import sys
+
+dist = distribution("tara")
+install = json.loads(dist.read_text("direct_url.json") or "{}")
+if install.get("vcs_info", {}).get("commit_id") != sys.argv[1]:
+    sys.exit("Installed TARA commit does not match the reference pin")
+sources = [file for file in dist.files or () if file.suffix == ".py"]
+if not sources:
+    sys.exit("Installed TARA source hashes are unavailable")
+for file in sources:
+    if file.hash is None:
+        sys.exit(f"Installed TARA source hash is unavailable: {file}")
+    with file.locate().open("rb") as stream:
+        actual = hashlib.file_digest(stream, file.hash.mode).digest()
+    encoded = base64.urlsafe_b64encode(actual).rstrip(b"=").decode("ascii")
+    if encoded != file.hash.value:
+        sys.exit(f"Installed TARA source changed: {file}")
+"""
+    result = subprocess.run(
+        [str(python), "-I", "-B", "-c", probe, pin],
+        env=runtime_environment(runtime), capture_output=True, text=True,
+    )
+    if result.returncode:
+        # Keep interpreter tracebacks and environment paths out of the launcher message.
+        detail = result.stderr.strip().splitlines()
+        raise ValueError(detail[-1] if detail else "Cannot verify the installed TARA distribution")
+
+
+def _njoy_sha256(njoy):
+    """Return the SHA-256 digest of the installed NJOY executable."""
+    with njoy.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def installed_runtime(root=ROOT, runtime=RUNTIME):
     """Return managed executables, or None if no installation has been attempted."""
     if not runtime.exists() and not runtime.is_symlink():
         return None
     try:
         record = json.loads((runtime / "installed.json").read_text(encoding="utf-8"))
-        if (record["tara_commit"] != tara_revision(root)
-                or record["njoy_release"] != NJOY_RELEASE):
+        pin = tara_revision(root)
+        if record["tara_commit"] != pin or record["njoy_release"] != NJOY_RELEASE:
             raise ValueError("Runtime pins have changed.")
         python, njoy = runtime_paths(runtime)
         for path in (python, njoy):
             if not path.is_file() or not os.access(path, os.X_OK):
                 raise ValueError(f"Missing executable: {path}")
+        _verify_installed_tara(python, pin, runtime)
+        if "njoy_sha256" in record and _njoy_sha256(njoy) != record["njoy_sha256"]:
+            raise ValueError("Managed NJOY executable changed.")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise RuntimeError(f"Managed runtime is incomplete or incompatible: {error}. "
                            "Move .tara-local aside and run python -m tara_samples.local.setup_local again, "
@@ -119,7 +179,8 @@ if record.get("vcs_info", {}).get("commit_id") != sys.argv[1]:
     run(python, "-E", "-s", "-c", probe, pin, njoy)
     freeze = run(python, "-I", "-m", "pip", "--isolated", "freeze", capture=True)
     (runtime / "requirements-installed.txt").write_text(freeze + "\n", encoding="utf-8")
-    record = {"tara_commit": pin, "njoy_release": NJOY_RELEASE, "njoy_commit": njoy_commit}
+    record = {"tara_commit": pin, "njoy_release": NJOY_RELEASE, "njoy_commit": njoy_commit,
+              "njoy_sha256": _njoy_sha256(njoy)}
     # Only mark the runtime usable after every installation and verification step succeeds.
     (runtime / "installed.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     print("Local runtime installed. Launch with python -m tara_samples.local.launch --base-endf /path/to/C12.endf")

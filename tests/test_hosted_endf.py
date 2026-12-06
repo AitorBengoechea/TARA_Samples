@@ -201,6 +201,41 @@ class HostedEndfTests(unittest.TestCase):
                 hosted.generate(self.plan, self.work)
             generate.assert_not_called()
 
+    def test_dataset_replacement_during_direct_and_staged_generation(self):
+        """Reject detected file replacement whether the dataset ID changes or stays the same."""
+        for direct in (True, False):
+            for dataset_id in ("fixture", "replacement"):
+                with self.subTest(direct=direct, dataset_id=dataset_id):
+                    self.dataset.write_bytes(b"dataset fixture")
+                    output = self.root / "replacement.zip"
+                    work = self.root / f"staged-{dataset_id}"
+
+                    def replace_during_generation(_data, _metadata, ids, temp, _njoy, directory, **_):
+                        """Simulate pathname replacement after the parent has opened the dataset."""
+                        files = {}
+                        for sample_id in ids:
+                            path = directory / f"sample_{sample_id:06d}.endf"
+                            path.write_bytes(b"sample")
+                            files[sample_id] = (path, temp)
+                        replacement = self.dataset.with_suffix(".replacement")
+                        replacement.write_bytes(f"new payload, dataset ID {dataset_id}".encode())
+                        replacement.replace(self.dataset)
+                        return files
+
+                    with (patch.object(export, "_generate_endf", side_effect=replace_during_generation),
+                          patch.object(export, "_validate_ace", return_value="ace-digest"),
+                          redirect_stdout(io.StringIO())):
+                        with self.assertRaisesRegex(ValueError, "dataset changed"):
+                            if direct:
+                                export.generate_bundle(
+                                    "graphite", 293.6, 4, output, seed=42, base_endf=self.base,
+                                    njoy_exec="njoy", n_jobs=1,
+                                )
+                            else:
+                                hosted.generate(self.plan, work, combine_validation=True)
+                    self.assertFalse(output.exists())
+                    self.assertFalse((work / "generation.json").exists())
+
     def test_changed_plan_rejected(self):
         self.generate_fixture()
         changed = dict(self.plan, temperature_k=600.0)

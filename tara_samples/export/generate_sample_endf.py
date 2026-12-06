@@ -524,6 +524,10 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
                 plan = selection_plan.build_statistical_plan(
                     material, temperature, count, seed, backend=backend, n_jobs=n_jobs,
                 )
+        with performance.measure("dataset_checksum"):
+            dataset_sha256 = _sha256(dataset)
+            if plan is not None and dataset_sha256 != plan["dataset_sha256"]:
+                raise ValueError("The dataset changed after statistical selection.")
         with tables.open_file(dataset, mode="r") as data:
             with performance.measure("metadata_and_selection"):
                 metadata, dataset_id = _dataset_metadata(data, material, temperature, backend)
@@ -556,9 +560,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
                 ace_receipt = _checked_ace(ace_id, files[ace_id][0], base_endf, temperature, njoy_exec, work)
         ace_seconds = perf_counter() - ace_start
         with performance.measure("dataset_checksum"):
-            dataset_sha256 = _sha256(dataset)
-            if plan is not None and dataset_sha256 != plan["dataset_sha256"]:
-                raise ValueError("The dataset changed after statistical selection.")
+            if _sha256(dataset) != dataset_sha256:
+                raise ValueError("The dataset changed during export.")
         with performance.measure("runtime_and_base_checksum"):
             runtime = _runtime_provenance(njoy_exec)
         with performance.measure("ace_receipt_verification"):
