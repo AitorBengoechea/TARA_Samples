@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -7,17 +9,37 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from tara_samples.export import generate_sample_endf as pipeline
+from tara_samples.export import generate_sample_endf as cli, pipeline
 
 
 class GenerateSampleEndfTests(unittest.TestCase):
     def test_command_line_uses_statistical_selection(self):
         args = ["generate_sample_endf.py", "graphite", "293.6", "3", "out.zip",
                 "--base-endf", "neutron.endf", "--seed", "42"]
-        with patch("sys.argv", args), patch.object(pipeline, "generate_bundle") as generate:
-            pipeline.main()
+        with patch("sys.argv", args), patch.object(cli, "generate_bundle") as generate:
+            cli.main()
         self.assertTrue(generate.call_args.kwargs["statistical"])
         self.assertEqual(generate.call_args.kwargs["seed"], 42)
+
+    def test_existing_export_imports_use_shared_implementation(self):
+        """The public Python entry point and historical helper imports remain valid."""
+        self.assertIs(cli.generate_bundle, pipeline.generate_bundle)
+        for name in ("_select_ids", "_reconstruct", "_dataset_path", "_generate_endf",
+                     "_sample_batch", "_checked_ace", "_publish_zip", "_bundle_manifest"):
+            with self.subTest(name=name):
+                self.assertIs(getattr(cli, name), getattr(pipeline, name))
+
+    def test_hosted_export_does_not_import_direct_cli(self):
+        """Staged execution depends on the shared implementation, not a CLI."""
+        probe = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from tara_samples.export import hosted_endf, pipeline
+assert hosted_endf.export is pipeline
+assert 'tara_samples.export.generate_sample_endf' not in sys.modules
+"""
+        root = str(Path(__file__).resolve().parents[2])
+        subprocess.run([sys.executable, "-I", "-B", "-c", probe, root], check=True)
 
     def test_seed_selects_distinct_positive_ids(self):
         selected = pipeline._select_ids(10, 100000, 42)

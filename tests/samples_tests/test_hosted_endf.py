@@ -11,7 +11,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from tara_samples import dataset
-from tara_samples.export import generate_sample_endf as export
+from tara_samples.export import pipeline as export
 from tara_samples.export import hosted_endf as hosted
 from tara_samples.selection import statistical_selection, thermodynamic_scan
 

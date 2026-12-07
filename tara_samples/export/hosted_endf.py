@@ -7,7 +7,7 @@ import secrets
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import generate_sample_endf as export
+from . import pipeline as export
 from ..selection import selection_plan
 
 
