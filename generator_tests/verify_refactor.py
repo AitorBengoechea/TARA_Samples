@@ -35,6 +35,19 @@ def load_configuration(name):
     return module
 
 
+def check_checkout_imports(code):
+    """Reject generator or shared imports resolved outside the intended checkout."""
+    for name, module in tuple(sys.modules.items()):
+        if (name in ("create_dataset", "dataset_generation", "tara_samples")
+                or name.startswith(("dataset_generation.", "tara_samples._shared"))):
+            source = getattr(module, "__file__", None)
+            require(source is not None and Path(source).resolve().is_relative_to(code),
+                    f"Imported {name} outside the intended checkout: {source}")
+    if (code / "tara_samples/_shared").is_dir():
+        require("tara_samples._shared" in sys.modules,
+                "The candidate did not import its shared implementation")
+
+
 def worker(args):
     code = args.code_root.resolve()
     sys.path.insert(0, str(code))
@@ -60,6 +73,7 @@ def worker(args):
                 and settings.batch_size == args.batch_size and settings.material_state == "solid",
                 "Material override changed the controlled validation settings")
         generator.main()
+    check_checkout_imports(code)
     # Historical pre-refactoring checkouts only provide the flat module.
     if (code / "dataset_generation/persistence/ensemble_thermodynamics.py").is_file():
         from dataset_generation.persistence.ensemble_thermodynamics import read_ensemble_thermodynamics
@@ -195,11 +209,11 @@ def main():
     try:
         # CLI contract, including argument help, must remain identical.
         def help_text(code):
-            return subprocess.check_output([sys.executable, "create_dataset.py", "--help"], cwd=code, text=True)
+            return subprocess.check_output([sys.executable, "-E", "-s", "-B", "create_dataset.py", "--help"], cwd=code, text=True)
         require(help_text(baseline) == help_text(ROOT), "CLI help changed")
         for label, code in (("baseline", baseline), ("refactored", ROOT)):
             with (args.output / f"{label}.log").open("w", encoding="utf-8") as log:
-                subprocess.run([sys.executable, str(Path(__file__).resolve()), "--worker",
+                subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--worker",
                     "--code-root", str(code), "--output", str(args.output / label),
                     "--material", args.material, "--samples", str(args.samples), "--seed", str(args.seed),
                     "--batch-size", str(args.batch_size)], cwd=code, stdout=log, stderr=subprocess.STDOUT, check=True)

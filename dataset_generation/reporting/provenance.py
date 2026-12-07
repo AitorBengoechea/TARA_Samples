@@ -72,13 +72,14 @@ def _generator_dirty() -> bool | None:
 
 
 def _generator_sha256() -> str:
-    """Fingerprint all Python source files of the standalone generator.
+    """Fingerprint generator and co-versioned shared Python source files.
 
     Returns
     -------
     str
         SHA-256 of a deterministic JSON manifest of relative source paths and
-        file hashes. The manifest covers the entry point, parameter files and its modules.
+        file hashes. It covers entry/settings, generator modules, shared leaf
+        and inert parent, excluding unrelated utilization source.
     """
     root = Path(__file__).resolve().parents[2]
     paths = [
@@ -86,6 +87,8 @@ def _generator_sha256() -> str:
         root / "dataset_parameters.py",
         root / "sampling_parameters.py",
         *sorted((root / "dataset_generation").rglob("*.py")),
+        root / "tara_samples/__init__.py",
+        *sorted((root / "tara_samples/_shared").rglob("*.py")),
     ]
     hashes = {
         path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()

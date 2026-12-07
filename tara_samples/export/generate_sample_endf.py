@@ -1,13 +1,10 @@
 """Export selected published samples and validate one by ACE conversion."""
 
 import argparse
-import hashlib
 import json
-import math
 import os
 import random
 import secrets
-from bisect import bisect_left
 from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,20 +12,13 @@ from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import ncrystal_mf7
+from ..dataset import (
+    ROOT, _sha256, _validate_temperature, _read_json, _ids_in_range,
+    _read_reference, _reconstruct, _reconstruct_case, _dataset_path,
+    _dataset_metadata,
+)
 from ..execution import parallel_tasks, performance
 from ..selection import selection_plan
-
-
-ROOT = Path(__file__).resolve().parents[2]
-
-
-def _sha256(path: Path) -> str:
-    """Hash a file without loading it into memory."""
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _select_ids(count: int, available: int, seed: int) -> list[int]:
@@ -36,92 +26,6 @@ def _select_ids(count: int, available: int, seed: int) -> list[int]:
     if not 1 <= count <= available:
         raise ValueError(f"Sample count must be between 1 and {available}.")
     return sorted(random.Random(seed).sample(range(1, available + 1), count))
-
-
-def _validate_temperature(metadata: dict, temperature: float) -> None:
-    """Check that the solid dataset supports the requested temperature in kelvin."""
-    if not math.isfinite(temperature) or temperature <= 0:
-        raise ValueError("Calculation temperature must be finite and positive.")
-    if metadata["state"] != "solid":
-        raise ValueError("This pipeline supports solid datasets.")
-    model = metadata.get("temperature_model")
-    if model is not None and model != "fixed_vdos":
-        raise ValueError(f"Unsupported solid temperature model: {model!r}.")
-    if model is None and temperature != metadata.get("temperature_k"):
-        raise ValueError(
-            "Legacy dataset requires its recorded temperature "
-            f"({metadata.get('temperature_k')} K)."
-        )
-
-
-def _read_json(node) -> dict:
-    """Decode a schema-6 UTF-8 JSON byte array."""
-    return json.loads(node.read().tobytes())
-
-
-def _ids_in_range(sample_ids, first, stop):
-    """Return selected IDs in the stored half-open interval."""
-    return sample_ids[bisect_left(sample_ids, first):bisect_left(sample_ids, stop)]
-
-
-def _read_reference(data, metadata):
-    """Restore the explicit sample-zero reference from its standardized eV arrays."""
-    from core.data.input_pdos import PhononSpectra
-
-    source = data.root.reference
-    if source._v_attrs.sample_id != 0:
-        raise ValueError("The schema-6 reference must have sample ID 0.")
-    return PhononSpectra.from_standardized(
-        source.energy_ev.read(), source.density_per_ev.read(),
-        original_starts_at_zero=bool(source._v_attrs.original_starts_at_zero),
-        normalized=metadata["auto_normalize_reference"],
-    )
-
-
-def _reconstruct(data, metadata, sample_ids, *, reference=None):
-    """Yield the selected ID and TARA spectrum using only the selected HDF5 rows."""
-    from core.config import TaraConfig
-    from core.sampler.concrete_samplers import TaraSampler
-
-    if reference is None:
-        reference = _read_reference(data, metadata)
-    for row in data.root.case_index:
-        case_ids = _ids_in_range(sample_ids, row["first_sample_id"], row["stop_sample_id"])
-        if not case_ids:
-            continue
-        case = data.get_node(data.root.samples, f"case_{row['case_id']:06d}")
-        generation = _read_json(case.generation_json)
-        sampler = TaraSampler(
-            config=TaraConfig(**_read_json(case.config_json)), spectra=reference,
-            amplitude_method=generation["amplitude_method"],
-            spatial_method=generation["spatial_method"],
-        )
-        yield from _reconstruct_case(case, sampler, case_ids)
-
-
-def _reconstruct_case(case, sampler, sample_ids):
-    """Replay selected rows of each topology block without reordering its boundaries."""
-    from tables import Group
-
-    for block in case._f_iter_nodes():
-        if not isinstance(block, Group):
-            continue
-        first = int(block._v_attrs.first_sample_id)
-        selected = _ids_in_range(sample_ids, first, block._v_attrs.stop_sample_id)
-        if not selected:
-            continue
-        boundaries = block.boundaries_ev.read()
-        amplitude = getattr(block, "amplitude_multipliers", None)
-        for sample_id in selected:
-            row = sample_id - first
-            if block.sample_id[row] != sample_id:
-                raise ValueError(f"Stored sample ID does not match requested ID {sample_id}.")
-            yield sample_id, sampler.reconstruct_sample(
-                boundaries=boundaries,
-                spatial_multipliers=block.spatial_multipliers[row],
-                amplitude_multipliers=None if amplitude is None else amplitude[row],
-                mode=str(case._v_attrs.evaluation_mode),
-            )
 
 
 def _leapr_template(parameters):
@@ -414,17 +318,6 @@ def _runtime_provenance(njoy_exec):
     return runtime
 
 
-def _dataset_path(material: str) -> Path:
-    """Resolve a published material without accepting a path as a material ID."""
-    materials = ROOT / "materials"
-    catalogue = json.loads((materials / "manifest.json").read_text(encoding="utf-8"))
-    if Path(material).name != material or not any(
-        entry["material_id"] == material for entry in catalogue["materials"]
-    ):
-        raise ValueError(f"Unknown material: {material!r}.")
-    return materials / f"{material}.h5"
-
-
 def _publish_zip(output, archive, files, manifest, *, reference=None):
     """Write a staged archive and publish it without replacing an existing ZIP."""
     with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
@@ -445,21 +338,6 @@ def _check_writer(backend, writer, elastic_mode):
         raise ValueError("Use the native writer for NJOY, or select --backend ncrystal.")
     if elastic_mode is not None and elastic_mode not in ("mixed", "greater", "scaled"):
         raise ValueError("NCrystal elastic mode must be mixed, greater, or scaled.")
-
-
-def _dataset_metadata(data, material, temperature, backend):
-    """Check the schema, material, temperature and backend metadata."""
-    attrs = data.root._v_attrs
-    if attrs.schema_version != 6:
-        raise ValueError(f"Unsupported HDF5 schema version: {attrs.schema_version}.")
-    metadata = json.loads(attrs.metadata_json)
-    if metadata["material"] != material:
-        raise ValueError("The dataset material differs from the catalogue.")
-    _validate_temperature(metadata, temperature)
-    parameters_path = f"/reconstruction/{backend}/parameters_json"
-    if parameters_path not in data:
-        raise ValueError(f"The dataset has no {backend.upper()} reconstruction parameters.")
-    return metadata, str(attrs.dataset_id)
 
 
 def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature,

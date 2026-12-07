@@ -4,13 +4,16 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 
 import numpy as np
 import tables
 
 from dataset_generation.persistence.json_arrays import write_json_array, decode_json_array
-from verify_refactor import compare_datasets
+from verify_refactor import compare_datasets, check_checkout_imports
 
 
 class RefactorContractTests(unittest.TestCase):
@@ -61,6 +64,13 @@ class RefactorContractTests(unittest.TestCase):
             self.assertEqual(decode_json_array(h.root.payload[:]), value)
             with self.assertRaises(ValueError):
                 write_json_array(h, h.root, "bad", {"x": float("nan")})
+
+    def test_comparator_rejects_foreign_shared_source(self):
+        root = Path(__file__).resolve().parents[2]
+        wrong = SimpleNamespace(__file__=str(root.parent / "foreign/shared.py"))
+        with patch.dict(sys.modules, {"tara_samples._shared.replay": wrong}):
+            with self.assertRaisesRegex(RuntimeError, "outside the intended checkout"):
+                check_checkout_imports(root)
 
     def test_equivalence_verifier_checks_ensemble_leaves_and_provenance(self):
         with tempfile.TemporaryDirectory() as temp:

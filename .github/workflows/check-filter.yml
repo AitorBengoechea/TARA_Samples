@@ -27,6 +27,8 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Test generator with public fixtures
         run: python -m unittest discover -s generator_tests -v
+      - name: Test shared scientific contracts
+        run: python -m unittest discover -s shared_tests -v
       - name: Check generated material tables
         run: python scripts/update_materials_readme.py --check
 

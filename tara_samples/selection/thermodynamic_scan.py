@@ -13,7 +13,8 @@ from pathlib import Path
 from time import perf_counter
 
 from ..execution import parallel_tasks, performance
-from ..export import generate_sample_endf as export
+from .. import dataset as published
+from .._shared.replay import restore_sampler, read_multipliers
 
 
 QUALIFICATION_PROPERTIES = ("cv", "teff", "entropy", "zero_point_energy")
@@ -130,18 +131,20 @@ def _read_replay(calculation, block_range, start, stop):
             raise ValueError("The dataset identity changed during the scan.")
         block = data.get_node(block_range.path)
         case = block._v_parent
-        reference = export._read_reference(data, json.loads(data.root._v_attrs.metadata_json))
-        cfg = export._read_json(case.config_json)
-        generation = export._read_json(case.generation_json)
+        reference = published._read_reference(data, json.loads(data.root._v_attrs.metadata_json))
+        cfg = published._read_json(case.config_json)
+        generation = published._read_json(case.generation_json)
         rows = slice(start - block_range.block_first, stop - block_range.block_first)
         ids = block.sample_id[rows]
         if ids.dtype.kind not in "iu" or not np.array_equal(ids, np.arange(start, stop, dtype=np.int64)):
             raise ValueError(f"Stored sample IDs differ from the requested range [{start}, {stop}).")
         amplitude = getattr(block, "amplitude_multipliers", None)
+        boundaries = block.boundaries_ev.read()
+        spatial, amplitudes = read_multipliers(block, rows, amplitude)
         replay = {
-            "boundaries": block.boundaries_ev.read(),
-            "spatial_multipliers": block.spatial_multipliers[rows],
-            "amplitude_multipliers": None if amplitude is None else amplitude[rows],
+            "boundaries": boundaries,
+            "spatial_multipliers": spatial,
+            "amplitude_multipliers": amplitudes,
             "mode": str(case._v_attrs.evaluation_mode),
         }
     return ids, reference, cfg, generation, replay
@@ -224,10 +227,7 @@ def _evaluate(calculation, block_range, start, stop, parallel, profile):
             ids, reference, cfg, generation, replay = _read_replay(calculation, block_range, start, stop)
             if profile:
                 stamps.append(clock())
-            sampler = TaraSampler(
-                config=TaraConfig(**cfg), spectra=reference,
-                amplitude_method=generation["amplitude_method"], spatial_method=generation["spatial_method"],
-            )
+            sampler = restore_sampler(reference, cfg, generation)
             batch = sampler.reconstruct_batch(**replay, batch_size=len(ids))
             if profile:
                 stamps.append(clock())
@@ -350,7 +350,7 @@ class ThermodynamicScan:
             if attrs.schema_version != 6:
                 raise ValueError(f"Unsupported HDF5 schema version: {attrs.schema_version}.")
             metadata = json.loads(attrs.metadata_json)
-            export._validate_temperature(metadata, temperature_k)
+            published._validate_temperature(metadata, temperature_k)
             if stop > metadata["n_samples"] + 1:
                 raise ValueError(f"The candidate interval exceeds {metadata['n_samples']} stochastic samples.")
             self._ranges = _scan_ranges(data, first_id, stop)
@@ -413,7 +413,7 @@ def main():
         if args.profile is not None and args.profile.exists():
             raise ValueError("Choose a new profiling output file.")
         scan = ThermodynamicScan(
-            export._dataset_path(args.material), args.temperature, args.properties, args.count,
+            published._dataset_path(args.material), args.temperature, args.properties, args.count,
             first_id=args.first_id, batch_size=args.batch_size, n_jobs=args.n_jobs, mass_amu=args.mass_amu,
         )
         request = {

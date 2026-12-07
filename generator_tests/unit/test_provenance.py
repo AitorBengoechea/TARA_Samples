@@ -106,14 +106,21 @@ class ProvenanceTests(unittest.TestCase):
             root = Path(directory)
             files = [root / name for name in ("create_dataset.py", "dataset_parameters.py",
                 "sampling_parameters.py", "dataset_generation/__init__.py",
-                "dataset_generation/reporting/provenance.py", "dataset_generation/analysis/fixture.py")]
+                "dataset_generation/reporting/provenance.py", "dataset_generation/analysis/fixture.py",
+                "tara_samples/__init__.py", "tara_samples/_shared/fixture.py",
+                "tara_samples/local/ui.py")]
             for i, path in enumerate(files):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"# fixture {i}\n")
             with patch.object(provenance, "__file__", str(files[4])):
                 first = provenance._generator_sha256()
-                files[-1].write_text("# changed nested implementation\n")
-                self.assertNotEqual(provenance._generator_sha256(), first)
+                for path in (files[5], files[6], files[7]):
+                    path.write_text("# changed executed implementation\n")
+                    changed = provenance._generator_sha256()
+                    self.assertNotEqual(changed, first)
+                    first = changed
+                files[8].write_text("# changed unrelated UI\n")
+                self.assertEqual(provenance._generator_sha256(), first)
 
     def test_generator_commit_from_checkout(self):
         """Identify the actual repository HEAD independently of cwd."""
