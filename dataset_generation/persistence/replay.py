@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from dataset_generation.persistence.json_arrays import decode_json_array
+from tara_samples._shared.replay import restore_reference, restore_sampler
 
 
 def read_sample(info, sample_id: int):
@@ -20,10 +21,6 @@ def read_sample(info, sample_id: int):
     PhononSpectra
         Reconstructed physical spectrum, without right-side padding.
     """
-    from core.config import TaraConfig
-    from core.data.input_pdos import PhononSpectra
-    from core.sampler.concrete_samplers import TaraSampler
-
     for row in info.root.case_index:
         if int(row["first_sample_id"]) <= sample_id < int(row["stop_sample_id"]):
             group = info.get_node("/samples", f"case_{int(row['case_id']):06d}")
@@ -38,15 +35,12 @@ def read_sample(info, sample_id: int):
                     raise ValueError("Stochastic sample ID mismatch.")
                 reference = info.root.reference
                 meta = json.loads(info.root._v_attrs.metadata_json)
-                spectrum = PhononSpectra.from_standardized(
-                    reference.energy_ev[:], reference.density_per_ev[:],
+                spectrum = restore_reference(
+                    reference,
                     original_starts_at_zero=reference._v_attrs.original_starts_at_zero,
                     normalized=meta["auto_normalize_reference"],
                 )
-                sampler = TaraSampler(
-                    config=TaraConfig(**config), spectra=spectrum,
-                    amplitude_method=generation["amplitude_method"], spatial_method=generation["spatial_method"],
-                )
+                sampler = restore_sampler(spectrum, config, generation)
                 amplitude = (block.amplitude_multipliers[offset]
                              if "amplitude_multipliers" in block._v_children else None)
                 return sampler.reconstruct_sample(

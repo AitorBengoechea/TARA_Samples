@@ -53,8 +53,8 @@ extensions; new fixed-VDOS solid production requires them. See the
 
 ## Test organization
 
-- `generator_tests/unit/`: isolated numerical and component contracts.
-- `generator_tests/native/`: installed TARA calculations and replay.
-- `generator_tests/integration/`: workflows, persistence and acceptance.
-- `generator_tests/fixtures/`: shared test data and helpers.
-- `generator_tests/verify_refactor.py`: controlled cross-checkout equivalence utility.
+- `tests/generator_tests/unit/`: isolated numerical and component contracts.
+- `tests/generator_tests/native/`: installed TARA calculations and replay.
+- `tests/generator_tests/integration/`: workflows, persistence and acceptance.
+- `tests/generator_tests/fixtures/`: shared test data and helpers.
+- `tests/generator_tests/verify_refactor.py`: controlled cross-checkout equivalence utility.

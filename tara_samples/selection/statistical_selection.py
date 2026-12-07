@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 from . import thermodynamic_scan
 from ..execution import performance
-from ..export import generate_sample_endf as export
+from .. import dataset as published
 
 
 DEFAULT_CALIBRATION_SIZE = 20_000
@@ -489,7 +489,7 @@ def main():
     args = parser.parse_args()
     try:
         scan = thermodynamic_scan.ThermodynamicScan(
-            export._dataset_path(args.material), args.temperature,
+            published._dataset_path(args.material), args.temperature,
             thermodynamic_scan.QUALIFICATION_PROPERTIES, args.candidates,
             batch_size=args.batch_size, n_jobs=args.n_jobs,
         )

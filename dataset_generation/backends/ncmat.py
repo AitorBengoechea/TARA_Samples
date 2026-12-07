@@ -5,6 +5,8 @@ from fractions import Fraction
 import math
 import re
 
+from tara_samples._shared.format_records import ncmat_section_lines
+
 
 def _target_dyninfo(records):
     """Keep the target species metadata, dropping its old VDOS arrays."""
@@ -104,8 +106,7 @@ def _ncmat_text(parameters, grid, density):
     lines.extend(f"# NCRYSTALMATCFG[{cfg}]" for cfg in parameters["material_config"])
     inserted = 0
     for section in parameters["sections"]:
-        lines.append("@" + section["tag"])
-        lines.extend("  " + " ".join(record) for record in section["records"])
+        lines.extend(ncmat_section_lines(section))
         if section["sampled_vdos"]:
             inserted += 1
             lines.append(f"  vdos_egrid {grid[0]:.15g} {grid[-1]:.15g}")

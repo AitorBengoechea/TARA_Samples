@@ -21,6 +21,7 @@ test_output.txt
 /generated_materials/
 /validation_report/
 /performance_report/
+/hpc/slurm_logs/
 /cluster_sampling/slurm_logs/
 /source_materials/*
 !/source_materials/.gitkeep

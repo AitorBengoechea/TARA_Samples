@@ -21,6 +21,8 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from . import setup_local, application_window
+from .. import dataset as dataset_access
+from ..execution import parallel_tasks
 from ..export import hosted_endf as pipeline
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,7 +112,7 @@ def check_environment(base_endf, njoy_exec):
         errors.append(f"NJOY is unavailable: {error}. Set --njoy to the installed executable.")
 
     try:
-        dataset = pipeline.export._dataset_path("graphite")
+        dataset = dataset_access._dataset_path("graphite")
         with dataset.open("rb") as source:
             if not source.read(1):
                 raise ValueError("File is empty")
@@ -137,7 +139,7 @@ def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=-1,
     request = validate_request(request)
     if not base_endf.is_file():
         raise ValueError(f"Base neutron ENDF file not found: {base_endf}. Launch with --base-endf.")
-    dataset = pipeline.export._dataset_path(request["material"])
+    dataset = dataset_access._dataset_path(request["material"])
     if not dataset.is_file():
         raise ValueError(f"Material dataset not found: {dataset}. Obtain the development HDF5 dataset first.")
     update(STAGES[1])
@@ -463,7 +465,7 @@ def main():
     print(f"Checking local runtime (Python {platform.python_version()}, {sys.executable})...", flush=True)
     errors = check_environment(base_endf, njoy_exec)
     try:
-        pipeline.export.parallel_tasks.worker_count(args.n_jobs, 1)
+        parallel_tasks.worker_count(args.n_jobs, 1)
         if args.n_jobs != 1:
             from parallel_execution import create_executor
             if not callable(create_executor):

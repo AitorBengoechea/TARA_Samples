@@ -13,6 +13,8 @@ import math
 import numpy as np
 from scipy.constants import Avogadro, Boltzmann, elementary_charge
 
+from tara_samples._shared.thermodynamics import checked_native_values
+
 from dataset_generation.analysis.thermodynamic_definitions import (
     SUPPORTED_TARA_VERSIONS, TEMPERATURES_K, AREA_ATOL, EV_TO_J_MOL, R,
     INDEPENDENT_PROPERTIES, DEPENDENT_PROPERTIES,
@@ -73,11 +75,10 @@ def _evaluate(physics, energy, density, temperature_k, mass_amu, definitions):
     calculator = physics.ThermodynamicBatchCalculator(
         energy, temperature_k, mass_amu=mass_amu, properties=names,
     )
-    values = np.asarray(calculator.evaluate(
-        density[None, :], np.array([energy.size], dtype=np.int64),
-    ), dtype=np.float64)
-    if values.shape != (1, len(definitions)) or not np.isfinite(values).all():
-        raise ValueError("Invalid native thermodynamic characterization result.")
+    values = checked_native_values(
+        calculator.evaluate(density[None, :], np.array([energy.size], dtype=np.int64)),
+        (1, len(definitions)), invalid="Invalid native thermodynamic characterization result.",
+    )
     values = values[0] * np.array([item[2] for item in definitions], dtype=np.float64)
     if not np.isfinite(values).all():
         raise ValueError("Non-finite converted thermodynamic properties.")

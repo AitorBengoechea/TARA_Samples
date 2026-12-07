@@ -130,14 +130,15 @@ def _prepare_ncmat(spectrum, parameters, sampled_section, target):
     """Insert TARA's prepared grid in eV and VDOS in inverse eV."""
     from NCrystal.ncmat import formatVectorForNCMAT
     from processing.backends.ncrystal_processor import prepare_ncrystal_vdos
+    # Keep the isolated writer's direct-script entry point independent of package imports.
+    from .._shared.format_records import ncmat_section_lines
 
     energy, density = prepare_ncrystal_vdos(spectrum)
     lines = [f"NCMAT v{parameters['version']}"]
     if parameters["material_config"]:
         lines.append("# NCRYSTALMATCFG[" + ";".join(parameters["material_config"]) + "]")
     for section in parameters["sections"]:
-        lines.append("@" + section["tag"])
-        lines.extend("  " + " ".join(row) for row in section["records"])
+        lines.extend(ncmat_section_lines(section))
         if section is sampled_section:
             lines.append(formatVectorForNCMAT("vdos_egrid", energy))
             lines.append(formatVectorForNCMAT("vdos_density", density))

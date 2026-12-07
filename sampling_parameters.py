@@ -12,7 +12,7 @@ How to use this file
 3. Keep the advanced settings unchanged unless there is a specific reason
    to adjust numerical methods, memory use or storage (Sections 5-7).
 4. Save the file, activate the TARA environment and submit from the project
-   directory with: bash cluster_sampling/dispatch_manual.sh
+   directory with: bash hpc/dispatch_manual.sh
 
 Edit only the values to the right of '='. Keep quotation marks around text
 options. Python uses True, False and None (case sensitive). The underscore

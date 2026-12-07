@@ -8,7 +8,7 @@ on the same power setting.
 ## Screen worker counts and batch sizes
 
 ```bash
-.tara-local/venv/bin/python -m scripts.benchmark_thermodynamic_pipeline \
+.tara-local/venv/bin/python -m tools.benchmark_thermodynamic_pipeline \
   graphite 293.6 --candidates 100000 --count 10 --seed 42 \
   --workers 1 2 -1 --batch-sizes 256 512 1024 --repeats 3 \
   --output output/th06-screen
@@ -30,7 +30,7 @@ complete published dataset and its normal batch-size policy. The command
 retains a ZIP per export run.
 
 ```bash
-.tara-local/venv/bin/python -m scripts.benchmark_thermodynamic_pipeline \
+.tara-local/venv/bin/python -m tools.benchmark_thermodynamic_pipeline \
   graphite 293.6 --candidates 1000000 --count 10 --seed 42 \
   --workers 1 -1 --batch-sizes 512 --repeats 3 \
   --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff \

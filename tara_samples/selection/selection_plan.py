@@ -1,9 +1,48 @@
-"""Build and validate the selection plan shared by local ENDF entry points."""
+"""Build and validate seeded and statistical plans for ENDF entry points."""
 
 import hashlib
 import json
+import random
 
 from ..execution import performance
+
+
+def select_seeded_ids(count: int, available: int, seed: int) -> list[int]:
+    """Select distinct positive sample IDs in reproducible sorted order."""
+    if not 1 <= count <= available:
+        raise ValueError(f"Sample count must be between 1 and {available}.")
+    return sorted(random.Random(seed).sample(range(1, available + 1), count))
+
+
+def build_seeded_plan(material, temperature, count, seed, *, backend):
+    """Bind the seeded draw to the published dataset and check its unchanged bytes.
+
+    Keep the hosted plan shape and checksum timing independent of statistical
+    selection. The direct exporter performs its own checks within its existing
+    file lifetime and uses the same ID selection function.
+    """
+    import tables
+
+    from .. import dataset as published
+
+    dataset = published._dataset_path(material)
+    dataset_sha256 = published._sha256(dataset)
+    with tables.open_file(dataset, mode="r") as data:
+        metadata, dataset_id = published._dataset_metadata(data, material, temperature, backend)
+        sample_ids = select_seeded_ids(count, metadata["n_samples"], seed)
+    if published._sha256(dataset) != dataset_sha256:
+        raise ValueError("The dataset changed during selection.")
+    return {"material": material, "temperature_k": temperature, "selection_seed": seed,
+            "sample_ids": sample_ids, "dataset_id": dataset_id,
+            "dataset_sha256": dataset_sha256}
+
+
+def validate_seeded_plan(plan, dataset_id, available):
+    """Verify a hosted seeded draw against its recorded dataset and seed."""
+    ids = plan["sample_ids"]
+    if dataset_id != plan["dataset_id"] or ids != select_seeded_ids(
+            len(ids), available, plan["selection_seed"]):
+        raise ValueError("The selected sample IDs or dataset identity changed.")
 
 
 def _digest(plan):
@@ -43,19 +82,19 @@ def build_statistical_plan(material, temperature, count, seed, *, backend, n_job
     """
     import tables
 
-    from ..export import generate_sample_endf as export
+    from .. import dataset as published
     from . import statistical_selection, thermodynamic_scan
 
-    dataset = export._dataset_path(material)
+    dataset = published._dataset_path(material)
     with tables.open_file(dataset, mode="r") as data:
-        metadata, dataset_id = export._dataset_metadata(data, material, temperature, backend)
+        metadata, dataset_id = published._dataset_metadata(data, material, temperature, backend)
     available = metadata["n_samples"]
-    dataset_hash = export._sha256(dataset)
+    dataset_hash = published._sha256(dataset)
     scan = thermodynamic_scan.ThermodynamicScan(
         dataset, temperature, thermodynamic_scan.QUALIFICATION_PROPERTIES, available, n_jobs=n_jobs,
     )
     result = statistical_selection.select_from_scan(scan, count, seed=seed)
-    if export._sha256(dataset) != dataset_hash:
+    if published._sha256(dataset) != dataset_hash:
         raise ValueError("The dataset changed during statistical selection.")
     # Keep the in-process plan identical to its serialized representation.
     policy = {**result.policy, "properties": list(result.policy["properties"])}

@@ -156,87 +156,74 @@ def _check_output_root(output_root: Path, public_root: Path) -> None:
         raise ValueError(f"Expected a regular output root: {output_root}")
 
 
-def _main(performance: RunPerformance) -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check-inputs", action="store_true", help="check templates and reference VDOS without sampling")
-    mode.add_argument("--manifest-only", action="store_true", help="refresh the material catalog without sampling")
-    parser.add_argument("--validation-temperature-k", type=float, default=293.6,
-                        help="ENDF acceptance calculation temperature for solids (default: 293.6 K)")
-    args = parser.parse_args()
-    if not dataset.is_positive_temperature(args.validation_temperature_k):
-        parser.error("--validation-temperature-k must be finite and positive.")
-    output_root = dataset.MATERIALS_ROOT
-    public_root = dataset.PUBLIC_MATERIALS_ROOT
-    if args.manifest_only:
-        _check_output_root(output_root, public_root)
-        output_root.mkdir(parents=True, exist_ok=True)
-        print(f"Updated {write_manifest(output_root)}", flush=True)
-        return
+def _prepare_run(performance: RunPerformance, output_root: Path, public_root: Path,
+                 *, check_inputs: bool):
+    """Resolve the ordered material runs and check every prerequisite before sampling.
+
+    Input-only mode never creates output directories. Production mode checks
+    report destinations and every material's readiness before creating the
+    output directory. Errors are translated by the CLI caller, not here.
+    """
     runs = []
     replacements = []
-    try:
-        _check_output_root(output_root, public_root)
-        selected = _selected_materials()
-        check_output_paths(public_root, output_root,
-                           *(output_root / f"{material}.h5" for material in selected))
-        if not args.check_inputs:
-            for folder in ("validation_report", "performance_report"):
-                report_root = dataset.DATASET_ROOT / folder
-                names = [f"{material}.txt" for material in selected]
-                if folder == "performance_report":
-                    names.append("summary.csv")
-                check_output_paths(public_root, report_root, *(report_root / name for name in names))
-            performance.production = True
-        for material in selected:
-            performance.materials.setdefault(material, MaterialPerformance())
-        for material in selected:
-            with material_scope(material) as metrics, measure("configuration"):
-                templates = _material_templates(material)
-                settings = _settings(material, templates)
-                metrics.requested_candidates = settings.n_samples
-                metrics.sampling_method = settings.sampling_method
-                metrics.batch_size = settings.batch_size
-                _validate_run_options(settings)
-                destination = dataset.MATERIALS_ROOT / f"{material}.h5"
-                existing = check_destination(destination)
-                runs.append((material, settings, templates, destination))
-                if existing:
-                    replacements.append(f"{material}: {', '.join(path.name for path in existing)}")
-        libraries = {settings.nuclear_data_library for _, settings, _, _ in runs}
-        if len(libraries) != 1:
-            raise ValueError("Select materials from one reference nuclear data library per run; "
-                             f"found {', '.join(sorted(libraries))}.")
-        backend = require_backend()
-        if args.check_inputs:
-            backend.check_generation_api()
-            if any(".leapr" in templates for _, _, templates, _ in runs):
-                backend.check_solid_temperature_api()
-        else:
-            backend.check_environment({suffix for _, _, templates, _ in runs for suffix in templates})
-        # Full readiness is compute-side. The dispatcher checks inputs without
-        # requiring the installed scientific engines used by the compute job.
-        for material, settings, templates, _ in runs:
-            with material_scope(material), measure("reference_preflight"):
-                if args.check_inputs:
-                    backend.check_sampling_configuration(settings)
-                    _load_validated_reference(settings, templates["." + settings.reference_format])
-                else:
-                    _check_generation_readiness(settings, templates)
-            print(f"Reference validation passed: {material}", flush=True)
-        if not args.check_inputs:
-            output_root.mkdir(parents=True, exist_ok=True)
-            if not stat.S_ISDIR(output_root.lstat().st_mode):
-                raise ValueError(f"Expected a regular output root: {output_root}")
-    except (OSError, RuntimeError, ValueError, OverflowError, MemoryError) as error:
-        performance.error = f"{type(error).__name__}: {error}"
-        parser.error(str(error))
+    _check_output_root(output_root, public_root)
+    selected = _selected_materials()
+    check_output_paths(public_root, output_root,
+                       *(output_root / f"{material}.h5" for material in selected))
+    if not check_inputs:
+        for folder in ("validation_report", "performance_report"):
+            report_root = dataset.DATASET_ROOT / folder
+            names = [f"{material}.txt" for material in selected]
+            if folder == "performance_report":
+                names.append("summary.csv")
+            check_output_paths(public_root, report_root, *(report_root / name for name in names))
+        performance.production = True
+    for material in selected:
+        performance.materials.setdefault(material, MaterialPerformance())
+    for material in selected:
+        with material_scope(material) as metrics, measure("configuration"):
+            templates = _material_templates(material)
+            settings = _settings(material, templates)
+            metrics.requested_candidates = settings.n_samples
+            metrics.sampling_method = settings.sampling_method
+            metrics.batch_size = settings.batch_size
+            _validate_run_options(settings)
+            destination = dataset.MATERIALS_ROOT / f"{material}.h5"
+            existing = check_destination(destination)
+            runs.append((material, settings, templates, destination))
+            if existing:
+                replacements.append(f"{material}: {', '.join(path.name for path in existing)}")
+    libraries = {settings.nuclear_data_library for _, settings, _, _ in runs}
+    if len(libraries) != 1:
+        raise ValueError("Select materials from one reference nuclear data library per run; "
+                         f"found {', '.join(sorted(libraries))}.")
+    backend = require_backend()
+    if check_inputs:
+        backend.check_generation_api()
+        if any(".leapr" in templates for _, _, templates, _ in runs):
+            backend.check_solid_temperature_api()
+    else:
+        backend.check_environment({suffix for _, _, templates, _ in runs for suffix in templates})
+    # Full readiness is compute-side. The dispatcher checks inputs without
+    # requiring the installed scientific engines used by the compute job.
+    for material, settings, templates, _ in runs:
+        with material_scope(material), measure("reference_preflight"):
+            if check_inputs:
+                backend.check_sampling_configuration(settings)
+                _load_validated_reference(settings, templates["." + settings.reference_format])
+            else:
+                _check_generation_readiness(settings, templates)
+        print(f"Reference validation passed: {material}", flush=True)
+    if not check_inputs:
+        output_root.mkdir(parents=True, exist_ok=True)
+        if not stat.S_ISDIR(output_root.lstat().st_mode):
+            raise ValueError(f"Expected a regular output root: {output_root}")
+    return selected, runs, replacements
 
-    if args.check_inputs:
-        for material, _, templates, _ in runs:
-            print(f"Checked {material}: {', '.join(path.name for path in templates.values())}")
-        return
 
+def _generate_and_publish(performance: RunPerformance, output_root: Path,
+                          selected, runs, replacements, *, validation_temperature_k: float) -> None:
+    """Generate every staged dataset, accept the entire run, then publish atomically."""
     # One combined replacement warning at job startup; preflight remains silent.
     if replacements:
         print(
@@ -269,7 +256,7 @@ def _main(performance: RunPerformance) -> None:
             validate_all(staging, [run[0] for run in runs],
                          {material: settings.random_seed for material, settings, _, _ in runs}, expected,
                          report_dir=dataset.DATASET_ROOT / "validation_report",
-                         validation_temperature_k=args.validation_temperature_k,
+                         validation_temperature_k=validation_temperature_k,
                          require_reference_thermodynamics=True,
                          require_ensemble_thermodynamics=True)
         with measure("publication"):
@@ -277,3 +264,36 @@ def _main(performance: RunPerformance) -> None:
                 output_root, required_materials=selected))
             performance.published = True
     print("Published all selected datasets after successful validation.", flush=True)
+
+
+def _main(performance: RunPerformance) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-inputs", action="store_true", help="check templates and reference VDOS without sampling")
+    mode.add_argument("--manifest-only", action="store_true", help="refresh the material catalog without sampling")
+    parser.add_argument("--validation-temperature-k", type=float, default=293.6,
+                        help="ENDF acceptance calculation temperature for solids (default: 293.6 K)")
+    args = parser.parse_args()
+    if not dataset.is_positive_temperature(args.validation_temperature_k):
+        parser.error("--validation-temperature-k must be finite and positive.")
+    output_root = dataset.MATERIALS_ROOT
+    public_root = dataset.PUBLIC_MATERIALS_ROOT
+    if args.manifest_only:
+        _check_output_root(output_root, public_root)
+        output_root.mkdir(parents=True, exist_ok=True)
+        print(f"Updated {write_manifest(output_root)}", flush=True)
+        return
+    try:
+        selected, runs, replacements = _prepare_run(
+            performance, output_root, public_root, check_inputs=args.check_inputs)
+    except (OSError, RuntimeError, ValueError, OverflowError, MemoryError) as error:
+        performance.error = f"{type(error).__name__}: {error}"
+        parser.error(str(error))
+
+    if args.check_inputs:
+        for material, _, templates, _ in runs:
+            print(f"Checked {material}: {', '.join(path.name for path in templates.values())}")
+        return
+
+    _generate_and_publish(performance, output_root, selected, runs, replacements,
+                          validation_temperature_k=args.validation_temperature_k)
