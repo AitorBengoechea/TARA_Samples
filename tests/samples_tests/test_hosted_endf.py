@@ -102,6 +102,22 @@ class HostedEndfTests(unittest.TestCase):
                     })
                     selection_plan.validate_seeded_plan(plan, "fixture", 100)
 
+    def test_generation_uses_owning_dataset_and_execution_modules(self):
+        """Staged generation does not obtain low-level helpers from export."""
+        with (patch.object(export, "_dataset_path", side_effect=AssertionError("Unexpected export read")),
+              patch.object(export, "_dataset_metadata", side_effect=AssertionError("Unexpected export metadata")),
+              patch.object(export, "_sha256", side_effect=AssertionError("Unexpected export hash")),
+              patch.object(export, "parallel_tasks", None)):
+            self.generate_fixture()
+        record = json.loads((self.work / "generation.json").read_text())
+        self.assertEqual(record["plan"], self.plan)
+        self.assertEqual(record["runtime"], self.runtime)
+        self.assertEqual(record["sha256"], {
+            str(sample_id): hashlib.sha256(
+                (self.work / f"sample_{sample_id:06d}.endf").read_bytes()).hexdigest()
+            for sample_id in self.plan["sample_ids"]
+        })
+
     def test_seeded_plan_rejects_changed_identity_seed_or_order(self):
         """Keep the staged pre-generation gate for seeded draws."""
         for altered in (dict(self.plan, dataset_id="other"), dict(self.plan, selection_seed=0),

@@ -248,7 +248,8 @@ class LocalLaunchTests(unittest.TestCase):
             self.assertEqual(result, receipt)
             destination.touch()
 
-        with (patch.object(launch.pipeline.export, "_dataset_path", return_value=dataset),
+        with (patch.object(launch.dataset_access, "_dataset_path", return_value=dataset),
+              patch.object(launch.pipeline, "export", None),
               patch.object(launch.pipeline, "select", return_value=plan) as select,
               patch.object(launch.pipeline, "generate", side_effect=generate),
               patch.object(launch.pipeline, "validate", side_effect=validate),
@@ -269,7 +270,7 @@ class LocalLaunchTests(unittest.TestCase):
         plan = {"sample_ids": [1, 2]}
         checked = {1: (Path("sample_000001.endf"), 293.6)}
         updates = []
-        with (patch.object(launch.pipeline.export, "_dataset_path", return_value=dataset),
+        with (patch.object(launch.dataset_access, "_dataset_path", return_value=dataset),
               patch.object(launch.pipeline, "select", return_value=plan),
               patch.object(launch.pipeline, "generate", return_value=checked) as generate,
               patch.object(launch.pipeline, "validate", return_value={}) as validate,
@@ -288,7 +289,7 @@ class LocalLaunchTests(unittest.TestCase):
         base.touch()
         dataset = self.root / "graphite.h5"
         dataset.touch()
-        with (patch.object(launch.pipeline.export, "_dataset_path", return_value=dataset),
+        with (patch.object(launch.dataset_access, "_dataset_path", return_value=dataset),
               patch.object(launch.pipeline, "select", side_effect=ValueError("Only 1 statistical inliers qualify")),
               patch.object(launch.pipeline, "generate") as generate,
               patch.object(launch.pipeline, "publish") as publish):
@@ -314,7 +315,7 @@ class EnvironmentCheckTests(unittest.TestCase):
             self.modules.setdefault(module, SimpleNamespace())
             setattr(self.modules[module], name, lambda *args: None)
         self.modules["processing.backends.njoy_executable"].resolve_njoy_executable = lambda name: self.njoy
-        self.start_patch(patch.object(launch.pipeline.export, "_dataset_path", return_value=self.dataset))
+        self.start_patch(patch.object(launch.dataset_access, "_dataset_path", return_value=self.dataset))
         self.start_patch(patch.object(launch, "version", return_value="1.1.10"))
         self.start_patch(patch.object(launch.sys, "version_info", (3, 13)))
         self.start_patch(patch.object(launch, "import_module", side_effect=self.fake_import))
@@ -335,6 +336,19 @@ class EnvironmentCheckTests(unittest.TestCase):
 
     def test_compatible_environment(self):
         self.assertEqual(self.check(), [])
+
+    def test_preflight_uses_owning_dataset_and_execution_modules(self):
+        """The local preflight does not reach into the staged export facade."""
+        with (patch.object(launch.pipeline, "export", None),
+              patch.object(launch.sys, "argv", ["launch.py", "--check", "--base-endf",
+                                               str(self.base), "--active-env", "--n-jobs", "1"]),
+              patch.object(launch.parallel_tasks, "worker_count", wraps=launch.parallel_tasks.worker_count) as workers,
+              patch.object(launch, "LocalServer") as server,
+              redirect_stdout(StringIO())):
+            self.assertEqual(self.check(), [])
+            launch.main()
+        workers.assert_called_once_with(1, 1)
+        server.assert_not_called()
 
     def test_missing_tara_api_reports_original_error(self):
         del self.modules["input_output.leapr.workflows"]
