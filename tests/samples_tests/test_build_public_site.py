@@ -1,0 +1,59 @@
+"""Regression checks for the public interface's static publication bundle."""
+
+import tempfile
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+from tools.build_public_site import build_site
+
+
+class Assets(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.paths = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "img":
+            self.paths.append(attrs["src"])
+        if tag == "link" and attrs.get("rel") == "icon":
+            self.paths.append(attrs["href"])
+
+
+class BuildPublicSiteTests(unittest.TestCase):
+    def test_only_preview_adapter_and_original_logos_are_published(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            build_site(site)
+            self.assertEqual(
+                {p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file()},
+                {"index.html", "request-backend.mjs", "logo/logo_mod.png", "logo/logo_2.jpg"},
+            )
+            for name in ("logo_mod.png", "logo_2.jpg"):
+                self.assertEqual((site / "logo" / name).read_bytes(), (ROOT / "logo" / name).read_bytes())
+            html = (site / "index.html").read_text(encoding="utf-8")
+            assets = Assets()
+            assets.feed(html)
+            self.assertCountEqual(assets.paths, ["./logo/logo_mod.png", "./logo/logo_mod.png", "./logo/logo_2.jpg"])
+            for path in assets.paths:
+                self.assertTrue((site / path).is_file())
+            self.assertEqual((site / "request-backend.mjs").read_bytes(),
+                             (ROOT / "docs/request-backend.mjs").read_bytes())
+            self.assertIn("from './request-backend.mjs'", html)
+            self.assertIn("simulation only", html)
+            self.assertNotIn("github.com/AitorBengoechea/TARA_Samples/actions", html)
+            self.assertIn("thermalScatteringRows(data)", html)
+            self.assertIn('<meta name="tara-local-token" content="">', html)
+            self.assertNotIn("../logo/", html)
+
+    def test_existing_destination_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(FileExistsError):
+                build_site(Path(tmp))
+
+
+if __name__ == "__main__":
+    unittest.main()

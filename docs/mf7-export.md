@@ -25,7 +25,7 @@ The manifest records the requested and encoded temperatures, selected IDs, refer
 With the qualified dependencies and published graphite dataset available, run:
 
 ```bash
-TARA_SAMPLES_NATIVE_MF7=1 python -m unittest discover -s tests -p test_ncrystal_mf7.py -v
+TARA_SAMPLES_NATIVE_MF7=1 python -m unittest discover -s tests/samples_tests -t . -p test_ncrystal_mf7.py -v
 ```
 
 This compares complete stochastic ENDF files generated from identical prepared inputs at 293.6 K and 600 K. Pair files on the same prepared NCMAT path because separate runs can record different input paths in the ENDF description.

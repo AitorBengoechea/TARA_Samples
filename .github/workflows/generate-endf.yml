@@ -117,7 +117,7 @@ jobs:
         env:
           ARTIFACT_URL: ${{ steps.upload_zip.outputs.artifact-url }}
         run: |
-          if ! python scripts/write_endf_summary.py output/endf-samples.zip; then
+          if ! python tools/write_endf_summary.py output/endf-samples.zip; then
             echo '::warning::Could not render the detailed ENDF results summary.'
             printf '## ENDF files are ready\n\nDownload **endf-samples.zip** from **Artifacts** below.\n' >> "$GITHUB_STEP_SUMMARY"
           fi

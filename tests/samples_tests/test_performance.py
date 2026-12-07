@@ -1,0 +1,122 @@
+import io
+import json
+import multiprocessing
+import os
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from zipfile import ZipFile, ZIP_STORED, ZIP_DEFLATED
+
+from tests.samples_tests import compare_endf_bundles
+from tara_samples.execution import parallel_tasks, performance
+from tara_samples.export import generate_sample_endf
+
+
+def _value(i):
+    return i * 2
+
+
+def _executor(max_workers):
+    return ProcessPoolExecutor(max_workers=max_workers, mp_context=multiprocessing.get_context('spawn'))
+
+
+class PerformanceTests(unittest.TestCase):
+    def test_scoped_report_and_spawned_task_counts(self):
+        report = performance.Report(workers=2, request={'count': 5})
+        with report.capture(), patch.dict('sys.modules', {
+                'parallel_execution': SimpleNamespace(create_executor=_executor)}):
+            with performance.measure('stage'):
+                self.assertEqual(sorted(parallel_tasks.completed_calls(
+                    _value, ((i,) for i in range(5)), 2, stage='generation')), [0, 2, 4, 6, 8])
+            self.assertEqual(list(performance.timed_iter('producer', iter([1, 2]))), [1, 2])
+        self.assertIsNone(performance.current())
+        stream = io.StringIO()
+        report.write(stream)
+        data = json.loads(stream.getvalue())
+        self.assertEqual(data['stage_timings']['stage']['calls'], 1)
+        tasks = data['worker_tasks_by_pid']['generation']
+        self.assertEqual(sum(v['tasks'] for v in tasks.values()), 5)
+        self.assertNotIn(str(os.getpid()), tasks)
+        self.assertGreater(data['total_wall_seconds'], 0)
+        if Path('/proc/self/stat').exists():
+            self.assertGreater(data['memory']['peak_rss_bytes'], 0)
+
+    def test_tree_rss_excludes_unrelated_processes(self):
+        with tempfile.TemporaryDirectory() as d:
+            proc = Path(d)
+            for pid, ppid, rss in [(1, 0, 4), (2, 1, 8), (3, 2, 16), (4, 0, 128)]:
+                entry = proc / str(pid)
+                entry.mkdir()
+                fields = ['S', str(ppid)] + ['0'] * 19 + [str(rss)]
+                (entry / 'stat').write_text(f'{pid} (name with ) space) ' + ' '.join(fields))
+            self.assertEqual(performance._tree_rss(1, proc), (28 * os.sysconf('SC_PAGE_SIZE'), 3))
+
+    def test_cli_profile_is_exclusive_and_removed_on_failed_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            output, profile = Path(d) / 'out.zip', Path(d) / 'profile.json'
+            args = ['generate_sample_endf.py', 'graphite', '293.6', '1', str(output),
+                    '--base-endf', 'base.endf', '--seed', '42', '--n-jobs', '1', '--profile', str(profile)]
+            with patch.object(sys, 'argv', args), patch.object(generate_sample_endf, 'generate_bundle') as run:
+                run.side_effect = ValueError('failed export')
+                with self.assertRaises(SystemExit), patch('sys.stderr', new=io.StringIO()):
+                    generate_sample_endf.main()
+                self.assertFalse(profile.exists())
+                run.side_effect = None
+                generate_sample_endf.main()
+                self.assertEqual(json.loads(profile.read_text())['request']['seed'], 42)
+                run.reset_mock()
+                with self.assertRaises(SystemExit), patch('sys.stderr', new=io.StringIO()):
+                    generate_sample_endf.main()
+                run.assert_not_called()
+                self.assertTrue(profile.exists())
+
+    def test_cli_default_njoy_is_automatic_and_ncrystal_stays_serial(self):
+        args = ['generate_sample_endf.py', 'graphite', '293.6', '1', 'out.zip', '--base-endf', 'base.endf']
+        with patch.object(generate_sample_endf, 'generate_bundle') as run:
+            for extra, expected in (([], -1), (['--backend', 'ncrystal'], 1), (['--n-jobs', '6'], 6)):
+                with patch.object(sys, 'argv', args + extra):
+                    generate_sample_endf.main()
+                self.assertEqual(run.call_args.kwargs['n_jobs'], expected)
+
+    def test_failed_scope_clears_active_report(self):
+        report = performance.Report(workers=1, request={})
+        with self.assertRaises(RuntimeError), report.capture():
+            raise RuntimeError('failed')
+        self.assertIsNone(performance.current())
+
+
+class BundleComparisonTests(unittest.TestCase):
+    def _bundle(self, path, *, contents=b'tape', seed=42, compression=ZIP_STORED, extra=False):
+        record = {'sample_id': 2, 'file': 'sample_000002.endf', 'backend': 'njoy',
+                  'writer': 'native', 'role': 'stochastic', 'encoded_temperature_k': 293.6}
+        manifest = {'engine': 'njoy', 'selection_seed': seed, 'samples': [record],
+                    'ace_validation': {'sample_id': 2, 'ace_sha256': 'fixture'}}
+        with ZipFile(path, 'w', compression=compression) as z:
+            z.writestr(record['file'], contents)
+            z.writestr('manifest.json', json.dumps(manifest))
+            if extra:
+                z.writestr('unexpected.endf', 'extra')
+
+    def test_compression_irrelevant_and_differences_detected(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d) / 'a.zip', Path(d) / 'b.zip'
+            self._bundle(a)
+            self._bundle(b, compression=ZIP_DEFLATED)
+            self.assertTrue(compare_endf_bundles.compare(a, b)['exact_match'])
+            self._bundle(b, contents=b'changed', seed=43)
+            report = compare_endf_bundles.compare(a, b)
+            self.assertFalse(report['exact_match'])
+            self.assertEqual(report['different_endf_ids'], [2])
+            self.assertEqual(report['different_provenance_fields'], ['selection_seed'])
+
+    def test_unexpected_member_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d) / 'a.zip', Path(d) / 'b.zip'
+            self._bundle(a)
+            self._bundle(b, extra=True)
+            with self.assertRaisesRegex(ValueError, 'Unexpected or missing'):
+                compare_endf_bundles.compare(a, b)

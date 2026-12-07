@@ -6,22 +6,30 @@ on:
     paths:
       - 'docs/public-interface-preview.html'
       - 'docs/request-backend.mjs'
-      - 'tests/test_request_backend.mjs'
+      - 'tests/__init__.py'
+      - 'tests/samples_tests/__init__.py'
+      - 'tests/samples_tests/test_request_backend.mjs'
       - 'logo/logo_mod.png'
       - 'logo/logo_2.jpg'
-      - 'scripts/build_public_site.py'
-      - 'tests/test_build_public_site.py'
+      - 'tools/build_public_site.py'
+      - 'tools/__init__.py'
+      - 'tests/samples_tests/run_js_tests.py'
+      - 'tests/samples_tests/test_build_public_site.py'
       - '.github/workflows/publish-public-interface.yml'
   pull_request:
     branches: [main]
     paths:
       - 'docs/public-interface-preview.html'
       - 'docs/request-backend.mjs'
-      - 'tests/test_request_backend.mjs'
+      - 'tests/__init__.py'
+      - 'tests/samples_tests/__init__.py'
+      - 'tests/samples_tests/test_request_backend.mjs'
       - 'logo/logo_mod.png'
       - 'logo/logo_2.jpg'
-      - 'scripts/build_public_site.py'
-      - 'tests/test_build_public_site.py'
+      - 'tools/build_public_site.py'
+      - 'tools/__init__.py'
+      - 'tests/samples_tests/run_js_tests.py'
+      - 'tests/samples_tests/test_build_public_site.py'
       - '.github/workflows/publish-public-interface.yml'
   workflow_dispatch:
 
@@ -41,17 +49,21 @@ jobs:
           sparse-checkout: |
             /docs/public-interface-preview.html
             /docs/request-backend.mjs
-            /tests/test_request_backend.mjs
+            /tests/__init__.py
+            /tests/samples_tests/__init__.py
+            /tests/samples_tests/test_request_backend.mjs
             /logo/logo_mod.png
             /logo/logo_2.jpg
-            /scripts/build_public_site.py
-            /tests/test_build_public_site.py
+            /tools/build_public_site.py
+            /tools/__init__.py
+            /tests/samples_tests/run_js_tests.py
+            /tests/samples_tests/test_build_public_site.py
       - name: Verify static site build
-        run: python3 -m unittest discover -s tests -p test_build_public_site.py -v
+        run: python3 -m unittest discover -s tests/samples_tests -t . -p test_build_public_site.py -v
       - name: Verify request adapter
-        run: node --test tests/test_request_backend.mjs
+        run: python3 -m tests.samples_tests.run_js_tests --cache "$RUNNER_TEMP/tara-test-runtime"
       - name: Assemble public interface
-        run: python3 scripts/build_public_site.py "$RUNNER_TEMP/public-site"
+        run: python3 tools/build_public_site.py "$RUNNER_TEMP/public-site"
       - name: Upload Pages artifact
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v4

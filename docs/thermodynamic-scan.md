@@ -33,7 +33,7 @@ topology boundary, with different batch sizes and worker counts at two
 temperatures.
 
 ```bash
-TARA_SAMPLES_NATIVE_THERMO=1 python -m unittest discover -s tests \
+TARA_SAMPLES_NATIVE_THERMO=1 python -m unittest discover -s tests/samples_tests -t . \
   -p test_thermodynamic_scan.py -v
 ```
 

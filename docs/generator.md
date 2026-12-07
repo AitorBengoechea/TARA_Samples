@@ -21,7 +21,7 @@ live NJOY and NCrystal acceptance checks remain mandatory on the target HPC.
 ## Layout and configuration
 
 ```text
-cluster_sampling/
+hpc/
   dispatch_manual.sh
   launcher.sh
 create_dataset.py
@@ -51,7 +51,7 @@ validation_report/
 performance_report/
   graphite.txt
   summary.csv
-generator_tests/
+tests/generator_tests/
   fixtures/
   integration/
   native/
@@ -189,7 +189,7 @@ Liquids plugin and the capture-adapter build environment expected by TARA.
 Submit as before:
 
 ```bash
-bash cluster_sampling/dispatch_manual.sh
+bash hpc/dispatch_manual.sh
 ```
 
 The dispatcher uses `--check-inputs` before submission. It checks effective
@@ -312,7 +312,7 @@ replaced by the run. Multiple material files and the catalog cannot be
 atomically replaced together: do not run concurrent jobs writing the same
 root. Process crashes or filesystem failures during rollback are outside this guarantee.
 Unselected, previously published materials are not recalculated or tested
-in a new run. Logs remain in `cluster_sampling/slurm_logs/`.
+in a new run. Logs remain in `hpc/slurm_logs/`.
 
 ## Sampling and storage (schema 6)
 
@@ -632,10 +632,10 @@ invalidating the catalog. The manifest is atomically replaced.
 
 ## Development and local Git
 
-Run `python -m unittest discover -s generator_tests -v` in the updated TARA environment.
-The suite is organized into `generator_tests/unit/`, `generator_tests/native/` and
-`generator_tests/integration/`, with shared fixtures in `generator_tests/fixtures/`.
-The refactoring equivalence utility `generator_tests/verify_refactor.py` compares a
+Run `python -m unittest discover -s tests/generator_tests -t . -v` in the updated TARA environment.
+The suite is organized into `tests/generator_tests/unit/`, `tests/generator_tests/native/` and
+`tests/generator_tests/integration/`, with shared fixtures in `tests/generator_tests/fixtures/`.
+The refactoring equivalence utility `tests/generator_tests/verify_refactor.py` compares a
 baseline and current checkout using controlled graphite generation; consult
 its `--help` for the supported options. It is separate from the regression
 suite.

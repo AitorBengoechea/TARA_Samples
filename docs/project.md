@@ -8,7 +8,7 @@ The standalone filter selects from a directory of existing files. It uses the Py
 
 ```bash
 mkdir -p output
-python scripts/filter_samples.py datasets/my-material/my-temperature/my-format 10 output/my-material-10.zip --seed 42
+python -m tara_samples.selection.filter_samples datasets/my-material/my-temperature/my-format 10 output/my-material-10.zip --seed 42
 ```
 
 Omit `--seed` for a fresh random selection. Use the same seed, input filenames, and Python version to reproduce the selection. The destination directory must exist. The filter requires a new ZIP path and writes exactly the requested number of files.
@@ -18,9 +18,9 @@ Omit `--seed` for a fresh random selection. Use the same seed, input filenames, 
 After updating [the material manifest](../materials/manifest.json), regenerate the tables and test from the repository root.
 
 ```bash
-python scripts/update_materials_readme.py
-python scripts/update_materials_readme.py --check
-python -m unittest discover -s tests -v
+python tools/update_materials_readme.py
+python tools/update_materials_readme.py --check
+python -m unittest discover -s tests/samples_tests -t . -v
 ```
 
 Include the regenerated README and updated manifest in the same pull request. GitHub Actions runs the tests and checks that the tables match the manifest on pull requests and pushes to `main`. See the [runtime documentation](../.github/runtime/README.md) for the container build status.
@@ -32,7 +32,7 @@ The [web interface](https://aitorbengoechea.github.io/TARA_Samples/) currently s
 To build and serve the same static files used by GitHub Pages from the repository root:
 
 ```bash
-python scripts/build_public_site.py output/public-site
+python tools/build_public_site.py output/public-site
 python -m http.server 8000 --bind 127.0.0.1 --directory output/public-site
 ```
 
@@ -66,11 +66,17 @@ download access, and publish only after all required validation succeeds.
 The public Pages frontend simulates graphite requests of 1–10 samples. The
 local launcher checks sample availability through the shared selector.
 
-Run the adapter tests using Node.js (no third-party packages):
+For development only, run the adapter tests from the managed Python environment:
 
 ```bash
-node --test tests/test_request_backend.mjs
+.tara-local/venv/bin/python -m tests.samples_tests.run_js_tests
 ```
+
+The runner downloads the pinned official Node.js Linux binary on first use,
+checks its SHA-256 and caches the archive under `.tara-local/test-runtime/`.
+Subsequent runs reuse the verified archive without internet access. This does
+not install Node.js globally or change the scientific Python environment.
+Ordinary dataset generation and utilization do not require Node.js.
 
 ## Local installation
 
@@ -286,7 +292,7 @@ startup and report serialization. Profiling introduces some overhead.
 Compare the existing benchmark archives without regenerating them:
 
 ```bash
-python scripts/compare_endf_bundles.py \
+python -m tests.samples_tests.compare_endf_bundles \
   output/benchmark_sequential/graphite_100.zip \
   output/benchmark_parallel/graphite_100.zip
 ```
@@ -335,7 +341,7 @@ on a laptop and within a scheduler allocation on one HPC compute node.
 
 ```bash
 TARA_SAMPLES_NATIVE_THERMO=1 NUMBA_NUM_THREADS=2 python -m unittest \
-  discover -s tests -p test_thermodynamic_replay.py -v
+  discover -s tests/samples_tests -t . -p test_thermodynamic_replay.py -v
 ```
 
 Choose a thread count within the CPUs allocated to the test process. With one
