@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from tara_samples import dataset
 from tara_samples.export import generate_sample_endf as export
 from tara_samples.export import hosted_endf as hosted
 from tara_samples.selection import statistical_selection, thermodynamic_scan
@@ -40,6 +41,7 @@ class HostedEndfTests(unittest.TestCase):
                    "processing.validators.endf_validator": SimpleNamespace(EndfValidator=lambda: object())}
         for mock in (patch.dict("sys.modules", modules),
                      patch.object(export, "_dataset_path", return_value=self.dataset),
+                     patch.object(dataset, "_dataset_path", return_value=self.dataset),
                      patch.object(export, "_runtime_provenance", return_value=self.runtime)):
             mock.start()
             self.addCleanup(mock.stop)

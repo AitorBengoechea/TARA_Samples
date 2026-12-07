@@ -43,19 +43,19 @@ def build_statistical_plan(material, temperature, count, seed, *, backend, n_job
     """
     import tables
 
-    from ..export import generate_sample_endf as export
+    from .. import dataset as published
     from . import statistical_selection, thermodynamic_scan
 
-    dataset = export._dataset_path(material)
+    dataset = published._dataset_path(material)
     with tables.open_file(dataset, mode="r") as data:
-        metadata, dataset_id = export._dataset_metadata(data, material, temperature, backend)
+        metadata, dataset_id = published._dataset_metadata(data, material, temperature, backend)
     available = metadata["n_samples"]
-    dataset_hash = export._sha256(dataset)
+    dataset_hash = published._sha256(dataset)
     scan = thermodynamic_scan.ThermodynamicScan(
         dataset, temperature, thermodynamic_scan.QUALIFICATION_PROPERTIES, available, n_jobs=n_jobs,
     )
     result = statistical_selection.select_from_scan(scan, count, seed=seed)
-    if export._sha256(dataset) != dataset_hash:
+    if published._sha256(dataset) != dataset_hash:
         raise ValueError("The dataset changed during statistical selection.")
     # Keep the in-process plan identical to its serialized representation.
     policy = {**result.policy, "properties": list(result.policy["properties"])}
