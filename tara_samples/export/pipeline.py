@@ -9,6 +9,7 @@ from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import ncrystal_mf7
+from .._shared.format_records import LEAPR_CARD_FIELDS
 from ..dataset import (
     ROOT, _sha256, _validate_temperature, _read_json, _ids_in_range,
     _read_reference, _reconstruct, _reconstruct_case, _dataset_path,
@@ -29,9 +30,7 @@ def _leapr_template(parameters):
         raise ValueError("The pipeline has been qualified for continuous LEAPR spectra only.")
     template = LeaprFile("<schema-6 NJOY metadata>")
     # The stored cards supply the grids and material parameters. TARA supplies the sample density.
-    for key in ("module_call_line", "file_units_line", "title", "run_control_params",
-                "material_info", "principal_scatterer", "secondary_scatterer", "grid_params",
-                "alpha_grid", "beta_grid", "stop_card_found"):
+    for key in LEAPR_CARD_FIELDS:
         setattr(template, key, parameters[key])
     template.temp_blocks = [block]
     template.first_positive_energy_grid = np.arange(block["ni"]) * block["delta"]
