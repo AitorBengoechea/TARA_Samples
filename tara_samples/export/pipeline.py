@@ -2,7 +2,6 @@
 
 import json
 import os
-import random
 from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,13 +16,7 @@ from ..dataset import (
 )
 from ..execution import parallel_tasks, performance
 from ..selection import selection_plan
-
-
-def _select_ids(count: int, available: int, seed: int) -> list[int]:
-    """Select distinct positive sample IDs in reproducible sorted order."""
-    if not 1 <= count <= available:
-        raise ValueError(f"Sample count must be between 1 and {available}.")
-    return sorted(random.Random(seed).sample(range(1, available + 1), count))
+from ..selection.selection_plan import select_seeded_ids as _select_ids
 
 
 def _leapr_template(parameters):

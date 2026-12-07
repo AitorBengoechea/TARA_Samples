@@ -33,18 +33,7 @@ def select(material, temperature, count, seed, *, statistical=False, n_jobs=1):
         return selection_plan.build_statistical_plan(
             material, temperature, count, seed, backend="njoy", n_jobs=n_jobs,
         )
-    import tables
-
-    dataset = export._dataset_path(material)
-    dataset_sha256 = export._sha256(dataset)
-    with tables.open_file(dataset, mode="r") as data:
-        metadata, dataset_id = export._dataset_metadata(data, material, temperature, "njoy")
-        sample_ids = export._select_ids(count, metadata["n_samples"], seed)
-    if export._sha256(dataset) != dataset_sha256:
-        raise ValueError("The dataset changed during selection.")
-    return {"material": material, "temperature_k": temperature, "selection_seed": seed,
-            "sample_ids": sample_ids, "dataset_id": dataset_id,
-            "dataset_sha256": dataset_sha256}
+    return selection_plan.build_seeded_plan(material, temperature, count, seed, backend="njoy")
 
 
 def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1, combine_validation=False,
@@ -68,9 +57,8 @@ def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1, combine_v
         metadata, dataset_id = export._dataset_metadata(data, plan["material"], temperature, "njoy")
         if "selection_policy" in plan or "selection_plan_sha256" in plan:
             selection_plan.validate_statistical_plan(plan, dataset_id, metadata["n_samples"])
-        elif dataset_id != plan["dataset_id"] or ids != export._select_ids(
-                len(ids), metadata["n_samples"], plan["selection_seed"]):
-            raise ValueError("The selected sample IDs or dataset identity changed.")
+        else:
+            selection_plan.validate_seeded_plan(plan, dataset_id, metadata["n_samples"])
         _progress("ENDF generation", 0, len(ids), progress)
         if combine_validation:
             ace_options = ({"ace_base": ace_base.resolve(), "ace_results": ace_results}

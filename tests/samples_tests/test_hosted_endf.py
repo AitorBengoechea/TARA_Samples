@@ -1,5 +1,6 @@
 """Exercise the staged workflow without requiring the native scientific runtime."""
 
+import hashlib
 import io
 import json
 import tempfile
@@ -13,7 +14,7 @@ from zipfile import ZipFile
 from tara_samples import dataset
 from tara_samples.export import pipeline as export
 from tara_samples.export import hosted_endf as hosted
-from tara_samples.selection import statistical_selection, thermodynamic_scan
+from tara_samples.selection import selection_plan, statistical_selection, thermodynamic_scan
 
 
 class HostedEndfTests(unittest.TestCase):
@@ -84,10 +85,52 @@ class HostedEndfTests(unittest.TestCase):
         self.assertEqual(scan.call_args.kwargs["n_jobs"], 2)
         return plan
 
+    def test_seeded_plan_is_owned_by_selection_and_keeps_legacy_values(self):
+        """The draw and plan need only published data access, not export helpers."""
+        self.assertIs(export._select_ids, selection_plan.select_seeded_ids)
+        with (patch.object(export, "_dataset_path", side_effect=AssertionError("Unexpected export read")),
+              patch.object(export, "_dataset_metadata", side_effect=AssertionError("Unexpected export metadata")),
+              patch.object(export, "_sha256", side_effect=AssertionError("Unexpected export hash"))):
+            for seed, ids in ((0, [6, 50, 54, 98]), (42, [4, 15, 82, 95]),
+                              (-42, [4, 15, 82, 95]), (2**64 + 3, [3, 13, 60, 64])):
+                with self.subTest(seed=seed):
+                    plan = hosted.select("graphite", 293.6, 4, seed)
+                    self.assertEqual(plan, {
+                        "material": "graphite", "temperature_k": 293.6, "selection_seed": seed,
+                        "sample_ids": ids, "dataset_id": "fixture",
+                        "dataset_sha256": hashlib.sha256(self.dataset.read_bytes()).hexdigest(),
+                    })
+                    selection_plan.validate_seeded_plan(plan, "fixture", 100)
+
+    def test_seeded_plan_rejects_changed_identity_seed_or_order(self):
+        """Keep the staged pre-generation gate for seeded draws."""
+        for altered in (dict(self.plan, dataset_id="other"), dict(self.plan, selection_seed=0),
+                        dict(self.plan, sample_ids=list(reversed(self.plan["sample_ids"])))):
+            with self.subTest(plan=altered), patch.object(export, "_generate_raw_endf") as generate:
+                with self.assertRaisesRegex(ValueError, "selected sample IDs or dataset identity changed"):
+                    hosted.generate(altered, self.root / "tampered")
+                generate.assert_not_called()
+            # Generation creates the staging directory before validating the plan.
+            (self.root / "tampered").rmdir()
+
+    def test_seeded_plan_rejects_dataset_replacement_during_selection(self):
+        """Do not return a plan bound to obsolete dataset bytes."""
+        draw = selection_plan.select_seeded_ids
+
+        def replace_dataset(*args):
+            ids = draw(*args)
+            self.dataset.write_bytes(b"changed during draw")
+            return ids
+
+        with patch.object(selection_plan, "select_seeded_ids", side_effect=replace_dataset):
+            with self.assertRaisesRegex(ValueError, "dataset changed during selection"):
+                hosted.select("graphite", 293.6, 4, 42)
+
     def test_statistical_selection_is_used_without_reselection(self):
         self.plan = json.loads(json.dumps(self.statistical_plan()))
         output = self.root / "statistical.zip"
-        with patch.object(export, "_select_ids", side_effect=AssertionError("Unexpected seeded draw")):
+        with (patch.object(selection_plan, "select_seeded_ids", side_effect=AssertionError("Unexpected seeded draw")),
+              patch.object(export, "_select_ids", side_effect=AssertionError("Unexpected seeded draw"))):
             self.generate_fixture()
             receipt, _ = self.receipt()
             hosted.publish(self.plan, self.work, receipt, output)
