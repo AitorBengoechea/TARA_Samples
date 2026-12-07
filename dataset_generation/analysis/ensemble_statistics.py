@@ -23,6 +23,28 @@ def _real_array(values, ndim):
     return array
 
 
+def _property_inputs(values, reference_value):
+    """Validate and convert one property in the existing float64 convention."""
+    values = np.asarray(_real_array(values, 1), dtype=np.float64)
+    reference = float(_real_array(reference_value, 0))
+    if not values.size:
+        raise ValueError("Cannot characterize an empty accepted ensemble.")
+    if not np.isfinite(values).all() or not math.isfinite(reference):
+        raise ValueError("Ensemble values and reference must be finite.")
+    return values, reference
+
+
+def _ensemble_inputs(values, reference_values):
+    """Validate matrix shape and column order without converting the full matrix."""
+    matrix = _real_array(values, 2)
+    reference = _real_array(reference_values, 1)
+    if matrix.shape[0] == 0 or matrix.shape[1] == 0:
+        raise ValueError("Expected a nonempty accepted ensemble matrix.")
+    if reference.shape != (matrix.shape[1],):
+        raise ValueError("Reference values must match ensemble property columns.")
+    return matrix, reference
+
+
 def _population_statistics(values):
     """Return JSON-compatible population moments and empirical percentiles.
 
@@ -90,13 +112,7 @@ def summarize_property(values, reference_value):
     The input is never modified. Empty/nonfinite/complex data are rejected;
     samples must not be silently omitted from the accepted population.
     """
-    values = np.asarray(_real_array(values, 1), dtype=np.float64)
-    reference = _real_array(reference_value, 0)
-    reference = float(reference)
-    if not values.size:
-        raise ValueError("Cannot characterize an empty accepted ensemble.")
-    if not np.isfinite(values).all() or not math.isfinite(reference):
-        raise ValueError("Ensemble values and reference must be finite.")
+    values, reference = _property_inputs(values, reference_value)
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
             physical = _population_statistics(values)
@@ -122,12 +138,7 @@ def summarize_ensemble(values, reference_values):
     matrix without materializing another full ensemble matrix. Results are
     returned in column order. No selection, weighting, or filtering occurs.
     """
-    matrix = _real_array(values, 2)
-    reference = _real_array(reference_values, 1)
-    if matrix.shape[0] == 0 or matrix.shape[1] == 0:
-        raise ValueError("Expected a nonempty accepted ensemble matrix.")
-    if reference.shape != (matrix.shape[1],):
-        raise ValueError("Reference values must match ensemble property columns.")
+    matrix, reference = _ensemble_inputs(values, reference_values)
     return [summarize_property(matrix[:, i], reference[i])
             for i in range(matrix.shape[1])]
 
@@ -158,12 +169,7 @@ def histogram_property(values, reference_value, n_bins=DEFAULT_HISTOGRAM_BINS):
     silently changing the requested resolution. Never modify inputs.
     """
     n_bins = _histogram_bin_count(n_bins)
-    values = np.asarray(_real_array(values, 1), dtype=np.float64)
-    reference = float(_real_array(reference_value, 0))
-    if not values.size:
-        raise ValueError("Cannot characterize an empty accepted ensemble.")
-    if not np.isfinite(values).all() or not math.isfinite(reference):
-        raise ValueError("Ensemble values and reference must be finite.")
+    values, reference = _property_inputs(values, reference_value)
     minimum, maximum = float(np.min(values)), float(np.max(values))
     degenerate = minimum == maximum
     try:
@@ -208,11 +214,6 @@ def histogram_ensemble(values, reference_values, n_bins=DEFAULT_HISTOGRAM_BINS):
     relative-deviation matrix. All accepted rows have equal weight.
     """
     n_bins = _histogram_bin_count(n_bins)
-    matrix = _real_array(values, 2)
-    reference = _real_array(reference_values, 1)
-    if matrix.shape[0] == 0 or matrix.shape[1] == 0:
-        raise ValueError("Expected a nonempty accepted ensemble matrix.")
-    if reference.shape != (matrix.shape[1],):
-        raise ValueError("Reference values must match ensemble property columns.")
+    matrix, reference = _ensemble_inputs(values, reference_values)
     return [histogram_property(matrix[:, i], reference[i], n_bins=n_bins)
             for i in range(matrix.shape[1])]

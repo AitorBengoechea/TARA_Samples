@@ -234,5 +234,60 @@ class EnsembleHistogramTests(unittest.TestCase):
             histogram_property([1., 2.], 1e-310)
 
 
+class EnsembleInputContractTests(unittest.TestCase):
+    """Keep the shared input contract and validation order for both operations."""
+
+    def test_property_validation_order_and_messages(self):
+        cases = (
+            ([[1.]], [1.], "Expected a 1-dimensional real numeric array."),
+            ([], [1.], "Expected a 0-dimensional real numeric array."),
+            ([], np.nan, "Cannot characterize an empty accepted ensemble."),
+            ([np.nan], 1., "Ensemble values and reference must be finite."),
+            ([1.], np.inf, "Ensemble values and reference must be finite."),
+            (np.array([True]), 1., "Expected a 1-dimensional real numeric array."),
+        )
+        for operation in (summarize_property, histogram_property):
+            for values, reference, message in cases:
+                with self.subTest(operation=operation.__name__, message=message):
+                    with self.assertRaises(ValueError) as caught:
+                        operation(values, reference)
+                    self.assertEqual(str(caught.exception), message)
+
+    def test_matrix_validation_order_and_messages(self):
+        cases = (
+            ([1.], 1., "Expected a 2-dimensional real numeric array."),
+            (np.empty((0, 2)), 1., "Expected a 1-dimensional real numeric array."),
+            (np.empty((0, 2)), [1.], "Expected a nonempty accepted ensemble matrix."),
+            ([[np.nan, 2.]], [1.], "Reference values must match ensemble property columns."),
+            ([[np.nan, 2.]], [1., 2.], "Ensemble values and reference must be finite."),
+        )
+        for operation in (summarize_ensemble, histogram_ensemble):
+            for values, reference, message in cases:
+                with self.subTest(operation=operation.__name__, message=message):
+                    with self.assertRaises(ValueError) as caught:
+                        operation(values, reference)
+                    self.assertEqual(str(caught.exception), message)
+        for operation in (histogram_property, histogram_ensemble):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaisesRegex(ValueError, "Histogram bin count"):
+                    operation(None, None, n_bins=0)
+
+    def test_readonly_strided_numeric_inputs_match_column_results(self):
+        for dtype in (np.int32, np.uint64, np.float32, np.float64):
+            matrix = np.arange(48, dtype=dtype).reshape(6, 8)[::2, ::-2]
+            reference = np.array([4, 3, 0, 1], dtype=dtype)
+            before = matrix.copy()
+            reference_before = reference.copy()
+            matrix.flags.writeable = reference.flags.writeable = False
+            for ensemble, single in ((summarize_ensemble, summarize_property),
+                                     (histogram_ensemble, histogram_property)):
+                with self.subTest(dtype=dtype, operation=ensemble.__name__):
+                    self.assertEqual(ensemble(matrix, reference),
+                                     [single(before[:, i].astype(np.float64), float(reference[i]))
+                                      for i in range(matrix.shape[1])])
+                    np.testing.assert_array_equal(matrix, before)
+                    np.testing.assert_array_equal(reference, reference_before)
+
+
 if __name__ == "__main__":
     unittest.main()
