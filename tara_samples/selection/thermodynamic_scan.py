@@ -15,6 +15,7 @@ from time import perf_counter
 from ..execution import parallel_tasks, performance
 from .. import dataset as published
 from .._shared.replay import restore_sampler, read_multipliers
+from .._shared.thermodynamics import checked_native_values
 
 
 QUALIFICATION_PROPERTIES = ("cv", "teff", "entropy", "zero_point_energy")
@@ -177,12 +178,11 @@ def _validate_batch(ids, values, start, stop, columns):
     ids, values = np.asarray(ids), np.asarray(values)
     if ids.dtype.kind not in "iu" or not np.array_equal(ids, np.arange(start, stop, dtype=np.int64)):
         raise ValueError(f"Thermodynamic sample IDs differ from the expected range [{start}, {stop}).")
-    if values.shape != (stop - start, columns) or values.dtype.kind not in "fiu":
-        raise ValueError(f"Invalid thermodynamic feature shape or type in sample range [{start}, {stop}).")
-    with np.errstate(over="ignore"):
-        values = values.astype(np.float64, copy=False)
-    if not np.isfinite(values).all():
-        raise ValueError(f"Nonfinite thermodynamic properties in sample range [{start}, {stop}).")
+    values = checked_native_values(
+        values, (stop - start, columns),
+        invalid=f"Invalid thermodynamic feature shape or type in sample range [{start}, {stop}).",
+        nonfinite=f"Nonfinite thermodynamic properties in sample range [{start}, {stop}).",
+    )
     return ids, values
 
 

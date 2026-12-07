@@ -10,6 +10,8 @@ import math
 
 import numpy as np
 
+from tara_samples._shared.thermodynamics import checked_native_values
+
 from dataset_generation.analysis import physical_thermodynamics as physical
 from dataset_generation.analysis import duplicate_descriptors as duplicate
 
@@ -143,9 +145,10 @@ class EnsembleThermodynamicCalculator:
         if reuse:
             self._reuse_descriptors(result, descriptors)
         for calculator, factors, columns in self._prepare_calculators(energy, reuse):
-            native = np.asarray(calculator.evaluate(density, lengths), dtype=np.float64)
-            if native.shape != (lengths.size, factors.size) or not np.isfinite(native).all():
-                raise ValueError("Invalid native ensemble thermodynamic result.")
+            native = checked_native_values(
+                calculator.evaluate(density, lengths), (lengths.size, factors.size),
+                invalid="Invalid native ensemble thermodynamic result.",
+            )
             result[:, columns] = native * factors
         if not np.isfinite(result).all():
             raise ValueError("Non-finite converted ensemble thermodynamic properties.")
