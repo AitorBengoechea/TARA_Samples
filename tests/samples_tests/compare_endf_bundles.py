@@ -20,8 +20,10 @@ def _index(archive):
             type(i) is not int or i <= 0 for i in indexed):
         raise ValueError("Invalid or duplicate stochastic sample IDs.")
     sequential = 'reference' in manifest
+    report_layout = sequential and manifest['reference']['file'] == 'samples/sample_0.endf'
+    prefix = 'samples/' if report_layout else ''
     for index, record in enumerate(samples, start=1):
-        expected_file = (f"sample_{index}.endf" if sequential
+        expected_file = (f"{prefix}sample_{index}.endf" if sequential
                          else f"sample_{record['sample_id']:06d}.endf")
         if (record['role'] != 'stochastic' or record['backend'] != 'njoy' or
                 record['writer'] != 'native' or record['file'] != expected_file or
@@ -34,11 +36,14 @@ def _index(archive):
         reference = manifest['reference']
         if (list(indexed) != sorted(indexed) or ace.get('export_index') != 1 or
                 reference['sample_id'] != 0 or reference['export_index'] != 0 or
-                reference['file'] != 'sample_0.endf' or reference['role'] != 'reference' or
+                reference['file'] != prefix + 'sample_0.endf' or reference['role'] != 'reference' or
                 reference['backend'] != 'njoy' or reference['writer'] != 'native'):
             raise ValueError("Invalid native NJOY reference or export order.")
         indexed = {0: reference, **indexed}
-    if set(names) != {'manifest.json', *(record['file'] for record in indexed.values())}:
+    expected = {'manifest.json', *(record['file'] for record in indexed.values())}
+    if report_layout:
+        expected.add('report.html')
+    if set(names) != expected:
         raise ValueError("Unexpected or missing ZIP members.")
     return manifest, indexed
 
@@ -61,7 +66,11 @@ def compare(first, second):
         provenance = sorted(k for k in pa.keys() | pb.keys()
                             if k not in pa or k not in pb or pa[k] != pb[k])
         common = sorted(sa.keys() & sb.keys())
-        records = [i for i in common if sa[i] != sb[i]]
+        # Layout-only paths and the human-readable report are not scientific differences.
+        def scientific_record(record):
+            return {**record, 'file': Path(record['file']).name}
+
+        records = [i for i in common if scientific_record(sa[i]) != scientific_record(sb[i])]
         different = []
         for i in common:
             if _digest(a, sa[i]['file']) != _digest(b, sb[i]['file']):

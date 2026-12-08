@@ -47,7 +47,7 @@ The launcher automatically opens a dedicated application window using a supporte
 
 The local interface supports graphite and uses the same sample availability checks as the export CLI. It displays completed computational progress and an automatic Thermal Scattering Summary. Download the validated ZIP when the calculation succeeds. Click **Close application** when idle to stop the server and close the dedicated window; ordinary fallback tabs must be closed manually.
 
-Each successful ENDF export includes the unperturbed reference (`sample_0.endf`) and the requested N stochastic samples (`sample_1.endf` through `sample_N.endf`). The ZIP manifest maps these sequential filenames to their original dataset sample IDs.
+Each successful ENDF export includes the unperturbed reference (`samples/sample_0.endf`) and the requested N stochastic samples (`samples/sample_1.endf` through `samples/sample_N.endf`). Extract the ZIP and open `report.html` for the offline scientific evaluation report. The root `manifest.json` maps these sequential paths to their original dataset sample IDs and records reproducibility information.
 
 No GitHub authentication is needed for local execution. The public GitHub Pages interface is a simulation, not a remote computation service.
 

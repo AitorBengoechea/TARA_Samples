@@ -23,6 +23,12 @@ export function formatArchiveSize(bytes) {
   return index === 0 ? `${bytes} bytes` : `${value.toFixed(2)} ${units[index]}`;
 }
 
+// The GUI saves a descriptive copy; the local server retains its stable internal filename.
+export function archiveFilename(input) {
+  const request = validateRequest(input);
+  return `${request.material}_${request.temperature_k}K_${request.count}_samples.zip`;
+}
+
 // Presentation only: a summary is supplied after all scientific checks pass.
 export function thermalScatteringRows(data) {
   return [
@@ -31,12 +37,13 @@ export function thermalScatteringRows(data) {
     ...(data.material_state === 'liquid'
       ? [['Encoded temperature(s)', `${data.encoded_temperatures_k.join(', ')} K`]] : []),
     ['Stochastic samples', data.sample_count],
+    ...(data.reference_included ? [['Reference evaluation', 'Included']] : []),
     ['Reference library', data.reference_library],
     ['Processing engine', data.engine.toUpperCase()],
     ['TARA version', data.tara_version],
     null,
     ['ENDF structure and temperature', 'Passed'],
-    ['NJOY ACE conversion', 'Passed'],
+    ['NJOY ACE conversion', data.ace_export_index === 1 ? 'Passed (sample 1)' : 'Passed'],
     null,
     ['ZIP size', formatArchiveSize(data.archive_bytes)],
   ];

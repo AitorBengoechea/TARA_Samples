@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {STAGES, createSimulationBackend, validateRequest, thermalScatteringRows, formatArchiveSize} from '../../docs/request-backend.mjs';
+import {STAGES, createSimulationBackend, validateRequest, thermalScatteringRows, formatArchiveSize, archiveFilename} from '../../docs/request-backend.mjs';
 
 const input = {material: 'graphite', temperature_k: 293.6, count: 10};
 
@@ -101,16 +101,16 @@ test('only the local adapter sends an authenticated shutdown request', async () 
 
 const resultSummary = {
   material: 'graphite', material_state: 'solid', temperature_k: 293.6,
-  encoded_temperatures_k: [293.6], sample_count: 2, reference_library: 'JEFF-4.0',
+  encoded_temperatures_k: [293.6], sample_count: 2, reference_included: true, ace_export_index: 1, reference_library: 'JEFF-4.0',
   engine: 'njoy', tara_version: '1.1.10', archive_bytes: 1044377,
 };
 
 test('solid summary matches the requested row order without encoded temperatures', () => {
   assert.deepEqual(thermalScatteringRows(resultSummary), [
     ['Material', 'graphite'], ['Requested temperature', '293.6 K'],
-    ['Stochastic samples', 2], ['Reference library', 'JEFF-4.0'],
+    ['Stochastic samples', 2], ['Reference evaluation', 'Included'], ['Reference library', 'JEFF-4.0'],
     ['Processing engine', 'NJOY'], ['TARA version', '1.1.10'], null,
-    ['ENDF structure and temperature', 'Passed'], ['NJOY ACE conversion', 'Passed'],
+    ['ENDF structure and temperature', 'Passed'], ['NJOY ACE conversion', 'Passed (sample 1)'],
     null, ['ZIP size', '1.04 MB'],
   ]);
 });
@@ -130,4 +130,10 @@ test('ZIP sizes use readable decimal units', () => {
       [1044377, '1.04 MB'], [2500000000, '2.50 GB']]) {
     assert.equal(formatArchiveSize(bytes), expected);
   }
+});
+
+test('download filename reflects the validated scientific request', () => {
+  assert.equal(archiveFilename(input), 'graphite_293.6K_10_samples.zip');
+  assert.equal(archiveFilename({...input, temperature_k: 600, count: 1}), 'graphite_600K_1_samples.zip');
+  assert.throws(() => archiveFilename({...input, material: '../graphite'}));
 });

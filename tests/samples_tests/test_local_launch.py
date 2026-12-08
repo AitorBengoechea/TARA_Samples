@@ -42,8 +42,9 @@ class LocalLaunchTests(unittest.TestCase):
                     **request, "samples": [{"sample_id": 9, "encoded_temperature_k": 293.6},
                                             {"sample_id": 12, "encoded_temperature_k": 293.6}],
                     "reference_library": "JEFF-4.0", "engine": "njoy",
+                    "reference": {"sample_id": 0, "encoded_temperature_k": 293.6},
                     "runtime": {"tara_version": "1.1.10"}, "dataset_id": "fixture-id",
-                    "ace_validation": {"sample_id": 9},
+                    "ace_validation": {"sample_id": 9, "export_index": 1},
                 }))
 
         self.requests = launch.LocalRequests(self.root, runner)
@@ -144,7 +145,8 @@ class LocalLaunchTests(unittest.TestCase):
         self.assertEqual(status["summary"], {
             "material": "graphite", "material_state": "solid", "temperature_k": 293.6,
             "encoded_temperatures_k": [293.6],
-            "sample_count": 2, "reference_library": "JEFF-4.0", "engine": "njoy",
+            "sample_count": 2, "reference_included": True, "ace_export_index": 1,
+            "reference_library": "JEFF-4.0", "engine": "njoy",
             "tara_version": "1.1.10", "dataset_id": "fixture-id", "ace_sample_id": 9,
             "archive_bytes": (self.root / identifier / "endf-samples.zip").stat().st_size,
         })

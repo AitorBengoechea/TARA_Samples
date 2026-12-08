@@ -59,7 +59,7 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
             pipeline._validate_temperature(legacy, float("nan"))
 
     def test_ncrystal_archive_preserves_native_reference_and_writer_provenance(self):
-        metadata = {"nuclear_data_library": "fixture", "n_samples": 100}
+        metadata = {"nuclear_data_library": "fixture", "n_samples": 100, "state": "solid"}
         data = SimpleNamespace(get_node=lambda path: object())
 
         def fake_export(_parameters, _reference, _spectra, ids, temp, work, writer, _mode):
@@ -94,12 +94,12 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                     njoy_exec="fake", backend="ncrystal", sample_writer="one_pass", n_jobs=1)
             with ZipFile(output) as archive:
                 manifest = json.loads(archive.read("manifest.json"))
-                self.assertEqual(archive.namelist(), ["sample_0.endf", "sample_1.endf", "sample_2.endf", "manifest.json"])
+                self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "samples/sample_0.endf", "samples/sample_1.endf", "samples/sample_2.endf"])
                 self.assertEqual(manifest["reference"]["writer"], "native")
                 self.assertEqual(manifest["reference"]["role"], "reference")
                 for index, record in enumerate([manifest["reference"], *manifest["samples"]]):
                     self.assertEqual(record["export_index"], index)
-                    self.assertEqual(record["file"], f"sample_{index}.endf")
+                    self.assertEqual(record["file"], f"samples/sample_{index}.endf")
                     self.assertEqual(archive.read(record["file"]), f"fixture-{record['sample_id']}".encode())
                 self.assertTrue(all(record["writer"] == "one_pass" for record in manifest["samples"]))
                 self.assertTrue(manifest["ncrystal"]["complete"])
@@ -182,14 +182,14 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 manifest = json.loads(archive.read("manifest.json"))
                 sample_ids = [entry["sample_id"] for entry in manifest["samples"]]
                 self.assertEqual(sample_ids, pipeline._select_ids(10, 100000, 42))
-                self.assertEqual(archive.namelist(), [f"sample_{i}.endf" for i in range(11)] + ["manifest.json"])
+                self.assertEqual(archive.namelist(), ["report.html", "manifest.json"] + [f"samples/sample_{i}.endf" for i in range(11)])
                 reference = manifest["reference"]
-                self.assertEqual(reference, {"sample_id": 0, "export_index": 0, "file": "sample_0.endf",
+                self.assertEqual(reference, {"sample_id": 0, "export_index": 0, "file": "samples/sample_0.endf",
                                              "backend": "njoy", "writer": "native", "role": "reference",
                                              "encoded_temperature_k": 293.6})
                 for index, item in enumerate([reference, *manifest["samples"]]):
                     self.assertEqual(item["export_index"], index)
-                    self.assertEqual(item["file"], f"sample_{index}.endf")
+                    self.assertEqual(item["file"], f"samples/sample_{index}.endf")
                     self.assertEqual(archive.read(item["file"]), f"test tape {item['sample_id']}".encode())
                 self.assertEqual(manifest["ace_validation"]["export_index"], 1)
                 self.assertEqual(manifest["ace_validation"]["sample_id"], sample_ids[0])

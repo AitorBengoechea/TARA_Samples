@@ -173,18 +173,25 @@ def thermal_scattering_summary(archive):
     with ZipFile(archive) as source:
         manifest = json.loads(source.read("manifest.json"))
     samples = manifest["samples"]
-    catalogue = json.loads((ROOT / "materials/manifest.json").read_text(encoding="utf-8"))
-    entry = next(item for item in catalogue["materials"]
-                 if item["material_id"] == manifest["material"])
-    state = entry["material_state"]
+    reference = manifest.get("reference")
+    records = [reference, *samples] if reference is not None else samples
+    state = manifest.get("material_state")
+    if state is None:
+        # Older archives did not record material state.
+        catalogue = json.loads((ROOT / "materials/manifest.json").read_text(encoding="utf-8"))
+        entry = next(item for item in catalogue["materials"]
+                     if item["material_id"] == manifest["material"])
+        state = entry["material_state"]
     if state not in {"solid", "liquid"}:
         raise ValueError(f"Unsupported material state for summary: {state}")
     return {
         "material": manifest["material"],
         "material_state": state,
         "temperature_k": manifest["temperature_k"],
-        "encoded_temperatures_k": sorted({sample["encoded_temperature_k"] for sample in samples}),
+        "encoded_temperatures_k": sorted({sample["encoded_temperature_k"] for sample in records}),
         "sample_count": len(samples),
+        "reference_included": reference is not None,
+        "ace_export_index": manifest["ace_validation"].get("export_index"),
         "reference_library": manifest["reference_library"],
         "engine": manifest["engine"],
         "tara_version": manifest["runtime"]["tara_version"],

@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from . import ncrystal_mf7
+from . import ncrystal_mf7, report
 from .._shared.format_records import LEAPR_CARD_FIELDS
 from ..dataset import (
     ROOT, _sha256, _validate_temperature, _read_json, _ids_in_range,
@@ -324,6 +324,11 @@ def _runtime_provenance(njoy_exec):
     return runtime
 
 
+def _export_filename(index):
+    """Relative path of a sequentially numbered ENDF archive member."""
+    return f"samples/sample_{index}.endf"
+
+
 def _publish_zip(output, archive, files, manifest, *, reference=None):
     """Write a staged archive and publish it without replacing an existing ZIP."""
     records = [manifest["reference"], *manifest["samples"]]
@@ -333,15 +338,20 @@ def _publish_zip(output, archive, files, manifest, *, reference=None):
     if reference is not None and reference != files[0][0]:
         raise ValueError("Reference path does not match the validated ENDF file.")
     for index, record in enumerate(records):
-        if (record["export_index"] != index or record["file"] != f"sample_{index}.endf"
+        if (record["export_index"] != index or record["file"] != _export_filename(index)
                 or record["role"] != ("reference" if index == 0 else "stochastic")
                 or record["encoded_temperature_k"] != files[record["sample_id"]][1]):
             raise ValueError("Invalid sequential ENDF publication mapping.")
+    ace = manifest["ace_validation"]
+    if ace["sample_id"] != ids[1] or ace["export_index"] != 1:
+        raise ValueError("ACE validation does not match the first stochastic evaluation.")
+    html_report = report.render_report(manifest)
     with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
+        bundle.writestr("report.html", html_report, compresslevel=9)
+        bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
         for record in records:
             path, _ = files[record["sample_id"]]
             bundle.write(path, arcname=record["file"])
-        bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
     output.hardlink_to(archive)
 
 
@@ -361,6 +371,8 @@ def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature
     """Construct the common local and hosted provenance manifest."""
     manifest = {
         "material": material,
+        "material_state": metadata["state"],
+        "dataset_sample_count": metadata["n_samples"],
         "dataset_id": dataset_id,
         "dataset_sha256": dataset_sha256,
         "reference_library": metadata["nuclear_data_library"],
@@ -371,11 +383,11 @@ def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature
         "engine": backend,
         "runtime": runtime,
         "selection_seed": seed,
-        "reference": {"sample_id": 0, "export_index": 0, "file": "sample_0.endf",
+        "reference": {"sample_id": 0, "export_index": 0, "file": _export_filename(0),
                       "backend": backend, "writer": "native", "role": "reference",
                       "encoded_temperature_k": files[0][1]},
         "samples": [
-            {"sample_id": sample_id, "export_index": index, "file": f"sample_{index}.endf",
+            {"sample_id": sample_id, "export_index": index, "file": _export_filename(index),
              "backend": backend, "writer": sample_writer, "role": "stochastic",
              "encoded_temperature_k": files[sample_id][1]}
             for index, sample_id in enumerate(sample_ids, start=1)

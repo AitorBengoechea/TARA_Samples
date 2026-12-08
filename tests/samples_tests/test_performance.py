@@ -123,7 +123,7 @@ class BundleComparisonTests(unittest.TestCase):
             for i, (path, _) in files.items():
                 path.write_bytes(str(i).encode())
             manifest = pipeline._bundle_manifest('graphite', 'fixture', 'digest',
-                {'nuclear_data_library': 'fixture'}, 293.6, 'njoy', 'native', {}, 42,
+                {'nuclear_data_library': 'fixture', 'state': 'solid', 'n_samples': 100}, 293.6, 'njoy', 'native', {}, 42,
                 [2, 18], files, 'ace', 'base')
             pipeline._publish_zip(a, root / 'stage-a.zip', files, manifest)
             pipeline._publish_zip(b, root / 'stage-b.zip', files, manifest)

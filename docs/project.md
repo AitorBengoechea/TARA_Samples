@@ -221,9 +221,11 @@ Use a new ZIP filename and adjust the base file path to your own evaluation.
 The local application and export CLI use [ensemble-based statistical selection](statistical-selection.md).
 The seed reproduces calibration and clustering for the same dataset and runtime.
 Each successful ENDF export contains N+1 tapes for N requested stochastic samples:
-`sample_0.endf` is the unperturbed reference (dataset sample ID 0), followed by
-`sample_1.endf` through `sample_N.endf` in ascending selected dataset-ID order,
-without zero padding or subdirectories. The `manifest.json` preserves the
+`samples/sample_0.endf` is the unperturbed reference (dataset sample ID 0), followed by
+`samples/sample_1.endf` through `samples/sample_N.endf` in ascending selected dataset-ID order,
+without zero padding. Extract the ZIP and open the root `report.html` in a browser
+for a self-contained, printable scientific report, including actual selection and verification scope.
+The root `manifest.json` preserves the
 original `sample_id`, the sequential `export_index` and `file` for the separate
 reference record and each stochastic sample, plus policy provenance and the
 selection-plan checksum. All tapes pass backend-specific file and temperature
@@ -324,8 +326,9 @@ This checks native NJOY sample IDs, order, manifest provenance (including the
 ACE digest), encoded temperatures and SHA-256 of the decompressed ENDF
 members, including the reference for sequentially numbered archives. Legacy
 NJOY archives remain comparable to one another; a legacy archive without the
-reference is not an exact match to the new format. ZIP compression and
-timestamps do not enter the comparison.
+reference is not an exact match to the new format. The previous root-level sequential layout
+is also readable. ZIP compression, timestamps, report HTML and the `samples/` path prefix
+do not enter the scientific comparison. Missing provenance fields are still reported as differences.
 Exit 0 means exact agreement, 1 means differences, and 2 means invalid input.
 A difference requires investigation; it is not by itself proof of a numerical
 physics discrepancy. The comparison does not replace native validation.

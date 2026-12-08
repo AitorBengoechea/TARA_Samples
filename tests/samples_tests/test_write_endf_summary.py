@@ -26,7 +26,7 @@ class EndfSummaryTests(unittest.TestCase):
                 "njoy_sha256": "d" * 64,
             },
             "selection_seed": 42,
-            "reference": {"sample_id": 0, "export_index": 0, "file": "sample_0.endf",
+            "reference": {"sample_id": 0, "export_index": 0, "file": "samples/sample_0.endf",
                           "encoded_temperature_k": 600.0},
             "samples": [
                 {"sample_id": sample_id, "encoded_temperature_k": 600.0}
@@ -55,8 +55,8 @@ class EndfSummaryTests(unittest.TestCase):
             "| Reference library | JEFF-4.0 |",
             "| Processing engine | NJOY |",
             "| NJOY ACE conversion (sample 1; dataset sample ID 5) | ✅ Passed |",
-            "| Reference ENDF | sample&#95;0.endf |",
-            "4 ENDF files + provenance manifest",
+            "| Reference ENDF | samples/sample&#95;0.endf |",
+            "4 ENDF files + report and provenance manifest",
             "Development data",
             "<details>", "</details>",
             "Selection seed: 42", "Dataset sample IDs: 5, 23, 91",

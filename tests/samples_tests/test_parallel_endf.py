@@ -388,7 +388,7 @@ class ParallelExportTests(unittest.TestCase):
         base.touch()
         plan = {"sample_ids": ids, "temperature_k": 293.6, "material": "graphite",
                 "dataset_id": "fixture", "dataset_sha256": "digest", "selection_seed": 42}
-        record = {"runtime": {}, "metadata": {"nuclear_data_library": "JEFF-4.0"}}
+        record = {"runtime": {}, "metadata": {"nuclear_data_library": "JEFF-4.0", "state": "solid", "n_samples": 100}}
         (work / "generation.json").write_text("{}", encoding="utf-8")
         updates = []
         with (patch.object(hosted_endf, "_read_generation", return_value=(record, raw)),

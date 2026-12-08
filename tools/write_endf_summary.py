@@ -30,6 +30,8 @@ def render_summary(manifest, catalogue, artifact_url, logo_url):
     entry = next(item for item in catalogue["materials"] if item["material_id"] == material)
     samples = manifest["samples"]
     reference = manifest.get("reference")
+    includes_report = reference is not None and reference["file"] == "samples/sample_0.endf"
+    contents = "report and provenance manifest" if includes_report else "provenance manifest"
     runtime = manifest["runtime"]
     ace = manifest["ace_validation"]
     records = [reference, *samples] if reference is not None else samples
@@ -52,7 +54,7 @@ def render_summary(manifest, catalogue, artifact_url, logo_url):
         f'<img src="{html.escape(logo_url, quote=True)}" alt="TARA_Samples" width="360">',
         "", "## ✅ Your ENDF files are ready", "",
         f'### [⬇ Download ENDF samples]({artifact_url})', "",
-        f"**endf-samples.zip** · {len(records)} ENDF files + provenance manifest · 7-day retention",
+        f"**endf-samples.zip** · {len(records)} ENDF files + {contents} · 7-day retention",
         "", "> **Development data.** The graphite ensemble is provided for testing, not as an official qualified dataset.",
         "", "### Request and dataset", "", "| Parameter | Value |", "| --- | --- |",
     ]
@@ -61,8 +63,8 @@ def render_summary(manifest, catalogue, artifact_url, logo_url):
         "", "### Validation results", "",
         "| Check | Result |", "| --- | --- |",
         "| Distinct stochastic sample IDs | ✅ Passed |",
-        "| ENDF MF 7 / MT 4 structure (all samples) | ✅ Passed |",
-        "| Encoded temperature (all samples) | ✅ Passed |",
+        "| ENDF MF 7 / MT 4 structure (all evaluations) | ✅ Passed |",
+        "| Encoded temperature (all evaluations) | ✅ Passed |",
         f'| NJOY ACE conversion ({ace_sample}) | ✅ Passed |',
         "| ZIP artifact publication | ✅ Passed |", "",
         "<details>", "<summary>Scientific and software provenance</summary>", "",
@@ -76,7 +78,8 @@ def render_summary(manifest, catalogue, artifact_url, logo_url):
         f'- NJOY SHA-256: {_text(runtime["njoy_sha256"])}',
         f'- ACE SHA-256: {_text(ace["ace_sha256"])}',
         f'- Base neutron ENDF SHA-256: {_text(ace["base_endf_sha256"])}',
-        "", "See `manifest.json` in the ZIP for the complete provenance.",
+        "", ("Open `report.html` after extracting the ZIP for the evaluation report; see `manifest.json` for the complete provenance."
+             if includes_report else "See `manifest.json` in the ZIP for the complete provenance."),
         "", "</details>", "",
         "---", "Powered by TARA · APRENDE · ASNR · Horizon Europe", "",
     ])

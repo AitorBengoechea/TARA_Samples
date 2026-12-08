@@ -358,6 +358,15 @@ class HostedEndfTests(unittest.TestCase):
             hosted.publish(self.plan, self.work, receipt, output)
         self.assertFalse(output.exists())
 
+    def test_changed_report_metadata_prevents_publication(self):
+        self.generate_fixture()
+        receipt, _ = self.receipt()
+        receipt["manifest"]["dataset_sample_count"] = 999
+        output = self.root / "not-published.zip"
+        with self.assertRaisesRegex(ValueError, "dataset report metadata"):
+            hosted.publish(self.plan, self.work, receipt, output)
+        self.assertFalse(output.exists())
+
     def test_changed_generation_record_prevents_publication(self):
         self.generate_fixture()
         receipt, _ = self.receipt()
@@ -378,7 +387,7 @@ class HostedEndfTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             hosted.publish(self.plan, self.work, receipt, output)
         reference.write_bytes(original)
-        receipt["manifest"]["reference"]["file"] = "sample_1.endf"
+        receipt["manifest"]["reference"]["file"] = "samples/sample_1.endf"
         with self.assertRaisesRegex(ValueError, "sequential ENDF filenames"):
             hosted.publish(self.plan, self.work, receipt, output)
         reference.unlink()
@@ -447,11 +456,11 @@ class HostedEndfTests(unittest.TestCase):
         with ZipFile(output) as archive:
             manifest = json.loads(archive.read("manifest.json"))
             self.assertEqual([item["sample_id"] for item in manifest["samples"]], self.plan["sample_ids"])
-            self.assertEqual(archive.namelist(), [f"sample_{i}.endf" for i in range(5)] + ["manifest.json"])
+            self.assertEqual(archive.namelist(), ["report.html", "manifest.json"] + [f"samples/sample_{i}.endf" for i in range(5)])
             self.assertEqual(manifest["reference"]["sample_id"], 0)
             self.assertEqual(manifest["reference"]["export_index"], 0)
             self.assertEqual(manifest["reference"]["role"], "reference")
             for index, item in enumerate([manifest["reference"], *manifest["samples"]]):
-                self.assertEqual(item["file"], f"sample_{index}.endf")
+                self.assertEqual(item["file"], f"samples/sample_{index}.endf")
                 self.assertEqual(item["export_index"], index)
                 self.assertEqual(archive.read(item["file"]), f"fixture-{item['sample_id']}".encode())
