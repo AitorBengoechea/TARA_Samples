@@ -12,7 +12,7 @@ PUBLIC_MATERIALS_ROOT = DATASET_ROOT / "materials"
 MATERIALS_ROOT = DATASET_ROOT / "generated_materials"
 
 # None = all material folders; use a material name or a list/tuple of names.
-# All selected materials must use the same reference library (set in material.toml).
+# All selected materials must use the same reference library (set in <material_id>.toml).
 SELECTED_MATERIALS = None
 
 

@@ -39,8 +39,9 @@ dataset_generation/
   common/               # shared identifiers
 docs/generator-architecture.md
 source_materials/
+  material.toml           # commented example, not a production input
   graphite/
-    material.toml
+    graphite.toml
     tsl_graphite.leapr
     tsl_graphite.ncmat
 generated_materials/
@@ -65,7 +66,7 @@ callers must use the corresponding responsibility-based implementation paths.
 The CLI, configuration files and HDF5 schema are unchanged.
 
 Move original LEAPR/NCMAT files from `materials/<material>/` to
-`source_materials/<material>/` and add a `material.toml`. Do not move or delete existing HDF5 files.
+`source_materials/<material>/` and add `<material>.toml`. Do not move or delete existing HDF5 files.
 Production creates `generated_materials/` after successful preflight.
 `--check-inputs` is read-only. `--manifest-only` creates an empty catalogue if
 the generator output directory does not yet exist. Both write paths reject
@@ -83,9 +84,16 @@ Use Python 3.11 or newer with NumPy and PyTables for catalogue-only use.
 Native generation uses a qualified Python 3.13+ TARA, NJOY and NCrystal
 environment. Place authorized local source evaluations and material settings
 under the ignored `source_materials/` tree. Each material lives at
-`source_materials/<material>/`, with one `material.toml` alongside one LEAPR
-and/or one NCMAT input. The reference library is selected in the TOML file,
-independently of the directory name and input format.
+`source_materials/<material>/`, with one `<material>.toml` alongside one LEAPR
+and/or one NCMAT input. Copy the [commented configuration template](../source_materials/material.toml)
+into the material directory and complete the required reference fields. The
+root template is never a production input. Only the root template is published;
+actual material configurations and source evaluations remain local. Existing
+per-material `material.toml` files remain supported; rename them to
+`<material>.toml` without changing their contents. Having both names in the
+same directory is an error (except when the identifier itself is `material`).
+The reference library is selected in the TOML file, independently of the
+directory name and input format.
 
 ```toml
 [material]

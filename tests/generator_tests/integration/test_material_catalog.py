@@ -184,7 +184,8 @@ scientific_justification = "fixture rationale"
                          {identifier: "JEFF-4.0" for identifier in identifiers})
 
     @unittest.skipUnless(
-        (Path(__file__).resolve().parents[3] / "source_materials/graphite/material.toml").is_file(),
+        any((Path(__file__).resolve().parents[3] / "source_materials/graphite" / name).is_file()
+            for name in ("graphite.toml", "material.toml")),
         "Local graphite material fixture is not installed",
     )
     def test_local_graphite_configuration(self):

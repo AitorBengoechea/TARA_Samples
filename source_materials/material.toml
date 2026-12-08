@@ -1,0 +1,112 @@
+# TARA_Samples — Material configuration template
+#
+# Copy this file to source_materials/<material>/<material>.toml and
+# complete the material identification before using it. The material name
+# comes from the directory name, not from an option in this file.
+# This template is documentation, not a configured production input.
+# Uncomment only the settings appropriate to the actual material and evidence.
+# Omitted sampling options inherit the defaults in sampling_parameters.py.
+# TOML uses true/false (lowercase); omit optional values rather than using None.
+
+[material]
+# Required: physical state, atomic species, and actual reference library/release.
+# material_state = "solid"                  # "solid" or "liquid"; production: solids only
+# atom_label = "C"                          # Example only; use the actual species
+# nuclear_data_library = "JEFF-4.0"         # Example only; use the actual source library
+
+# Select the source of the reference VDOS: "leapr" or "ncmat".
+# Required when both formats are present. Omit for automatic selection when
+# exactly one format is present.
+# reference_format = "ncmat"
+
+# Solid LEAPR reference block selector, in K. Use the actual source label
+# if the LEAPR input has distinct temperature-dependent blocks, including
+# when LEAPR is an auxiliary reconstruction source. Not a sampling temperature.
+# reference_temperature_k = 293.6
+
+# Liquid-only fields (production of liquid datasets is not yet supported).
+# Solids use a fixed VDOS and must omit temperature_k.
+# temperature_k = 293.6                     # Positive finite liquid sampling temperature (K)
+# secondary_label = "H"                     # Actual secondary species label, if applicable
+
+[material.source_libraries]
+# Attribute each available input to its actual library/release. The reference
+# must match nuclear_data_library; every non-reference input must be declared,
+# even if it belongs to the same library. Omit entries for absent input formats.
+# ncmat = "JEFF-4.0"
+# leapr = "ENDF/B-VIII"
+
+[sampling]
+# Optional material-specific scientific overrides. All eight supported keys
+# are documented below. Example values are illustrative, not recommendations.
+
+# Total stochastic CANDIDATES for this material, shared by all cases.
+# The reference is separate. Duplicate rejection may reduce retained count.
+# Positive integer; each selected case needs at least one candidate.
+# n_samples = 1_000_000
+
+# Maximum requested energy shift in meV (symmetric +/- bound).
+# Use a finite nonnegative value; 0 disables energy shifts.
+# max_energy_shift_mev = 5.0
+
+# Maximum requested amplitude variation in percent (symmetric +/- bound).
+# Use a finite nonnegative value; 0 disables amplitude variation.
+# At least one of the energy/amplitude limits must be strictly positive.
+# These input bounds are not guaranteed pointwise limits on final spectra,
+# because deformation, transitions and normalization affect the result.
+# max_amplitude_shift_pct = 5.0
+
+# Energy-domain definition:
+#   "automatic": significant valleys detected by TARA.
+#   "manual": explicitly selected intervals (e.g. known physical modes).
+# grid_partition_method = "automatic"
+
+# Manual intervals in eV, NOT meV. Enable only with
+# grid_partition_method = "manual". Intervals must be nonempty, ordered,
+# nonoverlapping, nonnegative, and within the reference support. Gaps are allowed.
+# Example below is illustrative; it is not a graphite recommendation.
+# manual_energy_ranges = [[0.0, 0.025], [0.045, 0.080]]
+
+# Automatic valley prominence threshold, percent of maximum reference density.
+# Valid range: >0 and <=100. Smaller values generally detect more domains.
+# Not a percentage of the energy range or an uncertainty bound.
+# Manual partitioning does not use this threshold, but its value is validated.
+# automatic_partition_prominence_pct = 1.0
+
+# Partition strategy (P = number of automatically detected domains):
+#   "systematic": full P and all coarser Top-K partitions, K=2,...,P-1;
+#                 separate cases; independent-domain allocation uses a 50/50
+#                 equal/variable-proportional hybrid; other correlations equal.
+#   "fixed": full original partition for every sample.
+#   "deterministic": native Top-K sweep within each origin case; excludes
+#                    full P when P>2.
+#   "random": randomly selects K=2,...,P per block; coverage is not guaranteed.
+# P<=2 uses the original partition. With manual ranges, TARA keeps the given
+# intervals; prefer "fixed" to avoid redundant topology blocks.
+# domain_splitting_strategy = "systematic"
+
+# Acoustic origin anchoring:
+#   true         : keep the zero-energy origin fixed during energy shifts.
+#   false        : allow low-energy deformation without the additional anchor.
+#   [true,false] : generate separate cases for both choices; same total count.
+# Arrays must contain distinct booleans. Output spectra still start at zero.
+# freeze_origin = true
+# freeze_origin = [true, false]             # Alternative; do not activate both
+
+[sampling_provenance]
+# Optional free-text provenance. Only supply these fields when at least one
+# sampling override is active. Explain why the selected settings are appropriate,
+# and cite actual supporting evidence. No controlled vocabulary is enforced.
+# basis = "experimental_information"
+# scientific_justification = "Cite the actual measurements, calculations, uncertainty analysis or expert assessment and explain the selected bounds and domains."
+
+# Other settings remain GLOBAL in sampling_parameters.py, not TOML overrides:
+# - Sampling method: latin_hypercube / monte_carlo.
+# - Domain correlation: independent / random_group (one multiplier shared by all domains).
+# - Energy/amplitude coupling: independent / coupled.
+# - Operators: amplitude fast / precise; spatial diffeomorphic / crossfade.
+# - Reference normalization, random seed, batching, memory and storage settings,
+#   and legacy compatibility flags.
+# Do not add these keys to [sampling]. Consult the generator guide and
+# sampling_parameters.py before changing global scientific settings.
+# The default exploration bounds are NOT measured physical uncertainties.
