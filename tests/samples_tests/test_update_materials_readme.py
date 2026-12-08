@@ -57,22 +57,22 @@ class UpdateMaterialsReadmeTests(unittest.TestCase):
             MATERIALS_TEMPLATE, [solid, overridden, liquid]
         )
         self.assertIn(
-            "| [Graphite](../materials/graphite.h5) | 100,000 | JEFF-4.0 | "
-            "[Default](#default-sampling) |",
+            "| [Graphite](graphite.md) | JEFF-4.0 | "
+            "[Default exploration (graphite-based)](#sampling-basis) | [HDF5](../materials/graphite.h5) |",
             rendered,
         )
-        self.assertIn("| [Aluminium](../materials/aluminium.h5) | 100,000 | JEFF-4.0 | Graphite |", rendered)
-        self.assertIn("| [Water](../materials/water.h5) | 350.5 | 200 | ENDF/B-VIII.0 | Water |", rendered)
+        self.assertIn("| [Aluminium](aluminium.md) | JEFF-4.0 | [Graphite](#sampling-basis) | [HDF5](../materials/aluminium.h5) |", rendered)
+        self.assertIn("| [Water](water.md) | 350.5 | ENDF/B-VIII.0 | [Water](#sampling-basis) | [HDF5](../materials/water.h5) |", rendered)
         self.assertNotIn("293.6", rendered)
         self.assertIn("*Explanation of default sampling for solids.*", rendered)
 
     def test_legacy_fixture_and_empty_liquids(self):
         rendered = update_materials_readme.render_readme(MATERIALS_TEMPLATE, [GRAPHITE])
-        self.assertIn("| [Graphite](../materials/graphite.h5) | 100,000 | JEFF-4.0 | Unrecorded |", rendered)
+        self.assertIn("| [Graphite](graphite.md) | JEFF-4.0 | [Unrecorded](#sampling-basis) | [HDF5](../materials/graphite.h5) |", rendered)
         self.assertIn("No liquid datasets are currently listed.", rendered)
         self.assertTrue(rendered.endswith("Keep this paragraph.\n"))
 
-    def test_check_reports_stale_catalogue_and_regeneration_preserves_line_endings(self):
+    def test_check_reports_stale_catalogue_and_full_regeneration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             script = root / "tools" / "update_materials_readme.py"
@@ -91,12 +91,13 @@ class UpdateMaterialsReadmeTests(unittest.TestCase):
 
             check = subprocess.run([*command, "--check"], capture_output=True, text=True)
             self.assertEqual(check.returncode, 1)
-            self.assertIn("Material catalogue tables are stale", check.stderr)
+            self.assertIn("Material catalogue is stale", check.stderr)
             self.assertEqual(catalogue.read_bytes(), original)
             subprocess.run(command, check=True)
             subprocess.run([*command, "--check"], check=True)
             self.assertIn(
-                b"| [Graphite](../materials/graphite.h5) | 100,000 | JEFF-4.0 | Unrecorded |\r\n",
+                b"| [Graphite](graphite.md) | JEFF-4.0 | [Unrecorded](#sampling-basis) | [HDF5](../materials/graphite.h5) |\n",
                 catalogue.read_bytes(),
             )
+            self.assertNotIn(b"Keep this paragraph", catalogue.read_bytes())
             self.assertEqual(readme.read_text(encoding="utf-8"), "# TARA_Samples\n")
