@@ -36,7 +36,7 @@ python tools/build_public_site.py output/public-site
 python -m http.server 8000 --bind 127.0.0.1 --directory output/public-site
 ```
 
-Open <http://localhost:8000/>. Choose a new output directory for each build. The builder publishes only the preview HTML, its request adapter and the two original logo assets.
+Open <http://localhost:8000/>. Choose a new output directory for each build. The builder publishes only the preview HTML, its request adapter and the three original logo assets.
 
 To enable deployment, a repository administrator selects **Settings → Pages → Build and deployment → Source → GitHub Actions**. The **Publish public interface** workflow builds the site on relevant pull requests and publishes only from `main`. Enable Pages before merging; if necessary, manually run the publishing workflow from `main` after merging. Restrict the `github-pages` deployment environment to `main`. The deployment reports the actual site URL. Forks can enable their own Pages site independently. The README link points to the upstream project's site.
 
@@ -52,6 +52,7 @@ user’s computer. No GitHub credentials are required.
 | `submit({material, temperature_k, count})` | `{id}` identifying the request |
 | `getStatus(id)` | Request identity, input snapshot, `mode`, `state`, `stage`, `progress_percent`, `phase`, `error`, `download_available` |
 | `getDownload(id)` | Authorized download URL when available; otherwise `null` |
+| `getReport(id)` | Authorized report HTML and manifest blob from the validated ZIP; otherwise `null` |
 
 States are `queued`, `running`, `succeeded` and `failed`. Stage identifiers,
 in order, are `validate_request`, `filter_dataset`, `generate_endf`,
@@ -195,7 +196,20 @@ available through that launcher's API. Completed validated ZIPs remain under
 `output/local-requests/<request-id>/endf-samples.zip`; the browser can also save
 a copy. Generated intermediate files are cleaned up. The browser loads the
 ZIP as a blob for download. The saved ZIP is also directly accessible on disk.
-The Thermal Scattering Summary appears automatically after a successful validated export, using its manifest; the complete provenance remains in the ZIP. The interface is a prototype under development. Click **Close application** when idle to stop the local server and close its dedicated application window. Normal browser tabs opened as a fallback or manually must be closed manually. Other browser sessions are not affected. The button does not cancel active calculations. Press Ctrl+C in the terminal if needed; any active calculation is allowed to finish.
+The interface displays elapsed time measured by the browser and the progress
+reported by the execution backend; no completion-time estimate is calculated.
+After successful publication, **Download evaluation ZIP** saves the validated
+archive, and **Open scientific report** opens its existing `report.html` in a
+new browser tab without extracting the ZIP. The browser view provides a download
+link to the archived manifest while the local interface remains open. Allow
+pop-ups if needed, or extract the ZIP and open `report.html` directly.
+The interface is a prototype under development. Click **Close application**
+when idle to stop the local server and close its dedicated application window.
+Report tabs in its disposable browser session may close with that window.
+Normal browser tabs opened as a fallback or manually must be closed manually.
+Other browser sessions are not affected. The button does not cancel active
+calculations. Press Ctrl+C in the terminal if needed; active work is allowed
+to finish.
 No external network access or GitHub authentication is needed for execution
 once the required local inputs and dependencies are installed. The public
 Pages website remains in simulation mode.

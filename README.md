@@ -43,9 +43,9 @@ python -m tara_samples.local.launch --base-endf ../TARA/tests/fixtures/n_6-C-012
 
 Replace the example base ENDF path with your own file. The launcher automatically uses the managed scientific environment, regardless of your default Python (3.11 or newer). To verify the runtime and inputs without opening the interface, add `--check` to the launch command.
 
-The launcher automatically opens a dedicated application window using a supported browser, or falls back to a normal browser tab. Select the material, enter the temperature in kelvin and choose the number of stochastic samples. Click **Generate ENDF samples**.
+The launcher automatically opens a dedicated application window using a supported browser, or falls back to a normal browser tab. Select the material, enter the temperature in kelvin and choose the number of stochastic samples. Click **Generate ENDF evaluations**.
 
-The local interface supports graphite and uses the same sample availability checks as the export CLI. It displays completed computational progress and an automatic Thermal Scattering Summary. Download the validated ZIP when the calculation succeeds. Click **Close application** when idle to stop the server and close the dedicated window; ordinary fallback tabs must be closed manually.
+The local interface supports graphite and uses the same sample availability checks as the export CLI. It displays actual stage progress and elapsed time. After successful publication, click **Download evaluation ZIP** to save the validated archive or **Open scientific report** to view its report directly in a new browser tab. Click **Close application** when idle to stop the server and close the dedicated window; ordinary fallback tabs must be closed manually.
 
 Each successful ENDF export includes the unperturbed reference (`samples/sample_0.endf`) and the requested N stochastic samples (`samples/sample_1.endf` through `samples/sample_N.endf`). Extract the ZIP and open `report.html` for the offline scientific evaluation report. The root `manifest.json` maps these sequential paths to their original dataset sample IDs and records reproducibility information.
 

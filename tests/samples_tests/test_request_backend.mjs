@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {STAGES, createSimulationBackend, validateRequest, thermalScatteringRows, formatArchiveSize, archiveFilename} from '../../docs/request-backend.mjs';
+import {STAGES, createSimulationBackend, validateRequest, thermalScatteringRows, formatArchiveSize, archiveFilename, stageState, formatElapsed, reportViewHTML} from '../../docs/request-backend.mjs';
 
 const input = {material: 'graphite', temperature_k: 293.6, count: 10};
 
@@ -30,6 +30,7 @@ test('simulation exposes ordered stages, separate progress and ACE phase', async
       state: stage === null ? 'succeeded' : 'running', stage,
       progress_percent: progress, phase, error: null, download_available: false});
     assert.equal(await backend.getDownload(id), null);
+    assert.equal(await backend.getReport(id), null);
   }
 });
 
@@ -136,4 +137,46 @@ test('download filename reflects the validated scientific request', () => {
   assert.equal(archiveFilename(input), 'graphite_293.6K_10_samples.zip');
   assert.equal(archiveFilename({...input, temperature_k: 600, count: 1}), 'graphite_600K_1_samples.zip');
   assert.throws(() => archiveFilename({...input, material: '../graphite'}));
+});
+
+
+test('stage view shows only measured running progress and a distinct ACE phase', () => {
+  const status = {state:'running', stage:'generate_endf', progress_percent:64, phase:'file_validation'};
+  assert.deepEqual(stageState(status, 1), {state:'done', progress:null, ace:false, combined:false});
+  assert.deepEqual(stageState(status, 2), {state:'active', progress:64, ace:false, combined:true});
+  assert.deepEqual(stageState(status, 3), {state:'pending', progress:null, ace:false, combined:false});
+  assert.deepEqual(stageState({...status, progress_percent:null}, 2), {state:'active', progress:null, ace:false, combined:true});
+  const ace = {...status,stage:'validate_endf',phase:'ace',progress_percent:100};
+  assert.deepEqual(stageState(ace, 3), {state:'active', progress:null, ace:true, combined:false});
+  assert.equal(stageState({...ace,state:'failed'}, 3).state, 'failed');
+  assert.equal(stageState({...ace,state:'failed'}, 4).state, 'pending');
+  assert.ok(STAGES.every((_,i) => stageState({state:'succeeded'},i).state === 'done'));
+  assert.ok(STAGES.every((_,i) => stageState(null,i).state === 'pending'));
+  assert.equal(formatElapsed(3661.9), '01:01:01');
+});
+
+test('local report adapter gates both archived members and authenticates requests', async () => {
+  const {createLocalBackend} = await import('../../docs/request-backend.mjs');
+  let done = false;
+  const paths = [];
+  const backend = createLocalBackend('test-token', {fetcher: async (path,options) => {
+    assert.equal(options.headers['X-TARA-Session'], 'test-token');
+    paths.push(path);
+    if (path.endsWith('/report')) return {ok:true,text:async () => '<h1>Report</h1>'};
+    if (path.endsWith('/manifest')) return {ok:true,blob:async () => 'manifest-bytes'};
+    return {ok:true,json:async () => ({state:done?'succeeded':'running',download_available:done})};
+  }});
+  assert.equal(await backend.getReport('test'),null);
+  assert.deepEqual(paths,['/api/requests/test']);
+  done = true;
+  assert.deepEqual(await backend.getReport('test'),{html:'<h1>Report</h1>',manifest:'manifest-bytes'});
+  assert.deepEqual(paths.slice(1),['/api/requests/test','/api/requests/test/report','/api/requests/test/manifest']);
+});
+
+test('report browser view adapts only the relative manifest link', () => {
+  const html = '<h1>Report</h1><a href="manifest.json">Manifest</a><a href="https://example.org">Project</a>';
+  assert.equal(reportViewHTML(html,'blob:http://127.0.0.1/manifest'),
+    html.replace('href="manifest.json"','href="blob:http://127.0.0.1/manifest" download="manifest.json"'));
+  assert.throws(() => reportViewHTML(html,'https://evil.example'));
+  assert.throws(() => reportViewHTML(html,'blob:bad"onclick="evil'));
 });

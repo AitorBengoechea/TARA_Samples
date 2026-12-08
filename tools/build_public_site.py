@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-LOGOS = ("logo_mod.png", "logo_2.jpg")
+LOGOS = ("logo_mod.png", "logo_2.jpg", "aprende_logo.png")
 
 
 def build_site(destination):

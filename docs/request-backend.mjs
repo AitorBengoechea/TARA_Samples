@@ -49,6 +49,33 @@ export function thermalScatteringRows(data) {
   ];
 }
 
+// Derive the view from the actual backend status, never from a guessed duration.
+export function stageState(status, index) {
+  const current = status?.state === 'succeeded' ? STAGES.length : STAGES.indexOf(status?.stage);
+  const state = index < current ? 'done' : index === current && status?.state === 'running'
+    ? 'active' : index === current && status?.state === 'failed' ? 'failed' : 'pending';
+  const progress = state === 'active' && (index === 2 || index === 3) && status.phase !== 'ace'
+    && Number.isFinite(status.progress_percent) && status.progress_percent >= 0 && status.progress_percent <= 100
+    ? status.progress_percent : null;
+  return {state, progress, ace: state === 'active' && status.phase === 'ace',
+    combined: index === 2 && state === 'active' && status.phase === 'file_validation'};
+}
+
+export function formatElapsed(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  return [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+    .map(value => String(value).padStart(2, '0')).join(':');
+}
+
+// A blob document cannot resolve a sibling ZIP member. Only adapt that link
+// for the browser view; the report bytes in the archive remain untouched.
+export function reportViewHTML(html, manifestURL) {
+  if (!manifestURL.startsWith('blob:') || /["<>\s]/.test(manifestURL)) {
+    throw new Error('Invalid manifest object URL.');
+  }
+  return html.replace('href="manifest.json"', `href="${manifestURL}" download="manifest.json"`);
+}
+
 // These durations are illustrative, not performance estimates.
 const DURATIONS = [900, 900, 2200, 3100, 900];
 
@@ -93,6 +120,10 @@ export function createSimulationBackend({now = () => performance.now()} = {}) {
       lookup(id);
       return null;
     },
+    async getReport(id) {
+      lookup(id);
+      return null;
+    },
   };
 }
 
@@ -128,6 +159,14 @@ export function createLocalBackend(token, {fetcher = globalThis.fetch.bind(globa
       const status = await this.getStatus(id);
       if (status.state !== 'succeeded' || !status.download_available) return null;
       return makeDownloadURL(await (await send(`${requestPath(id)}/download`)).blob());
+    },
+    async getReport(id) {
+      const status = await this.getStatus(id);
+      if (status.state !== 'succeeded' || !status.download_available) return null;
+      const [report, manifest] = await Promise.all([
+        send(`${requestPath(id)}/report`), send(`${requestPath(id)}/manifest`),
+      ]);
+      return {html: await report.text(), manifest: await manifest.blob()};
     },
   };
 }
