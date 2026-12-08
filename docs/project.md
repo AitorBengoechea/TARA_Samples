@@ -81,24 +81,35 @@ Ordinary dataset generation and utilization do not require Node.js.
 ## Local installation
 
 The automated installer currently targets Linux and Windows Subsystem for Linux
-(WSL). Install Python 3.13 (including `venv` and `ensurepip`), Git, CMake, GCC,
-G++, GFortran and Make using your system's package manager. On Debian/Ubuntu,
-where Python 3.13 is already available, the compiler tools can be installed with:
+(WSL). The setup command and graphical application launcher can use Python
+3.11 or newer. The scientific runtime requires an installed Python 3.13 or newer
+(3.13 recommended), including `venv` and `ensurepip`. It need not be the
+default `python` command. Install Git, CMake, GCC, G++, GFortran and Make
+using your system's package manager. On Debian/Ubuntu, where a compatible
+scientific Python is already available, the compiler tools can be installed with:
 
 ```bash
 sudo apt install git cmake build-essential gfortran
 ```
 
-Python 3.13 and its venv support must be obtained separately if they are not
-available in your distribution. Depending on the platform and package wheels,
-additional development libraries may be needed. The setup script itself does
+A compatible scientific Python and its venv support must be obtained separately
+if they are not available in your distribution. Depending on the platform and
+package wheels, additional development libraries may be needed. The setup script itself does
 not use administrator privileges or change system packages.
 
-From the repository root, run once (using Python 3.13):
+From the repository root, run once with your existing Python (3.11 or newer):
 
 ```bash
 python -m tara_samples.local.setup_local
 ```
+
+Setup prefers the invoking interpreter if it supports the scientific runtime;
+otherwise it looks on `PATH` for `python3.13`, newer versioned Python 3
+executables, then `python3` and `python`. It checks the actual interpreter version
+and availability of `venv` and `ensurepip` before creating the runtime. If the
+compatible interpreter is not on `PATH`, run the same setup command using its
+full executable path. Setup does not install Python itself or change the default
+Python interpreter. An existing compatible managed runtime is reused.
 
 The setup downloads and installs the TARA source revision specified by
 `.github/workflows/generate-endf.yml` and its declared scientific dependencies in
@@ -147,10 +158,11 @@ The launcher automatically uses the managed Python interpreter and built NJOY
 when available. No activation is needed. If you prefer your own compatible
 TARA installation, activate it and use `--active-env` (and `--njoy /path/to/njoy`
 if needed). Without a managed installation, the launcher uses the current
-Python environment. The automated installation is not yet qualified on native
+Python environment. These two alternatives require Python 3.13 or newer. The automated installation is not yet qualified on native
 Windows or macOS; existing compatible environments can still use the launcher.
 
-The launcher checks Python (3.13 or newer for the hosted reference revision),
+After selecting the scientific runtime, the launcher checks its Python version
+(3.13 or newer for the hosted reference revision),
 NumPy, PyTables, the installed TARA distribution and the specific APIs required
 by the NJOY export, the NJOY executable, the readable graphite HDF5 file and the
 base neutron ENDF file before opening the browser. To check the environment
@@ -189,6 +201,9 @@ once the required local inputs and dependencies are installed. The public
 Pages website remains in simulation mode.
 
 ### Command-line export
+
+Direct scientific Python usage and the export CLI require a compatible
+scientific environment using Python 3.13 or newer.
 
 The local interface and CLI both validate the requested count against the
 available candidates and report a shortage if too few samples qualify. For

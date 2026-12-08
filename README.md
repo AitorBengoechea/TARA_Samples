@@ -16,7 +16,7 @@ Expert dataset generation has a separate [generator guide](docs/generator.md).
 
 ### 1. Prepare the inputs and runtime
 
-The automated installation currently supports Linux and Windows Subsystem for Linux (WSL). Install Python 3.13 or newer with `venv` support, Git, CMake and the required compiler tools. See the [installation prerequisites](docs/project.md#local-installation).
+The automated installation currently supports Linux and Windows Subsystem for Linux (WSL). Use Python 3.11 or newer to set up and launch the graphical application. Install Python 3.13 or newer with `venv` support for the isolated scientific runtime; it does not need to be your default Python. Git, CMake and the required compiler tools are also needed for installation. See the [installation prerequisites](docs/project.md#local-installation).
 
 Clone the repository and enter its root directory:
 
@@ -33,7 +33,7 @@ Install the isolated scientific runtime once:
 python -m tara_samples.local.setup_local
 ```
 
-This creates `.tara-local/`, installs the pinned TARA revision (1.1.10 for the current prototype), and builds NJOY 2016.78. No manual virtual environment activation is required. Internet access is required for installation, not for subsequent local calculations once all inputs are available.
+Setup automatically selects a compatible installed scientific Python. This creates `.tara-local/`, installs the pinned TARA revision (1.1.10 for the current prototype), and builds NJOY 2016.78. No manual virtual environment activation is required. Direct scientific Python usage and command-line export still require Python 3.13 or newer. Internet access is required for installation, not for subsequent local calculations once all inputs are available.
 
 ### 2. Launch the application
 
@@ -41,7 +41,7 @@ This creates `.tara-local/`, installs the pinned TARA revision (1.1.10 for the c
 python -m tara_samples.local.launch --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
 ```
 
-Replace the example base ENDF path with your own file. To verify the runtime and inputs without opening the interface, add `--check` to the launch command.
+Replace the example base ENDF path with your own file. The launcher automatically uses the managed scientific environment, regardless of your default Python (3.11 or newer). To verify the runtime and inputs without opening the interface, add `--check` to the launch command.
 
 The launcher automatically opens a dedicated application window using a supported browser, or falls back to a normal browser tab. Select the material, enter the temperature in kelvin and choose the number of stochastic samples. Click **Generate ENDF samples**.
 
