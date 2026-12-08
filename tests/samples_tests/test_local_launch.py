@@ -10,7 +10,7 @@ from http.client import HTTPConnection
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from tara_samples.local import launch
@@ -431,19 +431,101 @@ class EnvironmentCheckTests(unittest.TestCase):
         server.assert_not_called()
 
     def test_owned_window_closes_after_server_stops(self):
-        with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env", "--n-jobs", "1"]),
+        # A browser can request the actual page synchronously during launch.
+        # Before the correction that request would time out before serve_forever.
+        requests = Mock()
+        window = Mock()
+        order = []
+        requests.join.side_effect = lambda: order.append("requests joined")
+        window.close.side_effect = lambda: order.append("window closed")
+        with launch.LocalServer(0, requests) as server:
+            def open_window(url):
+                self.assertEqual(url, server.origin + "/")
+                connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                try:
+                    connection.request("GET", "/")
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertIn(server.token.encode(), response.read())
+                    connection.request("POST", "/api/close", headers={"X-TARA-Session": server.token})
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    response.read()
+                finally:
+                    connection.close()
+                return window
+
+            with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env", "--n-jobs", "1"]),
+                  patch.object(launch, "check_environment", return_value=[]),
+                  patch.object(launch, "LocalServer", return_value=server),
+                  patch.object(launch, "LocalRequests", return_value=requests),
+                  patch.object(launch.application_window, "open_application_window", side_effect=open_window) as start,
+                  patch.object(launch, "open_browser") as fallback,
+                  redirect_stdout(StringIO())):
+                launch.main()
+            start.assert_called_once_with(server.origin + "/")
+        self.assertEqual(order, ["requests joined", "window closed"])
+        requests.begin_close.assert_called_once()
+        fallback.assert_not_called()
+
+    def test_fallback_browser_can_access_live_server(self):
+        requests = Mock()
+        with launch.LocalServer(0, requests) as server:
+            def fallback(url):
+                self.assertEqual(url, server.origin + "/")
+                connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                try:
+                    connection.request("GET", "/")
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    response.read()
+                    connection.request("POST", "/api/close", headers={"X-TARA-Session": server.token})
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    response.read()
+                finally:
+                    connection.close()
+                return True
+
+            with (patch.object(launch.application_window, "open_application_window", return_value=None),
+                  patch.object(launch, "open_browser", side_effect=fallback) as browser,
+                  redirect_stdout(StringIO()) as log):
+                launch._serve_with_browser(server, server.origin + "/")
+            browser.assert_called_once_with(server.origin + "/")
+        self.assertIn("normal browser tab", log.getvalue())
+        requests.join.assert_called_once()
+
+    def test_interrupted_browser_start_stops_server_and_joins_requests(self):
+        requests = Mock()
+        with launch.LocalServer(0, requests) as server:
+            with (patch.object(launch.application_window, "open_application_window", side_effect=KeyboardInterrupt),
+                  self.assertRaises(KeyboardInterrupt)):
+                launch._serve_with_browser(server, server.origin + "/")
+            self.assertFalse(any(thread.name == "tara-http-server" for thread in threading.enumerate()))
+        requests.join.assert_called_once()
+
+    def test_server_failure_prevents_browser_launch(self):
+        requests = Mock()
+        with launch.LocalServer(0, requests) as server:
+            with (patch.object(server, "serve_forever", side_effect=OSError("server failure")),
+                  patch.object(launch.application_window, "open_application_window") as start,
+                  self.assertRaisesRegex(OSError, "server failure")):
+                launch._serve_with_browser(server, server.origin + "/")
+        start.assert_not_called()
+        requests.join.assert_called_once()
+
+    def test_no_browser_retains_direct_server_mode(self):
+        with (patch.object(launch.sys, "argv", ["launch.py", "--no-browser", "--base-endf", str(self.base), "--active-env", "--n-jobs", "1"]),
               patch.object(launch, "check_environment", return_value=[]),
               patch.object(launch, "LocalServer") as server,
               patch.object(launch, "LocalRequests") as requests,
               patch.object(launch.application_window, "open_application_window") as window,
               patch.object(launch, "open_browser") as fallback,
               redirect_stdout(StringIO())):
-            server.return_value.__enter__.return_value.origin = "http://127.0.0.1:37249"
             launch.main()
-        window.assert_called_once_with("http://127.0.0.1:37249/")
         server.return_value.__enter__.return_value.serve_forever.assert_called_once()
         requests.return_value.join.assert_called_once()
-        window.return_value.close.assert_called_once()
+        window.assert_not_called()
         fallback.assert_not_called()
 
     def test_failed_preflight_prevents_browser_and_server(self):

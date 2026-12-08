@@ -300,10 +300,15 @@ class LocalServer(ThreadingHTTPServer):
 
     def __init__(self, port, requests):
         self.requests = requests
+        self.serving = threading.Event()
         self.token = secrets.token_hex(32)
         super().__init__(("127.0.0.1", port), LocalHandler)
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.host}"
+
+    def service_actions(self):
+        """Signal that serve_forever has entered its request loop."""
+        self.serving.set()
 
 
 class LocalHandler(BaseHTTPRequestHandler):
@@ -453,6 +458,50 @@ def open_browser(url):
         return False
 
 
+def _serve_with_browser(server, url):
+    """Serve before starting the browser; retain the main thread as window owner."""
+    finished = threading.Event()
+    errors = []
+    window = None
+
+    def serve():
+        try:
+            server.serve_forever()
+        except Exception as error:
+            errors.append(error)
+        finally:
+            finished.set()
+            # Also wake startup if the server failed before entering its loop.
+            server.serving.set()
+
+    worker = threading.Thread(target=serve, name="tara-http-server")
+    worker.start()
+    try:
+        if not server.serving.wait(timeout=5):
+            raise RuntimeError("Local HTTP server did not enter its request loop.")
+        if not finished.is_set():
+            window = application_window.open_application_window(url)
+            if window is None:
+                if open_browser(url):
+                    print("Using a normal browser tab; close it manually after shutdown.", flush=True)
+                else:
+                    print("Could not open a browser automatically. Open the URL above manually.", flush=True)
+        finished.wait()
+        if errors:
+            raise errors[0]
+    finally:
+        # Never call shutdown from the serving thread. Wait for in-flight
+        # calculations before closing only the browser process we own.
+        if not finished.is_set():
+            server.shutdown()
+        worker.join()
+        try:
+            server.requests.join()
+        finally:
+            if window is not None:
+                window.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-endf", type=Path, required=True,
@@ -519,22 +568,16 @@ def main():
         url = server.origin + "/"
         print(f"TARA_Samples local interface: {url}", flush=True)
         print("Prototype — not fully operational and under development. Use Close application when idle, or Ctrl+C; active work is allowed to finish.", flush=True)
-        window = None
         try:
-            if not args.no_browser:
-                window = application_window.open_application_window(url)
-                if window is None:
-                    if open_browser(url):
-                        print("Using a normal browser tab; close it manually after shutdown.", flush=True)
-                    else:
-                        print("Could not open a browser automatically. Open the URL above manually.", flush=True)
-            server.serve_forever()
+            if args.no_browser:
+                try:
+                    server.serve_forever()
+                finally:
+                    requests.join()
+            else:
+                _serve_with_browser(server, url)
         except KeyboardInterrupt:
             pass
-        finally:
-            requests.join()
-            if window is not None:
-                window.close()
 
 
 if __name__ == "__main__":
