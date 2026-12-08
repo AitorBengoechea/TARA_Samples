@@ -41,12 +41,15 @@ class StatisticalSelection:
         Selection method, inputs to the fitted algorithm and population counts.
     timings : dict
         Elapsed wall time in seconds for each computed stage.
+    characterization : dict or None
+        Optional compact report summary, separate from the selection policy.
     """
 
     selected_ids: tuple[int, ...]
     inlier_mask: "ndarray"
     policy: dict
     timings: dict
+    characterization: dict | None = None
 
 
 def _validate_request(count, available, seed, calibration_size):
@@ -418,7 +421,8 @@ def select_ensemble(sample_ids, features, count, *, seed=42, calibration_size=DE
     return StatisticalSelection(selected, inliers, policy, timings)
 
 
-def select_from_scan(scan, count, *, seed=42, calibration_size=DEFAULT_CALIBRATION_SIZE):
+def select_from_scan(scan, count, *, seed=42, calibration_size=DEFAULT_CALIBRATION_SIZE,
+                     characterize=False):
     """Evaluate the scan and select from its complete candidate population.
 
     Parameters
@@ -431,6 +435,8 @@ def select_from_scan(scan, count, *, seed=42, calibration_size=DEFAULT_CALIBRATI
         Selection seed.
     calibration_size : int, optional
         Maximum size of the statistical calibration subset.
+    characterize : bool, optional
+        Retain only compact report summaries; do not repeat the scan.
 
     Returns
     -------
@@ -469,8 +475,16 @@ def select_from_scan(scan, count, *, seed=42, calibration_size=DEFAULT_CALIBRATI
     }
     if "msd" in scan.calculation.properties:
         policy["mass_amu"] = scan.calculation.mass_amu
+    characterization = None
+    timings = {"scan": elapsed, **result.timings}
+    if characterize:
+        from .characterization import characterize_selection
+
+        started = perf_counter()
+        characterization = characterize_selection(scan, ids, features, result, policy)
+        timings["report_characterization"] = perf_counter() - started
     return StatisticalSelection(
-        result.selected_ids, result.inlier_mask, policy, {"scan": elapsed, **result.timings},
+        result.selected_ids, result.inlier_mask, policy, timings, characterization,
     )
 
 

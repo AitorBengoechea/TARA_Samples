@@ -76,11 +76,21 @@ class HostedEndfTests(unittest.TestCase):
         policy = {"method": "ensemble_statistical", "dataset_id": "fixture", "requested_count": 4,
                   "candidate_count": 100, "inlier_count": 80, "first_sample_id": 1,
                   "temperature_k": 293.6, "seed": 42, "properties": ("cv", "teff", "entropy")}
-        result = SimpleNamespace(selected_ids=(2, 3, 7, 90), policy=policy)
+        ids = (2, 3, 7, 90)
+        characterization = {"dataset_id": "fixture", "temperature_k": 293.6,
+                            "tara_version": "test", "thermodynamics": None,
+                            "spectra": {"selected_count": 4, "energy_ev": [0., .1, .2],
+                                        "reference_per_ev": [0., 10., 0.],
+                                        "p5_per_ev": [0., 9., 0.], "median_per_ev": [0., 10., 0.],
+                                        "p95_per_ev": [0., 11., 0.],
+                                        "previews": [{"sample_id": sample_id, "export_index": i,
+                                                      "density_per_ev": [0., 10., 0.]}
+                                                     for i, sample_id in enumerate(ids, 1)]}}
+        result = SimpleNamespace(selected_ids=ids, policy=policy, characterization=characterization)
         with (patch.object(thermodynamic_scan, "ThermodynamicScan") as scan,
               patch.object(statistical_selection, "select_from_scan", return_value=result) as select):
             plan = hosted.select("graphite", 293.6, 4, 42, statistical=True, n_jobs=2)
-        select.assert_called_once_with(scan.return_value, 4, seed=42)
+        select.assert_called_once_with(scan.return_value, 4, seed=42, characterize=True)
         self.assertEqual(scan.call_args.args[3], 100)
         self.assertEqual(scan.call_args.kwargs["n_jobs"], 2)
         return plan
@@ -152,6 +162,11 @@ class HostedEndfTests(unittest.TestCase):
             hosted.publish(self.plan, self.work, receipt, output)
         with ZipFile(output) as archive:
             manifest = json.loads(archive.read("manifest.json"))
+            html = archive.read("report.html").decode()
+            self.assertIn("03 / Vibrational spectra", html)
+            self.assertIn("sample_4 (dataset ID 90)", html)
+            self.assertIn("Physical thermodynamic characterization is unavailable", html)
+            self.assertNotIn("report_characterization", manifest)
         self.assertEqual([entry["sample_id"] for entry in manifest["samples"]], [2, 3, 7, 90])
         self.assertEqual(manifest["selection"]["policy"], self.plan["selection_policy"])
         self.assertEqual(manifest["selection"]["plan_sha256"], self.plan["selection_plan_sha256"])

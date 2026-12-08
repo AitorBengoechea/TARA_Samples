@@ -1,0 +1,246 @@
+"""Render compact, offline SVG diagnostics without scientific dependencies."""
+
+import math
+from html import escape
+
+
+_NAMES = {"cv": "Heat capacity", "teff": "Effective temperature",
+          "entropy": "Entropy", "zero_point_energy": "Zero-point energy"}
+_COLORS = ("#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd",
+           "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf")
+_POPULATIONS = ("candidates", "inliers", "selected")
+_POPULATION_COLORS = ("#7b8490", "#1f77b4", "#d17a20")
+
+
+def _number(value):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("Invalid report number.")
+    return value
+
+
+def _series(values, *, length=None, nonnegative=False, increasing=False):
+    if not isinstance(values, list) or len(values) < 2 or (length is not None and len(values) != length):
+        raise ValueError("Invalid report series length.")
+    for value in values:
+        _number(value)
+    if nonnegative and min(values) < 0:
+        raise ValueError("Negative report density or coordinate.")
+    if increasing and any(a >= b for a, b in zip(values, values[1:])):
+        raise ValueError("Non-increasing report coordinates.")
+    return values
+
+
+def _ticks(limit):
+    target = limit / 7
+    scale = 10 ** math.floor(math.log10(target))
+    step = next(factor * scale for factor in (1, 2, 2.5, 5, 10) if factor * scale >= target)
+    return [i * step for i in range(math.floor(limit / step) + 1)]
+
+
+def _points(x, y, px, py):
+    # Full native point count; rounding affects screen coordinates only.
+    return " ".join(f"{px(a):.2f},{py(b):.2f}" for a, b in zip(x, y, strict=True))
+
+
+def _polyline(points, color, width, extra=""):
+    return (f'<polyline points="{points}" fill="none" stroke="{color}" '
+            f'stroke-width="{width}" stroke-linejoin="round" stroke-linecap="round"{extra}/>')
+
+
+def _spectra_section(manifest, spectra):
+    records = manifest["samples"]
+    count = len(records)
+    if spectra["selected_count"] != count:
+        raise ValueError("Report spectra count differs from the accepted ensemble.")
+    energy = _series(spectra["energy_ev"], increasing=True, nonnegative=True)
+    grid = [x * 1000 for x in energy]
+    reference = _series(spectra["reference_per_ev"], nonnegative=True)
+    low, middle, high = [_series(spectra[name], length=len(grid), nonnegative=True)
+                         for name in ("p5_per_ev", "median_per_ev", "p95_per_ev")]
+    if len(reference) > len(grid) or any(not a <= b <= c for a, b, c in zip(low, middle, high, strict=True)):
+        raise ValueError("Invalid reference support or report quantile ordering.")
+    previews = spectra["previews"]
+    npreview = min(12, count)
+    positions = [0] if npreview == 1 else [i * (count - 1) // (npreview - 1) for i in range(npreview)]
+    if len(previews) != npreview:
+        raise ValueError("Invalid number of report spectrum previews.")
+    for position, preview in zip(positions, previews, strict=True):
+        if (preview["sample_id"] != records[position]["sample_id"]
+                or preview["export_index"] != records[position]["export_index"]):
+            raise ValueError("Report preview does not match the accepted sample mapping.")
+        _series(preview["density_per_ev"], nonnegative=True)
+        if len(preview["density_per_ev"]) > len(grid):
+            raise ValueError("Invalid report preview support.")
+    xmax = grid[-1] * 1.05
+    ymax = max(max(reference), max(high), *(max(p["density_per_ev"]) for p in previews)) / 1000 * 1.05
+    if not (math.isfinite(xmax) and math.isfinite(ymax) and xmax > 0 and ymax > 0):
+        raise ValueError("Invalid report spectrum axis limits.")
+    left, right, top, bottom = 104, 750, 64, 356
+    px = lambda x: left + (right-left) * x / xmax
+    py = lambda y: bottom - (bottom-top) * y / ymax
+
+    def density_points(values):
+        return _points(grid[:len(values)], [value / 1000 for value in values], px, py)
+
+    lines = ['<svg viewBox="0 0 780 430" role="img" aria-label="Reference and selected ensemble phonon spectra" xmlns="http://www.w3.org/2000/svg">',
+             '<rect width="780" height="430" fill="white"/>',
+             '<g font-family="DejaVu Sans,sans-serif" font-size="13" fill="black">',
+             f'<text x="427" y="42" font-size="24" text-anchor="middle">{escape(str(manifest["material"]).capitalize())} — vibrational spectra</text>']
+    for tick in _ticks(xmax):
+        pos = px(tick)
+        lines += [f'<path d="M{pos:.2f} {bottom} v5" stroke="black"/>',
+                  f'<text x="{pos:.2f}" y="377" text-anchor="middle">{tick:g}</text>']
+    for tick in _ticks(ymax):
+        pos = py(tick)
+        lines += [f'<path d="M{left} {pos:.2f} h-5" stroke="black"/>',
+                  f'<text x="94" y="{pos+4:.2f}" text-anchor="end">{tick:g}</text>']
+    lines.append(f'<rect x="{left}" y="{top}" width="{right-left}" height="{bottom-top}" fill="none" stroke="black"/>')
+    polygon = density_points(high) + " " + _points(grid[::-1], [value / 1000 for value in low[::-1]], px, py)
+    lines += ['<g id="band-layer">', f'<polygon points="{polygon}" fill="#1f77b4" fill-opacity=".19"/>',
+              _polyline(density_points(middle), "#1f77b4", 1.4), '</g>',
+              '<g id="curves-layer" style="display:none">']
+    options = []
+    for i, preview in enumerate(previews):
+        index, sample_id = preview["export_index"], preview["sample_id"]
+        lines.append(_polyline(density_points(preview["density_per_ev"]), _COLORS[i % len(_COLORS)],
+                               1, f' opacity=".8" data-curve="{index}"'))
+        options.append(f'<option value="{index}">sample_{index} (dataset ID {sample_id})</option>')
+    lines += ['</g>', _polyline(density_points(reference), "black", 2),
+              '<rect x="626" y="72" width="116" height="28" rx="3" fill="white" stroke="#ccc"/>',
+              '<path d="M635 86 h26" stroke="black" stroke-width="2"/><text x="669" y="90">Reference</text>',
+              '<text x="427" y="411" font-size="17" text-anchor="middle">Energy [meV]</text>',
+              '<text transform="translate(24 210) rotate(-90)" font-size="17" text-anchor="middle">Phonon spectrum [1/meV]</text></g></svg>']
+    return ('<section class="section science" aria-labelledby="spectra"><h2 id="spectra">03 / Vibrational spectra</h2>'
+            '<p>Compare the unperturbed reference with the variability of the requested ensemble.</p>'
+            '<div class="toolbar" role="group" aria-label="Spectrum display">'
+            '<button type="button" class="active" data-mode="band" aria-pressed="true">Variability</button>'
+            '<button type="button" data-mode="curves" aria-pressed="false">Overlay</button>'
+            '<button type="button" data-mode="single" aria-pressed="false">Individual spectrum</button>'
+            '<button type="button" data-mode="reference" aria-pressed="false">Reference</button>'
+            '<label id="sample-picker" hidden>Preview sample <select id="sample-select">' + ''.join(options) + '</select></label></div>'
+            '<div class="figure">' + ''.join(lines) + '</div>'
+            f'<p id="spectrum-caption" class="figure-caption" data-count="{count}" data-previews="{npreview}">'
+            f'Black: reference. Blue: median and pointwise P5–P95 of all {count:,} selected spectra.</p>'
+            f'<p class="checknote">Percentiles use all selected spectra; density outside each physical support is zero for this statistic. '
+            f'The {npreview} individual previews are evenly spaced in export-index order, not a second statistical selection. '
+            'Complete spectrum data are not embedded. Original sample IDs in <code>manifest.json</code> permit exact subsequent reconstruction with the matching dataset and TARA.</p></section>')
+
+
+def _histogram(column, counts):
+    edges = _series(column["edges"], increasing=True)
+    reference = _number(column["reference"])
+    if not edges[0] <= reference <= edges[-1]:
+        raise ValueError("Reference falls outside common histogram edges.")
+    fractions = []
+    for name in _POPULATIONS:
+        population = column["counts"][name]
+        if (len(population) != len(edges) - 1 or any(type(n) is not int or n < 0 for n in population)
+                or sum(population) != counts[name] or counts[name] <= 0):
+            raise ValueError("Report histogram counts differ from the accepted population.")
+        fractions.append([n / counts[name] for n in population])
+    label = _NAMES[column["name"]]
+    unit = escape(str(column["unit"]))
+    lo, hi = edges[0], edges[-1]
+    left, right, top, bottom = 57, 327, 15, 154
+    ymax = max(max(row) for row in fractions) * 1.13
+    px = lambda x: left + (right-left)*(x-lo)/(hi-lo)
+    py = lambda y: bottom - (bottom-top)*y/ymax
+    x_ticks = [lo+(hi-lo)*i/4 for i in range(5)]
+    precision = next((p for p in range(4, 17) if len({f'{v:.{p}g}' for v in x_ticks}) == len(x_ticks)), 16)
+    svg = [f'<div class="property-chart"><h3>{label}</h3>',
+           f'<svg viewBox="0 0 340 198" role="img" aria-label="{label}: fraction per bin by population" xmlns="http://www.w3.org/2000/svg">',
+           '<g font-family="DejaVu Sans,sans-serif" font-size="9.5" fill="black">',
+           f'<rect x="{left}" y="{top}" width="{right-left}" height="{bottom-top}" fill="white" stroke="black"/>']
+    for i, value in enumerate(x_ticks):
+        x = px(value)
+        # Avoid label collisions for extremely narrow distributions.
+        label_value = f'{value:.{precision}g}'
+        if precision > 7 and i not in (0, 4):
+            label_value = ""
+        svg += [f'<path d="M{x:.2f} {bottom} v4" stroke="black"/>',
+                f'<text x="{x:.2f}" y="171" text-anchor="middle">{label_value}</text>']
+    for i in range(4):
+        value = ymax*i/3
+        y = py(value)
+        svg += [f'<path d="M{left} {y:.2f} h-4" stroke="black"/>',
+                f'<text x="51" y="{y+3:.2f}" text-anchor="end">{value:.3g}</text>']
+    for fraction, color in zip(fractions, _POPULATION_COLORS, strict=True):
+        coords = [(edges[0], 0)]
+        for a, b, value in zip(edges[:-1], edges[1:], fraction, strict=True):
+            coords.extend(((a, value), (b, value)))
+        coords.append((edges[-1], 0))
+        x, y = zip(*coords)
+        svg.append(_polyline(_points(x, y, px, py), color, 1.6))
+    ref = px(reference)
+    svg += [f'<path d="M{ref:.2f} {top} V{bottom}" stroke="black" stroke-width="1.3" stroke-dasharray="4 3"/>',
+            f'<text x="192" y="190" text-anchor="middle">{label} [{unit}]</text>',
+            '<text transform="translate(13 86) rotate(-90)" text-anchor="middle">Fraction per bin</text></g></svg></div>']
+    return ''.join(svg)
+
+
+def _thermodynamics_section(manifest, thermo):
+    title = ('<section class="section science" aria-labelledby="thermo"><h2 id="thermo">04 / Thermodynamic properties at '
+             f'{_number(manifest["temperature_k"]):g} K</h2>')
+    if thermo is None:
+        return title + ('<p>Physical thermodynamic characterization is unavailable for this input or runtime. '
+                        'Native selection was performed, but its physical-unit conversion is not qualified for these conditions.</p></section>')
+    policy = manifest["selection"]["policy"]
+    counts = {"candidates": policy["candidate_count"], "inliers": policy["inlier_count"], "selected": len(manifest["samples"])}
+    if any(thermo[key] != value for key, value in (("candidate_count", counts["candidates"]),
+            ("inlier_count", counts["inliers"]), ("selected_count", counts["selected"]))):
+        raise ValueError("Report thermodynamic population counts differ from the selection policy.")
+    if [column["name"] for column in thermo["properties"]] != policy["properties"]:
+        raise ValueError("Report thermodynamic property order differs from selection.")
+    figures, rows = [], []
+    for column in thermo["properties"]:
+        figures.append(_histogram(column, counts))
+        ref, mean, std, p5, p95 = [_number(column[key]) for key in ("reference", "mean", "std", "p5", "p95")]
+        if std < 0 or p5 > p95:
+            raise ValueError("Invalid report thermodynamic summary.")
+        rows.append(f'<tr><td>{_NAMES[column["name"]]}<span class="units">{escape(str(column["unit"]))}</span></td>'
+                    f'<td>{ref:.6g}</td><td>{mean:.6g}</td><td>{std:.6g}</td><td>{p5:.6g} – {p95:.6g}</td></tr>')
+    legend = ''.join(f'<span><i style="background:{color}"></i>{label.capitalize()}</span>'
+                     for label, color in zip(_POPULATIONS, _POPULATION_COLORS, strict=True))
+    return (title + '<p>Compare the complete candidate population, statistical inliers and the selected ensemble. The reference is evaluated separately.</p>'
+            '<div class="legend">' + legend + '<span><i class="ref-line"></i>Reference</span></div>'
+            '<div class="property-grid">' + ''.join(figures) + '</div>'
+            '<div class="table-scroll"><table class="numerical"><thead><tr><th>Property</th><th>Reference</th><th>Selected mean</th>'
+            '<th>Std. dev.</th><th>P5–P95</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
+            '<p class="checknote">Harmonic fixed-VDOS model; molar quantities refer to a mole of sampled atoms. '
+            'Zero-point energy is temperature independent. Histograms use common bin edges and fractions within each population. '
+            'Selected standard deviations use the population convention. The selected representatives do not necessarily preserve the probability weights of candidates or inliers. '
+            'These exploratory distributions are not physical uncertainty intervals.</p></section>')
+
+
+def render_sections(manifest, characterization):
+    if (manifest.get("selection") is None or characterization["dataset_id"] != manifest["dataset_id"]
+            or characterization["temperature_k"] != manifest["temperature_k"]
+            or characterization["tara_version"] != manifest["runtime"].get("tara_version")):
+        raise ValueError("Report characterization does not match the accepted evaluation.")
+    return (_spectra_section(manifest, characterization["spectra"])
+            + _thermodynamics_section(manifest, characterization["thermodynamics"]))
+
+
+SCRIPT = '''<script>
+(()=>{
+const buttons=[...document.querySelectorAll('[data-mode]')];
+const band=document.getElementById('band-layer'),curves=document.getElementById('curves-layer');
+const picker=document.getElementById('sample-picker'),select=document.getElementById('sample-select');
+const caption=document.getElementById('spectrum-caption');
+let current='band';
+function show(mode){
+  current=mode;
+  for(const button of buttons){const active=button.dataset.mode===mode;button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}
+  band.style.display=mode==='band'?'':'none';
+  curves.style.display=(mode==='curves'||mode==='single')?'':'none';
+  picker.hidden=mode!=='single';
+  for(const line of curves.querySelectorAll('[data-curve]'))line.style.display=mode==='single'&&line.dataset.curve!==select.value?'none':'';
+  caption.textContent={band:'Black: reference. Blue: median and pointwise P5–P95 of all '+Number(caption.dataset.count).toLocaleString('en-US')+' selected spectra.',
+    curves:'Black: reference. Coloured lines: '+caption.dataset.previews+' selected spectrum previews.',
+    single:'Black: reference. Coloured line: '+select.options[select.selectedIndex].text+'.',
+    reference:'Unperturbed reference spectrum.'}[mode];
+}
+for(const button of buttons)button.addEventListener('click',()=>show(button.dataset.mode));
+select.addEventListener('change',()=>show(current));show('band');
+})();
+</script>'''

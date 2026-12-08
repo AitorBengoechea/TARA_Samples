@@ -10,6 +10,8 @@
 h1{font-size:clamp(23px,3.8vw,32px);line-height:1.16;letter-spacing:-.025em;font-weight:650;margin:0 0 16px;color:var(--navy);max-width:760px;text-wrap:balance}h2{font-size:17px;font-weight:650;line-height:1.3;color:var(--navy);margin:0 0 10px}p{margin:0 0 9px}a{color:#185875;text-decoration-thickness:1px;text-underline-offset:3px}a:hover{color:#0a3449}a:focus-visible,button:focus-visible{outline:2px solid #197a81;outline-offset:3px}code{font: .9em ui-monospace,SFMono-Regular,Consolas,monospace;color:#2d4857;overflow-wrap:anywhere} .notice{border-left:3px solid #a87b36;padding:8px 12px;background:#faf7f0;color:#665331;font-size:12px;line-height:1.4;margin:0 0 19px}.section{border-top:1px solid var(--rule);padding:18px 0 15px;break-inside:avoid} .facts{display:grid;grid-template-columns:1fr 1fr;gap:12px 25px;margin:0}.facts>div{min-width:0}dt{font-size:11px;text-transform:uppercase;letter-spacing:.055em;font-weight:650;color:var(--muted);margin:0 0 2px}dd{margin:0;font-size:15px;font-weight:550;overflow-wrap:anywhere} .wide{grid-column:1/-1}.detail{font-size:13px;color:var(--muted);font-weight:400}.selection{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:12px}.selection .number{font-size:23px;line-height:1.15;letter-spacing:-.02em;color:var(--navy);font-weight:620;font-variant-numeric:tabular-nums}.selection .label{font-size:12px;color:var(--muted)}table{width:100%;border-collapse:collapse;font-size:13px;text-align:left}th,td{border-bottom:1px solid var(--rule);padding:7px 0;vertical-align:top}thead th{font-size:11px;letter-spacing:.045em;text-transform:uppercase;color:var(--muted);font-weight:650}td:last-child,th:last-child{text-align:right}td:first-child,th:first-child{padding-right:12px}tbody tr:last-child td{border-bottom:0}.passed{color:#22654e;font-weight:650;white-space:nowrap} .checknote{font-size:12px;color:var(--muted);margin:9px 0 0}.software{display:grid;grid-template-columns:140px 1fr;gap:7px 15px;margin:0;font-size:13px}.software dt{font-size:13px;letter-spacing:normal;text-transform:none;color:var(--ink);font-weight:600}.software dd{font-size:13px;font-weight:400;color:var(--muted)}.manifest{font-size:12px;color:var(--muted);margin-top:13px}.logos{display:flex;align-items:center;justify-content:space-between;gap:28px;padding-top:16px;border-top:1px solid var(--rule);break-inside:avoid}.logos img{display:block;width:100%;height:auto;object-fit:contain;max-height:64px}.logos a:first-child{width:205px}.logos a:nth-child(2){width:190px}.logos .aprende{width:64px;flex-shrink:0}.footnote{font-size:11px;color:var(--muted);text-align:center;margin:10px 0 0}.controls{max-width:900px;margin:0 auto 24px;display:flex;justify-content:flex-end;padding:0 12px}button{font:inherit;font-size:13px;padding:8px 15px;border:1px solid #b9c9d1;border-radius:4px;background:#fff;color:var(--navy);cursor:pointer}button:hover{background:#e2ebef}
 @media(max-width:600px){main{margin:0;padding:24px 20px;box-shadow:none;border-left:0;border-right:0}.facts{gap:12px 16px}.section{padding:16px 0}.software{grid-template-columns:100px 1fr;gap:8px 10px}.logos{gap:12px}.logos .aprende{width:45px}.controls{margin-top:14px}.selection{gap:10px}}
 @page{size:A4;margin:13mm 15mm}@media print{body{background:#fff;font-size:10pt}main{margin:0;max-width:none;box-shadow:none;border:0;border-top:3px solid var(--navy);padding:7mm 0 0}h1{font-size:23pt;margin-bottom:10px}.notice{font-size:8pt;margin-bottom:12px;padding:6px 9px}.section{padding:11px 0 10px}h2{font-size:12pt;margin-bottom:7px}dd{font-size:10pt}.detail,.software dd,.software dt,table{font-size:9pt}.facts{gap:8px 22px}.selection{margin-top:7px}.selection .number{font-size:17pt}.selection .label,.checknote,.manifest{font-size:8pt}th,td{padding:5px 0}.logos{padding-top:10px}.logos img{max-height:47px}.logos a:first-child{width:160px}.logos a:nth-child(2){width:150px}.logos .aprende{width:45px}.controls{display:none}a{color:inherit}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+
+.triple{grid-template-columns:repeat(3,minmax(0,1fr))}.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:15px 0 8px}.toolbar button{font-size:12px;padding:7px 10px}.toolbar button.active{background:var(--navy);color:white;border-color:var(--navy)}.toolbar label{font-size:12px;color:var(--muted)}select{font:inherit;border:1px solid var(--rule);padding:5px;border-radius:4px;background:white;color:var(--ink)}.figure{width:100%;margin:0 auto}.figure svg,.property-chart svg{display:block;width:100%;height:auto}.figure-caption{font-size:12px;color:var(--muted);text-align:center;margin:5px 0 10px}.property-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px;margin:12px 0}.property-chart{min-width:0}.property-chart h3{margin:0 0 4px;font-size:13px;font-weight:600;text-align:center}.legend{display:flex;justify-content:center;flex-wrap:wrap;gap:8px 17px;font-size:12px;margin:14px 0}.legend span{display:inline-flex;align-items:center;gap:6px}.legend i{width:18px;height:2px;display:inline-block}.legend .ref-line{border-top:2px dashed black}.table-scroll{overflow:auto}.numerical th,.numerical td{text-align:right;padding-left:9px;white-space:nowrap;font-variant-numeric:tabular-nums}.numerical th:first-child,.numerical td:first-child{text-align:left;padding-left:0;white-space:normal}.units{display:block;color:var(--muted);font-size:11px}[hidden]{display:none!important}.science{break-inside:auto}.property-chart,.figure,.numerical{break-inside:avoid}@media(max-width:600px){.property-grid{grid-template-columns:1fr}.triple .number{font-size:19px}}@media print{.toolbar{display:none!important}.science{break-inside:auto}.property-grid{gap:7px 14px}.figure{max-width:640px}.property-chart h3{font-size:9pt}}
 </style>
 </head>
 <body>
@@ -32,8 +34,9 @@ h1{font-size:clamp(23px,3.8vw,32px);line-height:1.16;letter-spacing:-.025em;font
 <h2 id="selection">02 / Ensemble selection</h2>
 $selection
 </section>
+$science
 <section class="section" aria-labelledby="validation">
-<h2 id="validation">03 / Verification</h2>
+<h2 id="validation">$verification_number / Verification</h2>
 <table aria-label="Verification checks">
 <thead><tr><th scope="col">Check</th><th scope="col">Scope</th><th scope="col">Result</th></tr></thead>
 <tbody>
@@ -46,7 +49,7 @@ $writer_check
 <p class="checknote">ACE conversion is a processing spot check, not an independent physics qualification of the ensemble.</p>
 </section>
 <section class="section" aria-labelledby="provenance">
-<h2 id="provenance">04 / Scientific and software provenance</h2>
+<h2 id="provenance">$provenance_number / Scientific and software provenance</h2>
 <dl class="software">
 <dt><a href="https://github.com/AitorBengoechea/TARA_Samples">TARA Samples</a></dt><dd>Published spectra and ensemble selection.</dd>
 <dt><a href="https://github.com/AitorBengoechea/TARA">TARA</a></dt><dd>Scientific reconstruction and processing orchestration.$tara_version</dd>
@@ -65,5 +68,6 @@ $writer_check
 </footer>
 </main>
 <div class="controls"><button onclick="window.print()" type="button">Print / Save as PDF</button></div>
+$report_script
 </body>
 </html>

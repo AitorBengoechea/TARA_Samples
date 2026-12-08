@@ -1,4 +1,4 @@
-"""Render the offline evaluation report from accepted export provenance only."""
+"""Render the offline evaluation report from accepted provenance and compact diagnostics."""
 
 from base64 import b64encode
 from functools import lru_cache
@@ -7,6 +7,7 @@ from pathlib import Path
 from string import Template
 
 from ..dataset import ROOT
+from . import report_science
 
 
 _PROPERTY_NAMES = {
@@ -44,11 +45,12 @@ def _selection(manifest):
     properties = _text(properties[:1].upper() + properties[1:])
     return ('<p>Representative inliers selected using TARA thermodynamic properties at the '
             f'requested temperature. <span class="detail">{properties}.</span></p>'
-            '<div class="selection">' + _population(policy["candidate_count"], "Candidate spectra") +
-            _population(policy["inlier_count"], "Inliers retained") + '</div>')
+            '<div class="selection triple">' + _population(policy["candidate_count"], "Candidate spectra") +
+            _population(policy["inlier_count"], "Inliers retained") +
+            _population(len(manifest["samples"]), "Selected spectra") + '</div>')
 
 
-def render_report(manifest):
+def render_report(manifest, *, characterization=None):
     """Render after all ENDF and ACE checks have passed; not a new physics check."""
     reference, samples = manifest["reference"], manifest["samples"]
     count = len(samples)
@@ -82,11 +84,16 @@ def render_report(manifest):
     version = manifest["runtime"].get("tara_version")
     tara_version = f" Version {_text(version)}." if version else ""
     template = Template(Path(__file__).with_name("report_template.html").read_text(encoding="utf-8"))
+    science = "" if characterization is None else report_science.render_sections(manifest, characterization)
     return template.substitute(
         material=_text(manifest["material"].capitalize()), state=_text(manifest["material_state"]),
         temperature=_text(temperature), encoded=encoded, library=_text(manifest["reference_library"]),
         deliverable=f'{count:,} stochastic {"evaluation" if count == 1 else "evaluations"} + 1 unperturbed reference',
-        selection=_selection(manifest), ace_file=_text(ace_file), writer_check=writer_check,
+        selection=_selection(manifest), science=science,
+        verification_number="03" if not science else "05",
+        provenance_number="04" if not science else "06",
+        report_script=report_science.SCRIPT if science else "",
+        ace_file=_text(ace_file), writer_check=writer_check,
         tara_version=tara_version, njoy_role=njoy_role, ncrystal_role=ncrystal_role,
         samples_logo=_logo("logo_mod.png", "image/png"), tara_logo=_logo("logo_2.jpg", "image/jpeg"),
         aprende_logo=_logo("aprende_logo.png", "image/png"),

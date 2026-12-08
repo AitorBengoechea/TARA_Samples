@@ -182,7 +182,9 @@ def publish(plan, work, receipt, output):
                for item in records}
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as directory:
-        export._publish_zip(output, Path(directory) / "samples.zip", checked, manifest)
+        characterization = selection_plan.report_data(plan)
+        options = {} if characterization is None else {"characterization": characterization}
+        export._publish_zip(output, Path(directory) / "samples.zip", checked, manifest, **options)
 
 
 def main():

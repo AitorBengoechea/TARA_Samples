@@ -329,7 +329,7 @@ def _export_filename(index):
     return f"samples/sample_{index}.endf"
 
 
-def _publish_zip(output, archive, files, manifest, *, reference=None):
+def _publish_zip(output, archive, files, manifest, *, reference=None, characterization=None):
     """Write a staged archive and publish it without replacing an existing ZIP."""
     records = [manifest["reference"], *manifest["samples"]]
     ids = [record["sample_id"] for record in records]
@@ -345,7 +345,8 @@ def _publish_zip(output, archive, files, manifest, *, reference=None):
     ace = manifest["ace_validation"]
     if ace["sample_id"] != ids[1] or ace["export_index"] != 1:
         raise ValueError("ACE validation does not match the first stochastic evaluation.")
-    html_report = report.render_report(manifest)
+    html_report = (report.render_report(manifest) if characterization is None else
+                   report.render_report(manifest, characterization=characterization))
     with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
         bundle.writestr("report.html", html_report, compresslevel=9)
         bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
@@ -495,4 +496,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
             for record in manifest["samples"]:
                 record.update(records[record["sample_id"]])
         with performance.measure("zip_packaging"):
-            _publish_zip(output, work / "samples.zip", files, manifest, reference=reference_path)
+            options = {"reference": reference_path}
+            characterization = selection_plan.report_data(plan)
+            if characterization is not None:
+                options["characterization"] = characterization
+            _publish_zip(output, work / "samples.zip", files, manifest, **options)
