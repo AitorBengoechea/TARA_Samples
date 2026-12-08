@@ -5,6 +5,7 @@ No replay, thermodynamic calculation or native processing is performed here.
 import argparse
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -40,10 +41,60 @@ def table(headers, rows):
                       *['| ' + ' | '.join(row) + ' |' for row in rows]])
 
 
+def _pdos_ticks(limit):
+    """Return readable, round ticks for a nonnegative display axis."""
+    target = limit / 7
+    scale = 10 ** math.floor(math.log10(target))
+    step = next(factor * scale for factor in (1, 2, 2.5, 5, 10)
+                if factor * scale >= target)
+    return [i * step for i in range(math.floor(limit / step) + 1)]
+
+
 def reference_figure(name, energy, density):
-    """Deterministic vector plot; only the stored x-axis is converted to meV."""
-    return line_figure(name + ' — reference VDOS', energy * 1000, density,
-                       'Phonon energy (meV)', 'VDOS (eV⁻¹)', zero=True)
+    """SVG rendition of TARA notebooks/tara_plotting.py::plot_PDOS.
+
+    Use its black reference line, meV and inverse-meV display units, zero
+    lower bounds and boxed axes. No stored coordinates or densities change.
+    """
+    x, y = np.asarray(energy) * 1000, np.asarray(density) / 1000
+    xmax, ymax = float(x.max()) * 1.05, float(y.max()) * 1.05
+    left, right, top, bottom = 104, 750, 64, 356
+    width, height = right - left, bottom - top
+
+    def px(value):
+        return left + width * value / xmax
+
+    def py(value):
+        return bottom - height * value / ymax
+
+    points = ' '.join(f'{px(a):.3f},{py(b):.3f}' for a, b in zip(x, y))
+    lines = [SVG_MARKER,
+             '<svg xmlns="http://www.w3.org/2000/svg" width="780" height="430" viewBox="0 0 780 430">',
+             '<rect width="780" height="430" fill="white"/>',
+             '<g font-family="DejaVu Sans, sans-serif" font-size="13" fill="black">',
+             f'<text x="427" y="42" font-size="24" text-anchor="middle">{escape(name)} — reference PDOS</text>']
+    for value in _pdos_ticks(xmax):
+        pos = px(value)
+        lines += [f'<path d="M{pos:.3f} {bottom} v5" stroke="black"/>',
+                  f'<text x="{pos:.3f}" y="377" text-anchor="middle">{value:g}</text>']
+    for value in _pdos_ticks(ymax):
+        pos = py(value)
+        lines += [f'<path d="M{left} {pos:.3f} h-5" stroke="black"/>',
+                  f'<text x="94" y="{pos+4:.3f}" text-anchor="end">{value:g}</text>']
+    lines += [f'<rect x="{left}" y="{top}" width="{width}" height="{height}" fill="none" stroke="black"/>',
+              f'<polyline points="{points}" fill="none" stroke="black" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>']
+    # Choose the less occupied upper corner for the reference legend.
+    legend_width = 116
+    left_overlap = np.count_nonzero((x <= xmax * .22) & (y >= ymax * .82))
+    right_overlap = np.count_nonzero((x >= xmax * .78) & (y >= ymax * .82))
+    lx = right - legend_width - 8 if right_overlap <= left_overlap else left + 8
+    lines += [f'<rect x="{lx}" y="72" width="{legend_width}" height="28" rx="3" fill="white" stroke="#cccccc"/>',
+              f'<path d="M{lx+9} 86 h26" stroke="black" stroke-width="2"/>',
+              f'<text x="{lx+43}" y="90">Reference</text>',
+              '<text x="427" y="411" font-size="17" text-anchor="middle">Energy [meV]</text>',
+              '<text transform="translate(24 210) rotate(-90)" font-size="17" text-anchor="middle">Phonon spectrum [1/meV]</text>',
+              '</g></svg>']
+    return '\n'.join(lines) + '\n'
 
 
 def line_figure(title, x, y, xlabel, ylabel, *, zero=False, lower=None, upper=None, median=None):
@@ -246,7 +297,7 @@ The reference spectrum defines the baseline against which stochastic variations 
 
 ![{name} reference VDOS]({fdir}/reference_vdos.svg)
 
-*Figure 1. Unperturbed reference (sample ID 0), directly from the published HDF5 arrays. Energy is displayed in meV and density in inverse eV.*
+*Figure 1. Unperturbed reference (sample ID 0), directly from the published HDF5 arrays. Energy is displayed in meV and density in inverse meV, following TARA’s PDOS plotting convention.*
 
 The sampled reference library is distinct from any auxiliary reconstruction source. Recorded source attribution:
 

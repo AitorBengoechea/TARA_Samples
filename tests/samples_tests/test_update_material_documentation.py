@@ -64,6 +64,24 @@ class MaterialDocumentationTests(unittest.TestCase):
         self.assertEqual(outputs,doc.generate(self.root,check=True))
         self.assertEqual(digest,hashlib.sha256(self.path.read_bytes()).hexdigest())
 
+    def test_pdos_style_and_display_units(self):
+        energy = np.array([0., .01, .02])
+        density = np.array([0., 100., 0.])
+        figure = doc.reference_figure('Testium', energy, density)
+        self.assertIn('Energy [meV]', figure)
+        self.assertIn('Phonon spectrum [1/meV]', figure)
+        self.assertIn('>Reference</text>', figure)
+        self.assertIn('>20</text>', figure)
+        self.assertIn('>0.1</text>', figure)
+        root = ElementTree.fromstring(figure)
+        ns = {'svg': 'http://www.w3.org/2000/svg'}
+        curve = root.find('.//svg:polyline', ns)
+        self.assertEqual(curve.attrib['stroke'], 'black')
+        self.assertEqual(curve.attrib['stroke-width'], '2')
+        self.assertEqual(len(curve.attrib['points'].split()), len(energy))
+        np.testing.assert_array_equal(energy, [0., .01, .02])
+        np.testing.assert_array_equal(density, [0., 100., 0.])
+
     def test_check_is_read_only_and_detects_stale_output(self):
         with self.assertRaisesRegex(ValueError,'stale'):
             doc.generate(self.root,check=True)

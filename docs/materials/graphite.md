@@ -26,7 +26,7 @@ The reference spectrum defines the baseline against which stochastic variations 
 
 ![Graphite reference VDOS](figures/graphite/reference_vdos.svg)
 
-*Figure 1. Unperturbed reference (sample ID 0), directly from the published HDF5 arrays. Energy is displayed in meV and density in inverse eV.*
+*Figure 1. Unperturbed reference (sample ID 0), directly from the published HDF5 arrays. Energy is displayed in meV and density in inverse meV, following TARA’s PDOS plotting convention.*
 
 The sampled reference library is distinct from any auxiliary reconstruction source. Recorded source attribution:
 
