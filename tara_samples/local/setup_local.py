@@ -123,15 +123,32 @@ def installed_runtime(root=ROOT, runtime=RUNTIME):
     return python, njoy
 
 
+def _prepare_numerical_cache(python, root, runtime, pin):
+    """Prepare the optional numerical cache in a clean managed Python process."""
+    env = {key: value for key, value in runtime_environment(runtime).items()
+           if not key.startswith("NUMBA_")}
+    # Skip auto-selection in the preparation process, which stages its own cache.
+    env["NUMBA_CACHE_DIR"] = ""
+    script = Path(__file__).with_name("numerical_cache.py").resolve()
+    try:
+        subprocess.run([str(python), "-I", "-B", str(script), str(runtime), str(root), pin],
+                       cwd=root, env=env, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Numerical cache preparation failed. Rerun setup to retry "
+                           "with the verified runtime.") from error
+
+
 def setup(root=ROOT, runtime=RUNTIME):
-    """Build the pinned source runtime without changing an existing installation."""
+    """Build the pinned runtime or prepare the cache for a verified installation."""
     if sys.platform != "linux":
         raise RuntimeError("Automated installation currently supports Linux and WSL only.")
     if sys.version_info < (3, 13):
         raise RuntimeError("Run setup with Python 3.13 or newer (3.13 recommended).")
     pin = tara_revision(root)
-    if installed_runtime(root, runtime) is not None:
-        print("Managed runtime already installed. No changes made.")
+    managed = installed_runtime(root, runtime)
+    if managed is not None:
+        print("Managed runtime already installed. Checking the numerical cache.", flush=True)
+        _prepare_numerical_cache(managed[0], root, runtime, pin)
         return
     missing = [tool for tool in TOOLS if shutil.which(tool) is None]
     if missing:
@@ -177,12 +194,15 @@ if record.get("vcs_info", {}).get("commit_id") != sys.argv[1]:
     raise RuntimeError("Installed TARA commit does not match the reference pin")
 '''
     run(python, "-E", "-s", "-c", probe, pin, njoy)
+    _verify_installed_tara(python, pin, runtime)
     freeze = run(python, "-I", "-m", "pip", "--isolated", "freeze", capture=True)
     (runtime / "requirements-installed.txt").write_text(freeze + "\n", encoding="utf-8")
     record = {"tara_commit": pin, "njoy_release": NJOY_RELEASE, "njoy_commit": njoy_commit,
               "njoy_sha256": _njoy_sha256(njoy)}
-    # Only mark the runtime usable after every installation and verification step succeeds.
+    # Keep the verified runtime available for retry if optional cache preparation fails.
     (runtime / "installed.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    print("Preparing the managed numerical cache", flush=True)
+    _prepare_numerical_cache(python, root, runtime, pin)
     print("Local runtime installed. Launch with python -m tara_samples.local.launch --base-endf /path/to/C12.endf")
 
 
@@ -193,8 +213,8 @@ def main():
         setup()
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Local setup failed: {error}", file=sys.stderr)
-        print("No existing scientific environment was modified. If .tara-local was created, "
-              "move it aside before retrying.", file=sys.stderr)
+        if not (RUNTIME / "installed.json").is_file():
+            print("If setup created .tara-local, move it aside before retrying.", file=sys.stderr)
         raise SystemExit(1)
 
 

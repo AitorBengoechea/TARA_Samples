@@ -112,14 +112,26 @@ dependencies are resolved at installation time rather than locked to the exact
 hosted container versions; native compatibility and performance must be tested.
 
 The installer checks imports, package consistency and the built NJOY executable
-before marking the runtime installed. It does not run scientific validation.
+before marking the runtime installed. Setup also prepares reusable TARA/Numba
+kernels on synthetic spectra and records the local cache in `.tara-local/numba-cache`
+and `.tara-local/cache-receipt.json`. The managed Python selects a compatible
+cache before imports for both command-line and graphical workflows. An explicit
+Numba configuration takes precedence. TARA kernels outside its disk cache
+still compile when first reached in each process.
+
+Run the same setup command to add or refresh the cache on an existing verified
+installation. Setup reuses the Python environment and NJOY build. A missing or
+incompatible cache falls back to normal Numba behavior. Keep the cache with its
+original computer and runtime. Cache preparation uses synthetic inputs and adds
+installation time. Scientific qualification uses separate production evidence.
 Managed reuse checks the installed TARA commit and Python source hashes against
 the distribution's installation records. New setups also record and check the
 NJOY executable SHA-256. For older setups, compare the actual NJOY SHA-256
 against the external validation receipt when qualifying the runtime. Compare
 the current dependency freeze with `requirements-installed.txt` as part of the
-same qualification. If installation fails, the checks fail, or the reference
-pins change, move `.tara-local` aside and run setup again. The script
+same qualification. If runtime installation fails, the runtime checks fail, or the reference
+pins change, move `.tara-local` aside and run setup again. If cache preparation
+fails after runtime verification, rerun setup in place. The script
 never deletes an existing runtime. The directory is ignored by Git and should
 not be shared or moved to another machine as an installed environment.
 
