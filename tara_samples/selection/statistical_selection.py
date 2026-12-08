@@ -1,7 +1,8 @@
 """Select representative inliers from on-demand TARA thermodynamic features."""
 
 import argparse
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from importlib.metadata import version
 import json
@@ -20,6 +21,7 @@ from .. import dataset as published
 
 DEFAULT_CALIBRATION_SIZE = 20_000
 _SCORE_BATCH_SIZE = 8192
+_MAX_SCORING_WORKERS = 4
 _CENTROID_BATCH_SIZE = 32
 _NEIGHBOR_QUERY_ROWS = 128
 _INITIAL_NEIGHBORS = 5
@@ -229,7 +231,44 @@ def _fit_core(standardized, core_size, timings):
     return model
 
 
-def _classify(features, calibration_rows):
+def _score_candidates(features, scaler, model, scoring_workers):
+    """Classify ordered feature rows in bounded batches using a fitted model.
+
+    Parameters
+    ----------
+    features : numpy.ndarray
+        Float64 feature matrix in original sample order.
+    scaler, model : StandardScaler, OneClassSVM
+        Fitted standardization and classification models.
+    scoring_workers : int
+        Number of CPUs available to scoring after the scan.
+
+    Returns
+    -------
+    numpy.ndarray
+        Boolean inlier mask in the original sample order.
+    """
+    import numpy as np
+
+    workers = min(scoring_workers, _MAX_SCORING_WORKERS)
+    pool = (ThreadPoolExecutor(max_workers=workers)
+            if workers > 1 and len(features) > _SCORE_BATCH_SIZE else nullcontext())
+    eligible = np.empty(len(features), dtype=bool)
+    with pool as executor:
+        for begin in range(0, len(features), _SCORE_BATCH_SIZE):
+            rows = slice(begin, begin + _SCORE_BATCH_SIZE)
+            standardized = scaler.transform(features[rows])
+            if executor is None or len(standardized) < workers:
+                labels = model.predict(standardized)
+            else:
+                # Keep the slice order when predictions complete at different times.
+                parts = np.array_split(standardized, workers)
+                labels = np.concatenate(tuple(executor.map(model.predict, parts)))
+            eligible[rows] = labels == 1
+    return eligible
+
+
+def _classify(features, calibration_rows, scoring_workers):
     """Fit on the calibration subset and classify all candidates in batches.
 
     Parameters
@@ -238,6 +277,8 @@ def _classify(features, calibration_rows):
         Finite float64 property values, with one row per candidate.
     calibration_rows : numpy.ndarray
         Increasing row positions in the calibration subset.
+    scoring_workers : int
+        Number of CPUs available for prediction.
 
     Returns
     -------
@@ -266,10 +307,7 @@ def _classify(features, calibration_rows):
     core_size = min(len(calibration), max(10, estimated))
     model = _fit_core(standardized, core_size, timings)
     fitted = perf_counter()
-    eligible = np.empty(len(features), dtype=bool)
-    for begin in range(0, len(features), _SCORE_BATCH_SIZE):
-        rows = slice(begin, begin + _SCORE_BATCH_SIZE)
-        eligible[rows] = model.predict(scaler.transform(features[rows])) == 1
+    eligible = _score_candidates(features, scaler, model, scoring_workers)
     return eligible, core_size, {"calibration": fitted - start, **timings, "scoring": perf_counter() - fitted}
 
 
@@ -374,6 +412,26 @@ def select_ensemble(sample_ids, features, count, *, seed=42, calibration_size=DE
     StatisticalSelection
         Inlier decisions, selected IDs, policy provenance and stage timings.
     """
+    return _select_ensemble(sample_ids, features, count, seed, calibration_size, scoring_workers=1)
+
+
+def _select_ensemble(sample_ids, features, count, seed, calibration_size, scoring_workers):
+    """Select representatives with the CPU budget of the calling workflow.
+
+    Parameters
+    ----------
+    sample_ids, features : array_like
+        Ordered original sample IDs and corresponding finite feature rows.
+    count, seed, calibration_size : int
+        Selection size, reproducibility seed and maximum calibration size.
+    scoring_workers : int
+        Number of CPUs available for prediction.
+
+    Returns
+    -------
+    StatisticalSelection
+        Inlier decisions, selected IDs, policy provenance and stage timings.
+    """
     import numpy as np
     from threadpoolctl import threadpool_limits
 
@@ -398,7 +456,7 @@ def select_ensemble(sample_ids, features, count, *, seed=42, calibration_size=DE
     # Native scikit-learn seeds also reproduce the legacy clustering stream.
     cluster_seed = seed if seed < 2**32 else int(clustering_seed.generate_state(1)[0])
     with threadpool_limits(limits=1):
-        inliers, core_size, timings = _classify(values, calibration_rows)
+        inliers, core_size, timings = _classify(values, calibration_rows, scoring_workers)
         inlier_count = int(np.count_nonzero(inliers))
         if inlier_count < count:
             raise ValueError(f"Only {inlier_count} statistical inliers qualify; requested {count}.")
@@ -460,7 +518,7 @@ def select_from_scan(scan, count, *, seed=42, calibration_size=DEFAULT_CALIBRATI
     if start != scan.count:
         raise ValueError(f"The thermodynamic scan returned {start} of {scan.count} candidates.")
     elapsed = perf_counter() - started
-    result = select_ensemble(ids, features, count, seed=seed, calibration_size=calibration_size)
+    result = _select_ensemble(ids, features, count, seed, calibration_size, scoring_workers=scan.workers)
     policy = {
         **result.policy, "dataset_id": scan.calculation.dataset_id,
         "first_sample_id": scan.first_id, "temperature_k": scan.calculation.temperature_k,
