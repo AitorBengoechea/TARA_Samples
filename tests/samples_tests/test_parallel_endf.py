@@ -208,7 +208,7 @@ class ParallelExportTests(unittest.TestCase):
             (path / "__init__.py").touch()
         modules = {
             "core/config.py": "class TaraConfig:\n    def __init__(self, **kw): pass\n",
-            "core/data/input_pdos.py": "class PhononSpectra:\n    @staticmethod\n    def from_standardized(*a, **kw): return 1\n",
+            "core/data/input_pdos.py": "class PhononSpectra:\n    @staticmethod\n    def from_standardized(*a, **kw): return 0\n",
             "core/sampler/concrete_samplers.py": "class TaraSampler:\n    def __init__(self, **kw): pass\n    def reconstruct_sample(self, **kw): return int(kw['spatial_multipliers'][0])\n",
             "input_output/leapr/core.py": "class LeaprFile:\n    def __init__(self, *a): pass\n",
             "input_output/leapr/workflows.py": "def serialize_leapr_spectrum(template, spectrum, **kw): return 'invalid' if spectrum == 99 else f'deck-{spectrum}'\n",
@@ -255,7 +255,7 @@ class ParallelExportTests(unittest.TestCase):
     def test_unified_pool_reconstructs_and_validates_actual_hdf5_rows(self):
         dataset, metadata = self._dataset_fixture()
         import tables
-        ids = [1, 2, 3, 4, 5, 6, 7, 9, 10]
+        ids = [1, 2, 3, 4, 5, 6, 7, 9, 10, 0]
         serial, parallel = self.root / 'serial', self.root / 'parallel'
         serial.mkdir(); parallel.mkdir()
         updates = []
@@ -266,6 +266,7 @@ class ParallelExportTests(unittest.TestCase):
                 actual = export._generate_endf(data, metadata, ids, 293.6, 'fake', parallel,
                     n_jobs=-1, progress=lambda done, total: updates.append((done, total)))
         self.assertEqual(set(actual), set(ids))
+        self.assertEqual(actual[0][0].read_bytes(), b'deck-0')
         for i in ids:
             self.assertEqual(expected[i][0].read_bytes(), actual[i][0].read_bytes())
             self.assertEqual(expected[i][1], actual[i][1])
@@ -366,7 +367,7 @@ class ParallelExportTests(unittest.TestCase):
     def test_validation_failure_blocks_ace(self):
         ids = [2, 9]
         work = self.root / "invalid"
-        raw = self._raw(ids, work, 2, bad="invalid")
+        raw = self._raw([0, *ids], work, 2, bad="invalid")
         base = self.root / "base.endf"
         base.touch()
         plan = {"sample_ids": ids, "temperature_k": 293.6}
@@ -382,7 +383,7 @@ class ParallelExportTests(unittest.TestCase):
     def test_parallel_validation_progress_and_ace_use_selected_order(self):
         ids = [2, 9, 17, 100]
         work = self.root / "valid"
-        raw = self._raw(ids, work, 2)
+        raw = self._raw([*ids, 0], work, 2)
         base = self.root / "base.endf"
         base.touch()
         plan = {"sample_ids": ids, "temperature_k": 293.6, "material": "graphite",
@@ -396,7 +397,7 @@ class ParallelExportTests(unittest.TestCase):
               redirect_stdout(io.StringIO())):
             receipt = hosted_endf.validate(plan, work, base, n_jobs=2,
                                            progress=lambda *args: updates.append(args))
-        self.assertEqual(updates, [(p, None) for p in (0, 25, 50, 75, 100)] + [(100, "ace")])
+        self.assertEqual(updates, [(p, None) for p in (0, 20, 40, 60, 80, 100)] + [(100, "ace")])
         self.assertEqual([x["sample_id"] for x in receipt["manifest"]["samples"]], ids)
         ace.assert_called_once()
         self.assertEqual(ace.call_args.args[0], raw[ids[0]])

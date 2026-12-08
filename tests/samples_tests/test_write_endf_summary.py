@@ -26,11 +26,13 @@ class EndfSummaryTests(unittest.TestCase):
                 "njoy_sha256": "d" * 64,
             },
             "selection_seed": 42,
+            "reference": {"sample_id": 0, "export_index": 0, "file": "sample_0.endf",
+                          "encoded_temperature_k": 600.0},
             "samples": [
                 {"sample_id": sample_id, "encoded_temperature_k": 600.0}
                 for sample_id in (5, 23, 91)
             ],
-            "ace_validation": {"sample_id": 5, "ace_sha256": "e" * 64,
+            "ace_validation": {"sample_id": 5, "export_index": 1, "ace_sha256": "e" * 64,
                                "base_endf_sha256": "f" * 64},
         }
         self.catalogue = {"materials": [{"material_id": "graphite", "n_samples": 1000000}]}
@@ -52,11 +54,12 @@ class EndfSummaryTests(unittest.TestCase):
             "| Catalogue stochastic samples | 1,000,000 |",
             "| Reference library | JEFF-4.0 |",
             "| Processing engine | NJOY |",
-            "| NJOY ACE conversion (sample 5) | ✅ Passed |",
-            "3 ENDF files + provenance manifest",
+            "| NJOY ACE conversion (sample 1; dataset sample ID 5) | ✅ Passed |",
+            "| Reference ENDF | sample&#95;0.endf |",
+            "4 ENDF files + provenance manifest",
             "Development data",
             "<details>", "</details>",
-            "Selection seed: 42", "Sample IDs: 5, 23, 91",
+            "Selection seed: 42", "Dataset sample IDs: 5, 23, 91",
             "TARA commit: " + "b" * 40,
             "NJOY SHA-256: " + "d" * 64,
         ):

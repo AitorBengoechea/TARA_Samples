@@ -220,14 +220,22 @@ mkdir -p output
 Use a new ZIP filename and adjust the base file path to your own evaluation.
 The local application and export CLI use [ensemble-based statistical selection](statistical-selection.md).
 The seed reproduces calibration and clustering for the same dataset and runtime.
-Sample ID 0 is reserved for the unperturbed reference. The ZIP records the
-original selected IDs, policy provenance and selection-plan checksum. With an
-existing compatible environment, use its Python and NJOY executable instead.
+Each successful ENDF export contains N+1 tapes for N requested stochastic samples:
+`sample_0.endf` is the unperturbed reference (dataset sample ID 0), followed by
+`sample_1.endf` through `sample_N.endf` in ascending selected dataset-ID order,
+without zero padding or subdirectories. The `manifest.json` preserves the
+original `sample_id`, the sequential `export_index` and `file` for the separate
+reference record and each stochastic sample, plus policy provenance and the
+selection-plan checksum. All tapes pass backend-specific file and temperature
+validation; the mandatory NJOY ACE spot check remains on the first stochastic
+sample. With an existing compatible environment, use its Python and NJOY
+executable instead.
 
 ### Parallel NJOY processing
 
 Local NJOY CLI exports and the local launcher default to `--n-jobs -1`,
-TARA's automatic CPU allocation capped by the number of requested samples.
+TARA's automatic CPU allocation capped by the number of ENDF tapes (the
+requested stochastic count plus the reference).
 Use `--n-jobs 1` for the sequential reference or a positive integer to override
 allocation. The optional NCrystal backend and the staged GitHub Actions workflow
 remain sequential by default.
@@ -242,7 +250,7 @@ at least eight batches per worker when the request is sufficiently large.
 The parallel workers explicitly limit numerical library threads to one,
 including inherited BLAS/OpenMP limits (using `threadpoolctl`, already a
 scikit-learn dependency in TARA's runtime) and initialized Numba/NumExpr pools.
-The parent and the sequential reference are not subject to this override.
+The parent and serial execution are not subject to this override.
 
 For multiple workers, the first selected ID is submitted as a singleton batch.
 After its ENDF validation, the same worker runs the mandatory ACE conversion
@@ -314,7 +322,10 @@ python -m tests.samples_tests.compare_endf_bundles \
 
 This checks native NJOY sample IDs, order, manifest provenance (including the
 ACE digest), encoded temperatures and SHA-256 of the decompressed ENDF
-members. ZIP compression and timestamps do not enter the comparison.
+members, including the reference for sequentially numbered archives. Legacy
+NJOY archives remain comparable to one another; a legacy archive without the
+reference is not an exact match to the new format. ZIP compression and
+timestamps do not enter the comparison.
 Exit 0 means exact agreement, 1 means differences, and 2 means invalid input.
 A difference requires investigation; it is not by itself proof of a numerical
 physics discrepancy. The comparison does not replace native validation.

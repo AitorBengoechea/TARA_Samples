@@ -29,15 +29,20 @@ def render_summary(manifest, catalogue, artifact_url, logo_url):
     material = manifest["material"]
     entry = next(item for item in catalogue["materials"] if item["material_id"] == material)
     samples = manifest["samples"]
+    reference = manifest.get("reference")
     runtime = manifest["runtime"]
     ace = manifest["ace_validation"]
-    encoded_temperatures = sorted({sample["encoded_temperature_k"] for sample in samples})
+    records = [reference, *samples] if reference is not None else samples
+    encoded_temperatures = sorted({sample["encoded_temperature_k"] for sample in records})
+    ace_sample = (f'sample {_text(ace["export_index"])}; dataset sample ID {_text(ace["sample_id"])}'
+                  if "export_index" in ace else f'sample {_text(ace["sample_id"])}')
     temperatures = ", ".join(str(value) for value in encoded_temperatures)
     rows = [
         ("Material", material.capitalize()),
         ("Requested temperature", f'{manifest["temperature_k"]} K'),
         ("Encoded temperature(s)", f"{temperatures} K"),
         ("Stochastic samples", len(samples)),
+        ("Reference ENDF", reference["file"] if reference is not None else "Not included"),
         ("Reference library", manifest["reference_library"]),
         ("Catalogue stochastic samples", f'{entry["n_samples"]:,}'),
         ("Processing engine", manifest["engine"].upper()),
@@ -47,7 +52,7 @@ def render_summary(manifest, catalogue, artifact_url, logo_url):
         f'<img src="{html.escape(logo_url, quote=True)}" alt="TARA_Samples" width="360">',
         "", "## ✅ Your ENDF files are ready", "",
         f'### [⬇ Download ENDF samples]({artifact_url})', "",
-        f"**endf-samples.zip** · {len(samples)} ENDF files + provenance manifest · 7-day retention",
+        f"**endf-samples.zip** · {len(records)} ENDF files + provenance manifest · 7-day retention",
         "", "> **Development data.** The graphite ensemble is provided for testing, not as an official qualified dataset.",
         "", "### Request and dataset", "", "| Parameter | Value |", "| --- | --- |",
     ]
@@ -58,13 +63,13 @@ def render_summary(manifest, catalogue, artifact_url, logo_url):
         "| Distinct stochastic sample IDs | ✅ Passed |",
         "| ENDF MF 7 / MT 4 structure (all samples) | ✅ Passed |",
         "| Encoded temperature (all samples) | ✅ Passed |",
-        f'| NJOY ACE conversion (sample {_text(ace["sample_id"])}) | ✅ Passed |',
+        f'| NJOY ACE conversion ({ace_sample}) | ✅ Passed |',
         "| ZIP artifact publication | ✅ Passed |", "",
         "<details>", "<summary>Scientific and software provenance</summary>", "",
         f'- Dataset ID: {_text(manifest["dataset_id"])}',
         f'- Dataset SHA-256: {_text(manifest["dataset_sha256"])}',
         f'- Selection seed: {_text(manifest["selection_seed"])}',
-        '- Sample IDs: ' + ", ".join(_text(sample["sample_id"]) for sample in samples),
+        '- Dataset sample IDs: ' + ", ".join(_text(sample["sample_id"]) for sample in samples),
         f'- TARA version: {_text(runtime["tara_version"])}',
         f'- TARA commit: {_text(runtime["tara_commit"])}',
         f'- Runtime image: {_text(runtime["runtime_image"])}',

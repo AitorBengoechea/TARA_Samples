@@ -41,7 +41,7 @@ def select(material, temperature, count, seed, *, statistical=False, n_jobs=1):
 def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1, combine_validation=False,
              ace_base=None, ace_results=None):
     """Generate files; local execution may validate inside the same worker pool."""
-    workers = parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]))
+    workers = parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]) + 1)
     if (ace_base is None) != (ace_results is None) or (ace_base is not None and not combine_validation):
         raise ValueError("Overlapping ACE requires combined local generation and validation.")
     import tables
@@ -51,7 +51,7 @@ def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1, combine_v
     dataset = dataset_access._dataset_path(plan["material"])
     if dataset_access._sha256(dataset) != plan["dataset_sha256"]:
         raise ValueError("The dataset changed after selection.")
-    ids = plan["sample_ids"]
+    ids = [*plan["sample_ids"], 0]
     temperature = plan["temperature_k"]
     files = {}
     checked = None
@@ -100,6 +100,7 @@ def _read_generation(work, plan):
     ids = plan["sample_ids"]
     if not ids or ids != sorted(set(ids)) or ids[0] <= 0:
         raise ValueError("Invalid selection plan.")
+    ids = [*ids, 0]
     files = {sample_id: work / f"sample_{sample_id:06d}.endf" for sample_id in ids}
     if set(work.glob("*.endf")) != set(files.values()) or set(record["sha256"]) != {str(i) for i in ids}:
         raise ValueError("Unexpected or missing generated ENDF files.")
@@ -112,7 +113,7 @@ def _read_generation(work, plan):
 def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None, n_jobs=1, checked=None,
              ace_receipt=None):
     """Validate files (or reuse in-process checks) and perform mandatory ACE."""
-    parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]))
+    parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]) + 1)
     work = work.resolve()
     base_endf = base_endf.resolve()
     if not base_endf.is_file():
@@ -120,7 +121,7 @@ def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None, n_jobs=1
     record, raw_files = _read_generation(work, plan)
     if record["runtime"] != export._runtime_provenance(njoy_exec):
         raise ValueError("Generation and validation runtimes differ.")
-    ids = plan["sample_ids"]
+    ids = [*plan["sample_ids"], 0]
     temperature = plan["temperature_k"]
     files = {}
     _progress("ENDF file validation", 0, len(ids), progress)
@@ -151,7 +152,7 @@ def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None, n_jobs=1
     print("Final NJOY ACE conversion: passed", flush=True)
     manifest = export._bundle_manifest(
         plan["material"], plan["dataset_id"], plan["dataset_sha256"], record["metadata"],
-        temperature, "njoy", "native", record["runtime"], plan["selection_seed"], ids,
+        temperature, "njoy", "native", record["runtime"], plan["selection_seed"], plan["sample_ids"],
         files, ace_hash, ace_receipt["base_endf_sha256"],
         plan=plan,
     )
@@ -168,10 +169,13 @@ def publish(plan, work, receipt, output):
         raise ValueError("Validation receipt does not match selected samples.")
     if manifest.get("selection") != selection_plan.manifest_entry(plan):
         raise ValueError("Validation receipt does not match selection provenance.")
+    records = [manifest["reference"], *manifest["samples"]]
+    if any(item["sample_id"] != sample_id or item["export_index"] != index
+           or item["file"] != f"sample_{index}.endf"
+           for index, (sample_id, item) in enumerate(zip([0, *plan["sample_ids"]], records, strict=True))):
+        raise ValueError("Validation receipt does not match sequential ENDF filenames.")
     checked = {item["sample_id"]: (files[item["sample_id"]], item["encoded_temperature_k"])
-               for item in manifest["samples"]}
-    if any(item["file"] != files[item["sample_id"]].name for item in manifest["samples"]):
-        raise ValueError("Validation receipt does not match generated filenames.")
+               for item in records}
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as directory:
         export._publish_zip(output, Path(directory) / "samples.zip", checked, manifest)

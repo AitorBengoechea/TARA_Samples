@@ -19,15 +19,27 @@ def _index(archive):
     if not samples or len(indexed) != len(samples) or any(
             type(i) is not int or i <= 0 for i in indexed):
         raise ValueError("Invalid or duplicate stochastic sample IDs.")
-    for record in samples:
+    sequential = 'reference' in manifest
+    for index, record in enumerate(samples, start=1):
+        expected_file = (f"sample_{index}.endf" if sequential
+                         else f"sample_{record['sample_id']:06d}.endf")
         if (record['role'] != 'stochastic' or record['backend'] != 'njoy' or
-                record['writer'] != 'native' or
-                record['file'] != f"sample_{record['sample_id']:06d}.endf"):
+                record['writer'] != 'native' or record['file'] != expected_file or
+                (record.get('export_index') != index if sequential else 'export_index' in record)):
             raise ValueError("Invalid native NJOY sample record.")
-    if set(names) != {'manifest.json', *(record['file'] for record in samples)}:
-        raise ValueError("Unexpected or missing ZIP members.")
-    if manifest['ace_validation']['sample_id'] != min(indexed):
+    ace = manifest['ace_validation']
+    if ace['sample_id'] != min(indexed):
         raise ValueError("ACE validation sample differs from the first selected ID.")
+    if sequential:
+        reference = manifest['reference']
+        if (list(indexed) != sorted(indexed) or ace.get('export_index') != 1 or
+                reference['sample_id'] != 0 or reference['export_index'] != 0 or
+                reference['file'] != 'sample_0.endf' or reference['role'] != 'reference' or
+                reference['backend'] != 'njoy' or reference['writer'] != 'native'):
+            raise ValueError("Invalid native NJOY reference or export order.")
+        indexed = {0: reference, **indexed}
+    if set(names) != {'manifest.json', *(record['file'] for record in indexed.values())}:
+        raise ValueError("Unexpected or missing ZIP members.")
     return manifest, indexed
 
 
@@ -44,8 +56,8 @@ def compare(first, second):
         ma, sa = _index(a)
         mb, sb = _index(b)
         # Compare all common scientific provenance, including the ACE digest.
-        pa = {k: v for k, v in ma.items() if k != 'samples'}
-        pb = {k: v for k, v in mb.items() if k != 'samples'}
+        pa = {k: v for k, v in ma.items() if k not in ('samples', 'reference')}
+        pb = {k: v for k, v in mb.items() if k not in ('samples', 'reference')}
         provenance = sorted(k for k in pa.keys() | pb.keys()
                             if k not in pa or k not in pb or pa[k] != pb[k])
         common = sorted(sa.keys() & sb.keys())
@@ -55,7 +67,7 @@ def compare(first, second):
             if _digest(a, sa[i]['file']) != _digest(b, sb[i]['file']):
                 different.append(i)
         result = {"first": str(first), "second": str(second),
-                  "sample_count_first": len(sa), "sample_count_second": len(sb),
+                  "sample_count_first": len(sa) - (0 in sa), "sample_count_second": len(sb) - (0 in sb),
                   "identical_endf_count": len(common) - len(different),
                   "only_first_ids": sorted(sa.keys() - sb.keys()),
                   "only_second_ids": sorted(sb.keys() - sa.keys()),
