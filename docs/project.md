@@ -15,7 +15,7 @@ Omit `--seed` for a fresh random selection. Use the same seed, input filenames, 
 
 ## Catalogue maintenance and verification
 
-After updating [the material manifest](../materials/manifest.json), regenerate the tables and test from the repository root.
+After updating [the material manifest](../materials/manifest.json), regenerate the [material catalogue](materials.md) and test from the repository root.
 
 ```bash
 python tools/update_materials_readme.py
@@ -23,7 +23,7 @@ python tools/update_materials_readme.py --check
 python -m unittest discover -s tests/samples_tests -t . -v
 ```
 
-Include the regenerated README and updated manifest in the same pull request. GitHub Actions runs the tests and checks that the tables match the manifest on pull requests and pushes to `main`. See the [runtime documentation](../.github/runtime/README.md) for the container build status.
+Include the regenerated `docs/materials.md` and updated manifest in the same pull request. GitHub Actions runs the tests and checks that the tables match the manifest on pull requests and pushes to `main`. See the [runtime documentation](../.github/runtime/README.md) for the container build status.
 
 ## Public interface preview
 

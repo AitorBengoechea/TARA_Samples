@@ -55,26 +55,7 @@ No GitHub authentication is needed for local execution. The public GitHub Pages 
 
 ## Material datasets
 
-> **Development data.** The graphite ensemble is available for testing while official datasets are prepared separately. Solid graphite uses a fixed vibrational density of states (VDOS); the requested temperature is the ENDF calculation temperature. No liquid export is currently supported.
-
-### Solids
-
-<!-- BEGIN GENERATED SOLIDS -->
-| Material | Stochastic samples | Reference library | Sampling basis |
-| --- | ---: | --- | --- |
-| [Graphite](materials/graphite.h5) | 1,000,000 | JEFF-4.0 | [Default](docs/materials.md#default-sampling) |
-<!-- END GENERATED SOLIDS -->
-
-### Liquids
-
-<!-- BEGIN GENERATED LIQUIDS -->
-| Material | Temperature (K) | Stochastic samples | Reference library | Sampling basis |
-| --- | ---: | ---: | --- | --- |
-
-No liquid datasets are currently listed.
-<!-- END GENERATED LIQUIDS -->
-
-[Dataset and sampling notes](docs/materials.md)
+[Browse the material catalogue and sampling notes](docs/materials.md).
 
 ## Acknowledgments and funding
 

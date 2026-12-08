@@ -9,7 +9,7 @@ from shutil import copyfile
 from tools import update_materials_readme
 
 
-README_TEMPLATE = """# TARA_Samples
+MATERIALS_TEMPLATE = """# Material datasets
 
 ### Solids
 
@@ -54,25 +54,25 @@ class UpdateMaterialsReadmeTests(unittest.TestCase):
             },
         }
         rendered = update_materials_readme.render_readme(
-            README_TEMPLATE, [solid, overridden, liquid]
+            MATERIALS_TEMPLATE, [solid, overridden, liquid]
         )
         self.assertIn(
-            "| [Graphite](materials/graphite.h5) | 100,000 | JEFF-4.0 | "
-            "[Default](docs/materials.md#default-sampling) |",
+            "| [Graphite](../materials/graphite.h5) | 100,000 | JEFF-4.0 | "
+            "[Default](#default-sampling) |",
             rendered,
         )
-        self.assertIn("| [Aluminium](materials/aluminium.h5) | 100,000 | JEFF-4.0 | Graphite |", rendered)
-        self.assertIn("| [Water](materials/water.h5) | 350.5 | 200 | ENDF/B-VIII.0 | Water |", rendered)
+        self.assertIn("| [Aluminium](../materials/aluminium.h5) | 100,000 | JEFF-4.0 | Graphite |", rendered)
+        self.assertIn("| [Water](../materials/water.h5) | 350.5 | 200 | ENDF/B-VIII.0 | Water |", rendered)
         self.assertNotIn("293.6", rendered)
         self.assertIn("*Explanation of default sampling for solids.*", rendered)
 
     def test_legacy_fixture_and_empty_liquids(self):
-        rendered = update_materials_readme.render_readme(README_TEMPLATE, [GRAPHITE])
-        self.assertIn("| [Graphite](materials/graphite.h5) | 100,000 | JEFF-4.0 | Unrecorded |", rendered)
+        rendered = update_materials_readme.render_readme(MATERIALS_TEMPLATE, [GRAPHITE])
+        self.assertIn("| [Graphite](../materials/graphite.h5) | 100,000 | JEFF-4.0 | Unrecorded |", rendered)
         self.assertIn("No liquid datasets are currently listed.", rendered)
         self.assertTrue(rendered.endswith("Keep this paragraph.\n"))
 
-    def test_check_reports_stale_readme_and_regeneration_preserves_line_endings(self):
+    def test_check_reports_stale_catalogue_and_regeneration_preserves_line_endings(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             script = root / "tools" / "update_materials_readme.py"
@@ -82,17 +82,21 @@ class UpdateMaterialsReadmeTests(unittest.TestCase):
             copyfile(update_materials_readme.__file__, script)
             manifest.write_text(json.dumps({"materials": [GRAPHITE]}), encoding="utf-8")
             readme = root / "README.md"
-            original = README_TEMPLATE.replace("\n", "\r\n").encode()
-            readme.write_bytes(original)
+            readme.write_text("# TARA_Samples\n", encoding="utf-8")
+            catalogue = root / "docs" / "materials.md"
+            catalogue.parent.mkdir()
+            original = MATERIALS_TEMPLATE.replace("\n", "\r\n").encode()
+            catalogue.write_bytes(original)
             command = [sys.executable, str(script)]
 
             check = subprocess.run([*command, "--check"], capture_output=True, text=True)
             self.assertEqual(check.returncode, 1)
-            self.assertIn("README tables are stale", check.stderr)
-            self.assertEqual(readme.read_bytes(), original)
+            self.assertIn("Material catalogue tables are stale", check.stderr)
+            self.assertEqual(catalogue.read_bytes(), original)
             subprocess.run(command, check=True)
             subprocess.run([*command, "--check"], check=True)
             self.assertIn(
-                b"| [Graphite](materials/graphite.h5) | 100,000 | JEFF-4.0 | Unrecorded |\r\n",
-                readme.read_bytes(),
+                b"| [Graphite](../materials/graphite.h5) | 100,000 | JEFF-4.0 | Unrecorded |\r\n",
+                catalogue.read_bytes(),
             )
+            self.assertEqual(readme.read_text(encoding="utf-8"), "# TARA_Samples\n")

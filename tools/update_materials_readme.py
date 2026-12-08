@@ -1,4 +1,7 @@
-"""Generate the README material tables from materials/manifest.json."""
+"""Generate the material catalogue in docs/materials.md from materials/manifest.json.
+
+The historical script name is retained for existing commands and CI.
+"""
 
 import argparse
 import json
@@ -59,10 +62,10 @@ def _material_rows(materials: list[dict]) -> tuple[list[str], list[str]]:
         )
         basis_label = "Unrecorded" if basis is None else _label(basis)
         columns = [
-            f"[{name}](materials/{quote(material_id, safe='')}.h5)",
+            f"[{name}](../materials/{quote(material_id, safe='')}.h5)",
             f"{count:,}",
             _cell(entry["nuclear_data_library"]),
-            "[Default](docs/materials.md#default-sampling)" if default_solid else basis_label,
+            "[Default](#default-sampling)" if default_solid else basis_label,
         ]
 
         match state:
@@ -82,11 +85,11 @@ def _material_rows(materials: list[dict]) -> tuple[list[str], list[str]]:
 
 
 def _replace_block(readme: str, section: str, lines: list[str]) -> str:
-    """Replace the contents of a single generated block in the README."""
+    """Replace the contents of a single generated block in the material document."""
     start = f"<!-- BEGIN GENERATED {section} -->"
     end = f"<!-- END GENERATED {section} -->"
     if readme.count(start) != 1 or readme.count(end) != 1 or readme.index(start) > readme.index(end):
-        raise ValueError(f"README must contain one pair of ordered {section} markers.")
+        raise ValueError(f"Material document must contain one pair of ordered {section} markers.")
     before, _, remainder = readme.partition(start)
     _, _, after = remainder.partition(end)
     newline = "\r\n" if remainder.startswith("\r\n") else "\n"
@@ -94,7 +97,7 @@ def _replace_block(readme: str, section: str, lines: list[str]) -> str:
 
 
 def render_readme(readme: str, materials: list[dict]) -> str:
-    """Render the two catalogue tables while retaining the surrounding README."""
+    """Render the two catalogue tables while retaining the surrounding material document."""
     solids, liquids = _material_rows(materials)
     if not liquids:
         liquids = ["", "No liquid datasets are currently listed."]
@@ -103,12 +106,12 @@ def render_readme(readme: str, materials: list[dict]) -> str:
 
 
 def main() -> None:
-    """Regenerate the README, or fail if its generated tables are stale."""
+    """Regenerate the material catalogue, or fail if its generated tables are stale."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check the tables without writing")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    readme_path = root / "README.md"
+    readme_path = root / "docs" / "materials.md"
     manifest_path = root / "materials" / "manifest.json"
     try:
         readme = readme_path.read_bytes().decode("utf-8")
@@ -117,7 +120,7 @@ def main() -> None:
         if generated != readme:
             if args.check:
                 parser.exit(
-                    1, "README tables are stale. Run python tools/update_materials_readme.py.\n"
+                    1, "Material catalogue tables are stale. Run python tools/update_materials_readme.py.\n"
                 )
             readme_path.write_bytes(generated.encode("utf-8"))
     except (OSError, ValueError, KeyError, TypeError) as error:
