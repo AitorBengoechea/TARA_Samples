@@ -45,14 +45,21 @@ class MaterialDocumentationTests(unittest.TestCase):
     def test_generic_page_and_reference_figure_are_deterministic_and_read_only(self):
         digest=hashlib.sha256(self.path.read_bytes()).hexdigest()
         outputs=doc.generate(self.root)
-        page=(self.root/'docs/testium.md').read_text()
+        page=(self.root/'docs/materials/testium.md').read_text()
         self.assertIn('# Testium',page)
         self.assertIn('±2 meV',page)
         self.assertIn('Evidence for 2 meV shifts',page)
         self.assertIn('Characterization pending',page)
         self.assertIn(digest,page)
         self.assertIn('1–3',page)
-        figure=self.root/'docs/figures/testium/reference_vdos.svg'
+        self.assertIn('[Download the HDF5 dataset](../../materials/testium.h5)',page)
+        self.assertIn('[Material catalogue](../materials.md)',page)
+        self.assertIn('[Generate ENDF evaluations](../../README.md#',page)
+        self.assertIn('[expert generation guide](../generator.md)',page)
+        self.assertIn('[export guide](../project.md#',page)
+        self.assertIn('](figures/testium/reference_vdos.svg)',page)
+        self.assertFalse((self.root/'docs/testium.md').exists())
+        figure=self.root/'docs/materials/figures/testium/reference_vdos.svg'
         ElementTree.parse(figure)
         self.assertEqual(outputs,doc.generate(self.root,check=True))
         self.assertEqual(digest,hashlib.sha256(self.path.read_bytes()).hexdigest())
@@ -60,9 +67,9 @@ class MaterialDocumentationTests(unittest.TestCase):
     def test_check_is_read_only_and_detects_stale_output(self):
         with self.assertRaisesRegex(ValueError,'stale'):
             doc.generate(self.root,check=True)
-        self.assertFalse((self.root/'docs/testium.md').exists())
+        self.assertFalse((self.root/'docs/materials/testium.md').exists())
         doc.generate(self.root)
-        p=self.root/'docs/testium.md'; p.write_text(p.read_text()+'stale')
+        p=self.root/'docs/materials/testium.md'; p.write_text(p.read_text()+'stale')
         with self.assertRaisesRegex(ValueError,'stale'):
             doc.generate(self.root,check=True)
         self.assertTrue(p.read_text().endswith('stale'))
@@ -80,7 +87,7 @@ class MaterialDocumentationTests(unittest.TestCase):
             catalogue.material_ids([{'material_id':'../private'}])
 
     def test_authored_page_and_symlink_are_not_overwritten(self):
-        p=self.root/'docs/testium.md'; p.write_text('authored page')
+        p=self.root/'docs/materials/testium.md'; p.parent.mkdir(); p.write_text('authored page')
         with self.assertRaisesRegex(ValueError,'non-generated'):
             doc.generate(self.root)
         self.assertEqual(p.read_text(),'authored page')
@@ -90,14 +97,31 @@ class MaterialDocumentationTests(unittest.TestCase):
 
     def test_obsolete_generated_outputs_only_are_removed(self):
         doc.generate(self.root)
-        authored=self.root/'docs/authored.md'; authored.write_text('keep')
+        authored=self.root/'docs/materials/authored.md'; authored.write_text('keep')
+        unrelated=self.root/'docs/unrelated.md'; unrelated.write_text(doc.MARKER+'\nOutside material documentation')
+        other_figures=self.root/'docs/figures/testium'; other_figures.mkdir(parents=True)
+        other_figure=other_figures/'keep.svg'; other_figure.write_text(doc.MARKER+'\nOutside material figures')
         self.manifest.write_text('{"materials": []}')
         with self.assertRaisesRegex(ValueError,'stale'):
             doc.generate(self.root,check=True)
         doc.generate(self.root)
-        self.assertFalse((self.root/'docs/testium.md').exists())
+        self.assertFalse((self.root/'docs/materials/testium.md').exists())
         self.assertEqual(authored.read_text(),'keep')
+        self.assertTrue(unrelated.is_file())
+        self.assertTrue(other_figure.is_file())
+        self.assertFalse((self.root/'docs/materials/figures/testium/reference_vdos.svg').exists())
         doc.generate(self.root,check=True)
+
+    def test_symbolic_link_in_material_documentation_root_is_rejected(self):
+        pages=self.root/'docs/materials'
+        pages.symlink_to(self.root/'materials',target_is_directory=True)
+        with self.assertRaisesRegex(ValueError,'symbolic link'):
+            doc.generate(self.root)
+        pages.unlink(); pages.mkdir()
+        (pages/'figures').symlink_to(self.root/'materials',target_is_directory=True)
+        with self.assertRaisesRegex(ValueError,'symbolic link'):
+            doc.generate(self.root)
+        self.assertFalse((self.root/'materials/testium.md').exists())
 
     def test_stored_summary_renderer_uses_reader_results(self):
         # Exercise the presentation contract with supplied reader results; the

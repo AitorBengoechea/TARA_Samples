@@ -57,18 +57,18 @@ class UpdateMaterialsReadmeTests(unittest.TestCase):
             MATERIALS_TEMPLATE, [solid, overridden, liquid]
         )
         self.assertIn(
-            "| [Graphite](graphite.md) | JEFF-4.0 | "
+            "| [Graphite](materials/graphite.md) | JEFF-4.0 | "
             "[Default exploration (graphite-based)](#sampling-basis) | [HDF5](../materials/graphite.h5) |",
             rendered,
         )
-        self.assertIn("| [Aluminium](aluminium.md) | JEFF-4.0 | [Graphite](#sampling-basis) | [HDF5](../materials/aluminium.h5) |", rendered)
-        self.assertIn("| [Water](water.md) | 350.5 | ENDF/B-VIII.0 | [Water](#sampling-basis) | [HDF5](../materials/water.h5) |", rendered)
+        self.assertIn("| [Aluminium](materials/aluminium.md) | JEFF-4.0 | [Graphite](#sampling-basis) | [HDF5](../materials/aluminium.h5) |", rendered)
+        self.assertIn("| [Water](materials/water.md) | 350.5 | ENDF/B-VIII.0 | [Water](#sampling-basis) | [HDF5](../materials/water.h5) |", rendered)
         self.assertNotIn("293.6", rendered)
         self.assertIn("*Explanation of default sampling for solids.*", rendered)
 
     def test_legacy_fixture_and_empty_liquids(self):
         rendered = update_materials_readme.render_readme(MATERIALS_TEMPLATE, [GRAPHITE])
-        self.assertIn("| [Graphite](graphite.md) | JEFF-4.0 | [Unrecorded](#sampling-basis) | [HDF5](../materials/graphite.h5) |", rendered)
+        self.assertIn("| [Graphite](materials/graphite.md) | JEFF-4.0 | [Unrecorded](#sampling-basis) | [HDF5](../materials/graphite.h5) |", rendered)
         self.assertIn("No liquid datasets are currently listed.", rendered)
         self.assertTrue(rendered.endswith("Keep this paragraph.\n"))
 
@@ -96,7 +96,7 @@ class UpdateMaterialsReadmeTests(unittest.TestCase):
             subprocess.run(command, check=True)
             subprocess.run([*command, "--check"], check=True)
             self.assertIn(
-                b"| [Graphite](graphite.md) | JEFF-4.0 | [Unrecorded](#sampling-basis) | [HDF5](../materials/graphite.h5) |\n",
+                b"| [Graphite](materials/graphite.md) | JEFF-4.0 | [Unrecorded](#sampling-basis) | [HDF5](../materials/graphite.h5) |\n",
                 catalogue.read_bytes(),
             )
             self.assertNotIn(b"Keep this paragraph", catalogue.read_bytes())

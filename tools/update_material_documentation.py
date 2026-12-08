@@ -226,7 +226,7 @@ def render_material(path, entry):
         verification = table(['Recorded acceptance information','Value'], [[label,text(validation.get(key))] for label,key in [('Verification temperature (K)','temperature_k'),('Relative tolerance','relative_tolerance'),('Equality convention','equality'),('Stochastic candidates','candidate_samples'),('Accepted stochastic spectra','accepted_samples'),('Rejected duplicates','rejected_duplicates'),('Reference included','includes_reference'),('MSD descriptor mass (amu)','msd_mass_amu'),('Policy','policy'),('Descriptors','properties')]])
     else:
         verification = 'No stored thermodynamic duplicate-verification record is available.'
-    provenance = table(['Dataset characteristic','Value'], [['File',f'[{identifier}.h5](../materials/{identifier}.h5)'],['File size',f'{path.stat().st_size:,} bytes'],['Dataset ID',text(dataset_id)],['HDF5 schema','6'],['Dataset generator version',text(meta.get('generator_version'))],['TARA generation version',text(meta.get('tara_version'))],['Reference sample ID','0'],['Stochastic sample IDs',f'1–{count:,}'],['Reconstruction metadata',', '.join(e.upper() for e in engines)]])
+    provenance = table(['Dataset characteristic','Value'], [['File',f'[{identifier}.h5](../../materials/{identifier}.h5)'],['File size',f'{path.stat().st_size:,} bytes'],['Dataset ID',text(dataset_id)],['HDF5 schema','6'],['Dataset generator version',text(meta.get('generator_version'))],['TARA generation version',text(meta.get('tara_version'))],['Reference sample ID','0'],['Stochastic sample IDs',f'1–{count:,}'],['Reconstruction metadata',', '.join(e.upper() for e in engines)]])
     model = ('For this fixed-VDOS solid, changing the calculation temperature changes thermal occupation, not the underlying stored spectrum.' if meta.get('temperature_model')=='fixed_vdos' else 'Consult the recorded sampling temperature and temperature model; the fixed-VDOS assumption is not inferred.')
     page = f'''{MARKER}
 
@@ -236,7 +236,7 @@ Stochastic vibrational spectra for thermal neutron scattering law evaluations.
 
 **Exploratory dataset — not an experimentally qualified uncertainty distribution.** Consult the recorded sampling basis and available characterization before scientific use.
 
-[Download the HDF5 dataset](../materials/{identifier}.h5) · [Material catalogue](materials.md) · [Generate ENDF evaluations](../README.md#quick-start--local-graphical-application)
+[Download the HDF5 dataset](../../materials/{identifier}.h5) · [Material catalogue](../materials.md) · [Generate ENDF evaluations](../../README.md#quick-start--local-graphical-application)
 
 ## 1. Reference evaluation
 
@@ -285,7 +285,7 @@ The mass and tolerance used for duplicate detection are numerical conventions; t
 
 {settings}
 
-See the [expert generation guide](generator.md) for numerical methods. Case populations are ensemble design choices, not experimentally established probabilities.
+See the [expert generation guide](../generator.md) for numerical methods. Case populations are ensemble design choices, not experimentally established probabilities.
 
 </details>
 
@@ -312,7 +312,7 @@ These recorded checks do not establish agreement with experimental thermodynamic
 
 These are historical generation identifiers. Actual export processing provenance is recorded in each generated archive.
 
-See the [material catalogue](materials.md) for common conventions and the [export guide](project.md#command-line-export) for utilization.
+See the [material catalogue](../materials.md) for common conventions and the [export guide](../project.md#command-line-export) for utilization.
 '''
     return page, figures
 
@@ -321,6 +321,11 @@ def generate(root, selected=None, check=False):
     materials = root / 'materials'; docs = root / 'docs'
     if materials.is_symlink() or docs.is_symlink() or not materials.is_dir() or not docs.is_dir():
         raise ValueError('Expected regular public materials and docs directories.')
+    pages = docs / 'materials'
+    figures_root = pages / 'figures'
+    for directory in (pages, figures_root):
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise ValueError(f'Expected regular documentation directory, not a symbolic link: {directory}.')
     manifest = materials / 'manifest.json'
     if manifest.is_symlink():
         raise ValueError('Manifest must not be a symbolic link.')
@@ -337,13 +342,11 @@ def generate(root, selected=None, check=False):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f'Expected regular published dataset: {path}.')
         page, figures = render_material(path, entry)
-        outputs[docs / f'{mid}.md'] = page
-        outputs.update({docs / 'figures' / mid / f: content for f,content in figures.items()})
+        outputs[pages / f'{mid}.md'] = page
+        outputs.update({figures_root / mid / f: content for f,content in figures.items()})
     # Remove obsolete outputs only when ownership is explicit. Never delete authored files.
-    candidates = list(docs.glob('*.md')) if selected is None else []
-    if (docs / 'figures').is_symlink():
-        raise ValueError('Figures directory must not be a symbolic link.')
-    for directory in (docs / 'figures').glob('*'):
+    candidates = list(pages.glob('*.md')) if selected is None else []
+    for directory in figures_root.glob('*'):
         if directory.is_symlink():
             raise ValueError(f'Symbolic link in figures directory: {directory}.')
         if directory.is_dir() and (selected is None or directory.name == selected):

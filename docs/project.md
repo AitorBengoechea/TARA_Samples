@@ -15,7 +15,7 @@ Omit `--seed` for a fresh random selection. Use the same seed, input filenames, 
 
 ## Catalogue maintenance and verification
 
-The [material catalogue](materials.md) and individual material pages are generated from the public HDF5 datasets and [material manifest](../materials/manifest.json). Do not edit the generated Markdown or figures directly. Install NumPy, SciPy and PyTables in the documentation environment; no TARA or native nuclear data engines are required. From the repository root:
+The [material catalogue](materials.md) and individual material pages are generated from the public HDF5 datasets and [material manifest](../materials/manifest.json). Individual material pages are stored in `docs/materials/<material_id>.md`, with their figures in `docs/materials/figures/<material_id>/`. Do not edit the generated Markdown or figures directly. Install NumPy, SciPy and PyTables in the documentation environment; no TARA or native nuclear data engines are required. From the repository root:
 
 ```bash
 python tools/update_material_documentation.py

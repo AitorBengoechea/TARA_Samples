@@ -11,7 +11,7 @@ The catalogue identifies the reference nuclear data evaluation and the scientifi
 <!-- BEGIN GENERATED SOLIDS -->
 | Material | Reference library | Sampling basis | Dataset |
 | --- | --- | --- | --- |
-| [Graphite](graphite.md) | JEFF-4.0 | [Default exploration (graphite-based)](#sampling-basis) | [HDF5](../materials/graphite.h5) |
+| [Graphite](materials/graphite.md) | JEFF-4.0 | [Default exploration (graphite-based)](#sampling-basis) | [HDF5](../materials/graphite.h5) |
 <!-- END GENERATED SOLIDS -->
 
 > **Prototype under development.** Published datasets support exploratory sensitivity studies. Consult the individual material pages for available characterization and qualification; the catalogue itself does not establish experimentally qualified uncertainty.

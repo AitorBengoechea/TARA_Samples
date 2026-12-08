@@ -134,7 +134,7 @@ def _material_rows(materials: list[dict]) -> tuple[list[str], list[str]]:
             raise ValueError(f"{material_id}: sampling_configuration must be an object.")
         state = entry["material_state"]
         columns = [
-            f"[{name}]({quote(material_id, safe='')}.md)",
+            f"[{name}](materials/{quote(material_id, safe='')}.md)",
             _cell(entry["nuclear_data_library"]),
             f"[{sampling_basis(configuration)}](#sampling-basis)",
             f"[HDF5](../materials/{quote(material_id, safe='')}.h5)",

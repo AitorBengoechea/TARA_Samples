@@ -6,7 +6,7 @@ Stochastic vibrational spectra for thermal neutron scattering law evaluations.
 
 **Exploratory dataset — not an experimentally qualified uncertainty distribution.** Consult the recorded sampling basis and available characterization before scientific use.
 
-[Download the HDF5 dataset](../materials/graphite.h5) · [Material catalogue](materials.md) · [Generate ENDF evaluations](../README.md#quick-start--local-graphical-application)
+[Download the HDF5 dataset](../../materials/graphite.h5) · [Material catalogue](../materials.md) · [Generate ENDF evaluations](../../README.md#quick-start--local-graphical-application)
 
 ## 1. Reference evaluation
 
@@ -107,7 +107,7 @@ The mass and tolerance used for duplicate detection are numerical conventions; t
 | spatial method | diffeomorphic |
 | Ensemble partition strategy | systematic |
 
-See the [expert generation guide](generator.md) for numerical methods. Case populations are ensemble design choices, not experimentally established probabilities.
+See the [expert generation guide](../generator.md) for numerical methods. Case populations are ensemble design choices, not experimentally established probabilities.
 
 </details>
 
@@ -132,7 +132,7 @@ These recorded checks do not establish agreement with experimental thermodynamic
 
 | Dataset characteristic | Value |
 | --- | --- |
-| File | [graphite.h5](../materials/graphite.h5) |
+| File | [graphite.h5](../../materials/graphite.h5) |
 | File size | 98,963,675 bytes |
 | Dataset ID | ff543f26cf224353abf76d9ff4564fde |
 | HDF5 schema | 6 |
@@ -155,4 +155,4 @@ These recorded checks do not establish agreement with experimental thermodynamic
 
 These are historical generation identifiers. Actual export processing provenance is recorded in each generated archive.
 
-See the [material catalogue](materials.md) for common conventions and the [export guide](project.md#command-line-export) for utilization.
+See the [material catalogue](../materials.md) for common conventions and the [export guide](../project.md#command-line-export) for utilization.
