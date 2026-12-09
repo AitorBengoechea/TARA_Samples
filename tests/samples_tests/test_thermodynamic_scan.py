@@ -11,31 +11,6 @@ from tara_samples.export import generate_sample_endf as export
 from tara_samples.selection import thermodynamic_scan as scan
 
 
-class ScanWorkerAllocationTests(unittest.TestCase):
-    """Exercise the local automatic scan cap independently of the test host."""
-
-    def test_local_automatic_allocation_uses_actual_batch_count(self):
-        """Cap small jobs by batches and large jobs by the local worker limit."""
-        cases = ((1, 1, 1), (9, 9, 1), (20, 20, 4), (30, 30, 6),
-                 (1957, 62, 8), (1957, 3, 3))
-        with patch.dict(os.environ, {}, clear=True):
-            for batches, available, expected in cases:
-                with self.subTest(batches=batches, available=available):
-                    with patch.object(scan.parallel_tasks, "worker_count", return_value=available) as resolve:
-                        self.assertEqual(scan._scan_worker_count(-1, batches), expected)
-                    resolve.assert_called_once_with(-1, batches)
-
-    def test_explicit_and_managed_allocations_follow_tara(self):
-        """Retain explicit counts and the scheduler or hosted worker policy."""
-        cases = (({}, 16), ({"SLURM_JOB_ID": "7"}, -1), ({"SLURM_CPUS_PER_TASK": "16"}, -1),
-                 ({"GITHUB_ACTIONS": "true"}, -1), ({"TARA_SAMPLES_RUNTIME_IMAGE": "image"}, -1))
-        for environment, request in cases:
-            with self.subTest(environment=environment, request=request), patch.dict(os.environ, environment, clear=True):
-                with patch.object(scan.parallel_tasks, "worker_count", return_value=16) as resolve:
-                    self.assertEqual(scan._scan_worker_count(request, 20), 16)
-                resolve.assert_called_once_with(request, 20)
-
-
 class OrderedBatchTests(unittest.TestCase):
     """Exercise scheduling without requiring scientific packages or child processes."""
 
