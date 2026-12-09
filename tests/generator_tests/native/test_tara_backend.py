@@ -79,7 +79,7 @@ class TaraBackendTests(unittest.TestCase):
                                         secondary_label=None)
 
     def test_validate_reference_loaded_from_both_native_formats(self):
-        from create_dataset import _load_validated_reference
+        from dataset_generation.create_dataset import _load_validated_reference
         from dataset_generation.acceptance.scientific import validate_reference
 
         self.settings.auto_normalize = True

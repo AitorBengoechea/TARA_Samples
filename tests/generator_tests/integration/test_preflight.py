@@ -14,9 +14,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-import create_dataset as entry
-import dataset_parameters as config
-import sampling_parameters as sampling
+from dataset_generation import create_dataset as entry
+from dataset_generation import dataset_parameters as config
+from dataset_generation import sampling_parameters as sampling
 from dataset_generation.backends import tara as tara_backend
 
 
@@ -120,12 +120,15 @@ class ProductionPreflightTests(unittest.TestCase):
         wrapper_dir.mkdir()
         dispatcher = wrapper_dir / "dispatch_manual.sh"
         shutil.copyfile(repo / "hpc/dispatch_manual.sh", dispatcher)
-        (self.root / "create_dataset.py").write_text(
+        package = self.root / "dataset_generation"
+        shutil.copytree(repo / "dataset_generation", package, ignore=shutil.ignore_patterns("__pycache__"))
+        (package / "create_dataset.py").write_text(
             "from pathlib import Path\n"
-            "import dataset_parameters as config\n"
-            "import sampling_parameters as sampling\n"
+            "from dataset_generation import dataset_parameters as config\n"
+            "from dataset_generation import sampling_parameters as sampling\n"
             "from dataset_generation.workflow.production import main\n"
             "config.SOURCE_MATERIALS_ROOT = Path('source_materials')\n"
+            "config.PUBLIC_MATERIALS_ROOT = Path('public_materials')\n"
             "config.MATERIALS_ROOT = Path('materials')\n"
             "sampling.HDF5_CHUNK_ROWS = 0\n"
             "main()\n")

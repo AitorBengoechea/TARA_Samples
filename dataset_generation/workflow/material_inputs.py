@@ -5,7 +5,7 @@ from pathlib import Path
 from dataset_generation.common.identifiers import MATERIAL_COMPONENT
 import stat
 
-import dataset_parameters as dataset
+from dataset_generation import dataset_parameters as dataset
 from dataset_generation.workflow import material_catalog
 
 

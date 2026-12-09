@@ -5,8 +5,8 @@ from copy import deepcopy
 from pathlib import Path
 import secrets
 
-import dataset_parameters as dataset
-import sampling_parameters as sampling
+from dataset_generation import dataset_parameters as dataset
+from dataset_generation import sampling_parameters as sampling
 from dataset_generation import RunSettings
 from dataset_generation.sampling_engine import validate_sampling_operations
 from dataset_generation.workflow import material_catalog

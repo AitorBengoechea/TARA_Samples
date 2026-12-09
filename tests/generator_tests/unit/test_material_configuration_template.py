@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import tomllib
 import unittest
 
-import dataset_parameters as config
+from dataset_generation import dataset_parameters as config
 from dataset_generation.workflow import material_catalog
 
 

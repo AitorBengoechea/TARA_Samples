@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 # Project directories.
-DATASET_ROOT = Path(__file__).resolve().parent
+DATASET_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_MATERIALS_ROOT = DATASET_ROOT / "source_materials"
 PUBLIC_MATERIALS_ROOT = DATASET_ROOT / "materials"
 MATERIALS_ROOT = DATASET_ROOT / "generated_materials"
