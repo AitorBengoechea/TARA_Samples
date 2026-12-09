@@ -1,6 +1,7 @@
 """Regression coverage for reproducible statistical sample selection."""
 
 from concurrent.futures import ThreadPoolExecutor
+from importlib.metadata import version
 from importlib.util import find_spec
 import os
 from types import SimpleNamespace
@@ -56,6 +57,10 @@ class StatisticalSelectionTests(unittest.TestCase):
         with (
             patch.object(selection, "_SCORE_BATCH_SIZE", 65),
             patch.object(selection, "ThreadPoolExecutor", wraps=ThreadPoolExecutor) as executor,
+            patch.object(
+                selection, "version",
+                side_effect=lambda name: "test-tara" if name == "tara" else version(name),
+            ),
         ):
             serial = selection.select_from_scan(scan, 10, calibration_size=200)
             executor.assert_not_called()
