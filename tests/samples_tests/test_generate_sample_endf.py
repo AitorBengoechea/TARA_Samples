@@ -96,7 +96,7 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                     njoy_exec="fake", backend="ncrystal", sample_writer="one_pass", n_jobs=1)
             with ZipFile(output) as archive:
                 manifest = json.loads(archive.read("manifest.json"))
-                self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "samples/sample_0.endf", "samples/sample_1.endf", "samples/sample_2.endf"])
+                self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "export_ensemble", "samples/sample_0.endf", "samples/sample_1.endf", "samples/sample_2.endf"])
                 self.assertEqual(manifest["reference"]["writer"], "native")
                 self.assertEqual(manifest["reference"]["role"], "reference")
                 for index, record in enumerate([manifest["reference"], *manifest["samples"]]):
@@ -187,7 +187,7 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 manifest = json.loads(archive.read("manifest.json"))
                 sample_ids = [entry["sample_id"] for entry in manifest["samples"]]
                 self.assertEqual(sample_ids, pipeline._select_ids(10, 100000, 42))
-                self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5"] + [f"samples/sample_{i}.endf" for i in range(11)])
+                self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "export_ensemble"] + [f"samples/sample_{i}.endf" for i in range(11)])
                 reference = manifest["reference"]
                 self.assertEqual(reference, {"sample_id": 0, "export_index": 0, "file": "samples/sample_0.endf",
                                              "backend": "njoy", "writer": "native", "role": "reference",

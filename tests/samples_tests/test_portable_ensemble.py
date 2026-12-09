@@ -201,7 +201,7 @@ class PortableEnsembleTests(unittest.TestCase):
         self.assertEqual(payload["source_sample_ids"], [0, *self.ids])
         np.testing.assert_array_equal(payload["native_values"], np.vstack((reference, features[np.array(self.ids) - 1])))
 
-    def test_archive_adds_only_portable_member_and_preserves_endf(self):
+    def test_archive_adds_portable_members_and_preserves_endf(self):
         files = {}
         for sample_id in [0, *self.ids]:
             path = self.root / f"original-{sample_id}.endf"
@@ -217,18 +217,35 @@ class PortableEnsembleTests(unittest.TestCase):
                                   source_dataset=self.source)
         with ZipFile(current) as archive:
             saved = json.loads(archive.read("manifest.json"))
-            self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5"] +
+            self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "export_ensemble"] +
                              [f"samples/sample_{i}.endf" for i in range(5)])
             self.assertEqual(saved["ensemble"]["sha256"], dataset._sha256(self.target))
+            script = Path(pipeline.__file__).with_name("export_ensemble")
+            self.assertEqual(archive.read("export_ensemble"), script.read_bytes())
+            self.assertTrue(archive.getinfo("export_ensemble").external_attr >> 16 & 0o111)
+            self.assertEqual(saved["ensemble"]["export_script"],
+                             {"file": "export_ensemble", "sha256": dataset._sha256(script)})
             self.assertEqual({k: v for k, v in saved.items() if k != "ensemble"}, self.manifest)
             self.assertNotIn("ensemble", self.manifest)
         self.assertTrue(compare_endf_bundles.compare(previous, current)["exact_match"])
         damaged = self.root / "damaged.zip"
-        with ZipFile(current) as archive, ZipFile(damaged, "w") as out:
+        for member, error in (("ensemble.h5", "Portable ensemble member checksum"),
+                              ("export_ensemble", "Portable export script checksum")):
+            with ZipFile(current) as archive, ZipFile(damaged, "w") as out:
+                for name in archive.namelist():
+                    out.writestr(name, b"damaged" if name == member else archive.read(name))
+            with self.assertRaisesRegex(ValueError, error):
+                compare_endf_bundles.compare(previous, damaged)
+        # UI-07a archives remain readable even without the later script.
+        previous_portable = self.root / "previous-portable.zip"
+        with ZipFile(current) as archive, ZipFile(previous_portable, "w") as out:
+            older = json.loads(archive.read("manifest.json"))
+            older["ensemble"].pop("export_script")
             for name in archive.namelist():
-                out.writestr(name, b"damaged" if name == "ensemble.h5" else archive.read(name))
-        with self.assertRaisesRegex(ValueError, "Portable ensemble member checksum"):
-            compare_endf_bundles.compare(previous, damaged)
+                if name == "export_ensemble":
+                    continue
+                out.writestr(name, json.dumps(older) if name == "manifest.json" else archive.read(name))
+        self.assertTrue(compare_endf_bundles.compare(previous_portable, current)["exact_match"])
 
     def test_failed_portable_creation_blocks_publication(self):
         files = {}

@@ -473,7 +473,7 @@ class HostedEndfTests(unittest.TestCase):
         with ZipFile(output) as archive:
             manifest = json.loads(archive.read("manifest.json"))
             self.assertEqual([item["sample_id"] for item in manifest["samples"]], self.plan["sample_ids"])
-            self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5"] + [f"samples/sample_{i}.endf" for i in range(5)])
+            self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "export_ensemble"] + [f"samples/sample_{i}.endf" for i in range(5)])
             self.assertEqual(manifest["reference"]["sample_id"], 0)
             self.assertEqual(manifest["reference"]["export_index"], 0)
             self.assertEqual(manifest["reference"]["role"], "reference")

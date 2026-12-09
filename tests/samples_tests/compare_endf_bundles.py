@@ -50,6 +50,12 @@ def _index(archive):
                 or _digest(archive, 'ensemble.h5') != ensemble['sha256']):
             raise ValueError("Portable ensemble member checksum or layout mismatch.")
         expected.add('ensemble.h5')
+        script = ensemble.get('export_script')
+        if script is not None:
+            if (script.get('file') != 'export_ensemble' or 'export_ensemble' not in names
+                    or _digest(archive, 'export_ensemble') != script.get('sha256')):
+                raise ValueError("Portable export script checksum or layout mismatch.")
+            expected.add('export_ensemble')
     if set(names) != expected:
         raise ValueError("Unexpected or missing ZIP members.")
     return manifest, indexed

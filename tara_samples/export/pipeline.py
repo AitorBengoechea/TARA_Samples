@@ -352,6 +352,8 @@ def _publish_zip(output, archive, files, manifest, *, reference=None, characteri
         with performance.measure("portable_ensemble"):
             descriptor = portable_ensemble.write_ensemble(source_dataset, ensemble_path, manifest,
                                                            characterization=characterization)
+        script = Path(__file__).with_name("export_ensemble")
+        descriptor["export_script"] = {"file": "export_ensemble", "sha256": _sha256(script)}
         manifest = {**manifest, "ensemble": descriptor}
     html_report = (report.render_report(manifest) if characterization is None else
                    report.render_report(manifest, characterization=characterization))
@@ -360,6 +362,7 @@ def _publish_zip(output, archive, files, manifest, *, reference=None, characteri
         bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
         if ensemble_path is not None:
             bundle.write(ensemble_path, arcname="ensemble.h5")
+            bundle.write(script, arcname="export_ensemble")
         for record in records:
             path, _ = files[record["sample_id"]]
             bundle.write(path, arcname=record["file"])
