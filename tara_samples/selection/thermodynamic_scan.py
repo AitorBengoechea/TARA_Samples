@@ -9,6 +9,7 @@ from importlib.metadata import version
 from itertools import islice, tee
 import json
 import math
+import os
 from pathlib import Path
 from time import perf_counter
 
@@ -20,6 +21,8 @@ from .._shared.thermodynamics import checked_native_values
 
 QUALIFICATION_PROPERTIES = ("cv", "teff", "entropy", "zero_point_energy")
 _BATCH_STAGES = ("hdf5_read", "reconstruction", "thermodynamics")
+_LOCAL_SCAN_MAX_WORKERS = 8
+_LOCAL_SCAN_BATCHES_PER_WORKER = 5
 
 
 @dataclass(frozen=True)
@@ -302,6 +305,29 @@ def _ordered_calls(calls, workers):
                 future.cancel()
 
 
+def _scan_worker_count(n_jobs, batch_count):
+    """Resolve scan workers, applying the measured cap in local automatic mode.
+
+    Parameters
+    ----------
+    n_jobs : int
+        TARA worker request. A value of -1 enables automatic allocation.
+    batch_count : int
+        Number of planned topology-aware batches.
+
+    Returns
+    -------
+    int
+        Effective number of scan workers.
+    """
+    workers = parallel_tasks.worker_count(n_jobs, batch_count)
+    if n_jobs != -1 or any(os.environ.get(key) for key in (
+            "SLURM_JOB_ID", "SLURM_CPUS_PER_TASK", "GITHUB_ACTIONS", "TARA_SAMPLES_RUNTIME_IMAGE")):
+        return workers
+    # Give each process enough work to repay setup, while capping memory growth.
+    return min(workers, _LOCAL_SCAN_MAX_WORKERS, max(1, batch_count // _LOCAL_SCAN_BATCHES_PER_WORKER))
+
+
 class ThermodynamicScan:
     """Plan and stream thermodynamic feature batches in ascending stored ID order.
 
@@ -321,6 +347,7 @@ class ThermodynamicScan:
         Maximum spectra in a single topology-aware batch.
     n_jobs : int, optional
         TARA worker request. Use -1 for automatic or 1 for the serial reference.
+        Local automatic selection also caps workers by the planned batch count.
     mass_amu : float or None, optional
         Explicit physical atomic mass for the mass-dependent MSD feature.
     """
@@ -361,7 +388,7 @@ class ThermodynamicScan:
         self.batch_size = batch_size
         self.n_jobs = n_jobs
         batch_count = sum(math.ceil((block.stop - block.start) / batch_size) for block in self._ranges)
-        self.workers = parallel_tasks.worker_count(n_jobs, batch_count)
+        self.workers = _scan_worker_count(n_jobs, batch_count)
 
     def batches(self):
         """Yield one ID array and float64 feature matrix per ordered batch.
