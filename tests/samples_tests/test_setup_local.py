@@ -12,7 +12,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tara_samples.local import launch, setup_local as setup
+from tara_samples.local import launch, numerical_cache, setup_local as setup
 
 
 class SetupTests(unittest.TestCase):
@@ -76,7 +76,22 @@ class SetupTests(unittest.TestCase):
         self.assertIn("numpy==2.0", (self.runtime / "requirements-installed.txt").read_text())
         before = len(self.commands)
         self.install()
-        self.assertEqual(len(self.commands), before)
+        self.assertEqual(len(self.commands), before + 1)
+        self.assertEqual(self.commands[-1][0], self.commands[before - 1][0])
+        self.assertEqual(Path(self.commands[-1][0][3]).name, "numerical_cache.py")
+        self.assertEqual(self.commands[-1][1]["env"]["NUMBA_CACHE_DIR"], "")
+
+    def test_cache_failure_can_retry_without_runtime_rebuild(self):
+        """Retain the verified venv and NJOY after a cache-only failure."""
+        with patch.object(setup, "_prepare_numerical_cache", side_effect=RuntimeError("cache failed")):
+            with self.assertRaisesRegex(RuntimeError, "cache failed"):
+                self.install()
+        self.assertEqual(setup.installed_runtime(self.root, self.runtime), setup.runtime_paths(self.runtime))
+        before = len(self.commands)
+        with patch.object(setup.shutil, "which", return_value=None):
+            self.install()
+        self.assertEqual(len(self.commands), before + 1)
+        self.assertEqual(Path(self.commands[-1][0][3]).name, "numerical_cache.py")
 
     def test_setup_from_older_python_uses_selected_scientific_interpreter(self):
         self.scientific_python.return_value = "/opt/scientific/bin/python3.13"
@@ -137,6 +152,7 @@ class SetupTests(unittest.TestCase):
         record = json.loads(record_path.read_text())
         record.pop("njoy_sha256")
         record_path.write_text(json.dumps(record))
+        self.verify_tara.reset_mock()
         self.assertEqual(setup.installed_runtime(self.root, self.runtime), setup.runtime_paths(self.runtime))
         self.verify_tara.assert_called_once()
 
@@ -161,6 +177,53 @@ class SetupTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Linux and WSL"):
                 setup.setup(self.root, self.runtime)
         self.assertFalse(self.runtime.exists())
+
+
+class NumericalCacheTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.runtime = Path(temporary.name).resolve()
+        self.python = self.runtime / "venv/bin/python"
+        self.python.parent.mkdir(parents=True)
+        self.python.touch()
+        self.cache = self.runtime / "numba-cache/prepared-test"
+        self.cache.mkdir(parents=True)
+        self.receipt = self.runtime / numerical_cache.RECEIPT
+        self.receipt.write_text(json.dumps({
+            "cache": self.cache.name,
+            "identity": {
+                "python": sys.version, "host": numerical_cache._host(),
+                "runtime": str(self.runtime),
+                "files": {str(self.python): numerical_cache._stamp(self.python)},
+            },
+        }))
+
+    def configured_cache(self, environment):
+        """Return the cache environment as configured by the startup hook."""
+        with (patch.dict(os.environ, environment, clear=True),
+              patch.dict(sys.modules, {"numba": None}),
+              patch.object(sys, "prefix", str(self.runtime / "venv"))):
+            del sys.modules["numba"]
+            numerical_cache.configure()
+            return os.environ.get("NUMBA_CACHE_DIR")
+
+    def test_startup_uses_valid_cache_and_preserves_override(self):
+        self.assertEqual(self.configured_cache({}), str(self.cache))
+        self.assertEqual(self.configured_cache({"NUMBA_NUM_THREADS": "2"}), str(self.cache))
+        self.assertEqual(self.configured_cache({"NUMBA_CACHE_DIR": "trial-cache"}), "trial-cache")
+        self.assertIsNone(self.configured_cache({"NUMBA_CPU_NAME": "generic"}))
+
+    def test_startup_ignores_stale_missing_or_corrupt_receipt(self):
+        with patch.object(numerical_cache, "_host", return_value="another-host"):
+            self.assertIsNone(self.configured_cache({}))
+        self.cache.rmdir()
+        self.assertIsNone(self.configured_cache({}))
+        self.cache.mkdir()
+        self.python.write_text("changed interpreter")
+        self.assertIsNone(self.configured_cache({}))
+        self.receipt.write_text("{")
+        self.assertIsNone(self.configured_cache({}))
 
 
 class InterpreterDiscoveryTests(unittest.TestCase):

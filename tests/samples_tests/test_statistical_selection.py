@@ -1,5 +1,7 @@
 """Regression coverage for reproducible statistical sample selection."""
 
+from concurrent.futures import ThreadPoolExecutor
+from importlib.metadata import version
 from importlib.util import find_spec
 import os
 from types import SimpleNamespace
@@ -34,10 +36,40 @@ class StatisticalSelectionTests(unittest.TestCase):
                     count=3, first_id=4, calculation=SimpleNamespace(properties=("cv", "teff")),
                     batches=lambda: (result for result in [(batch_ids, batch_values)]),
                 )
-                with patch.object(selection, "select_ensemble") as select:
+                with patch.object(selection, "_select_ensemble") as select:
                     with self.assertRaises(ValueError):
                         selection.select_from_scan(scan, 2)
                     select.assert_not_called()
+
+    def test_scoring_threads_preserve_selection_across_batch_boundaries(self):
+        """Keep the exact mask, IDs and policy for uneven prediction batches."""
+        import numpy as np
+
+        features = np.random.default_rng(16).normal(size=(521, 4))
+        ids = np.arange(1, len(features) + 1)
+        scan = SimpleNamespace(
+            count=len(ids), first_id=1, workers=1,
+            calculation=SimpleNamespace(dataset_id="test", temperature_k=293.6, properties=(
+                "cv", "teff", "entropy", "zero_point_energy",
+            )),
+            batches=lambda: (batch for batch in ((ids, features),)),
+        )
+        with (
+            patch.object(selection, "_SCORE_BATCH_SIZE", 65),
+            patch.object(selection, "ThreadPoolExecutor", wraps=ThreadPoolExecutor) as executor,
+            patch.object(
+                selection, "version",
+                side_effect=lambda name: "test-tara" if name == "tara" else version(name),
+            ),
+        ):
+            serial = selection.select_from_scan(scan, 10, calibration_size=200)
+            executor.assert_not_called()
+            scan.workers = 8
+            concurrent = selection.select_from_scan(scan, 10, calibration_size=200)
+            executor.assert_called_once_with(max_workers=4)
+        np.testing.assert_array_equal(concurrent.inlier_mask, serial.inlier_mask)
+        self.assertEqual(concurrent.selected_ids, serial.selected_ids)
+        self.assertEqual(concurrent.policy, serial.policy)
 
     def test_seeded_calibration_reproduces_selection_with_correlated_features(self):
         """Keep selected outcomes stable and exclude a distant synthetic cluster."""

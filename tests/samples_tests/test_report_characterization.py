@@ -116,16 +116,17 @@ class CharacterizationTests(unittest.TestCase):
             yield ids[:3], features[:3]
             yield ids[3:], features[3:]
 
-        scan = SimpleNamespace(count=6, first_id=1, batches=batches,
+        scan = SimpleNamespace(count=6, first_id=1, workers=4, batches=batches,
                                calculation=SimpleNamespace(properties=thermodynamic_scan.QUALIFICATION_PROPERTIES,
                                                            dataset_id='fixture', temperature_k=293.6))
         original = statistical_selection.StatisticalSelection((2, 5), np.ones(6, dtype=bool), {}, {})
-        with (patch.object(statistical_selection, 'select_ensemble', return_value=original) as selector,
+        with (patch.object(statistical_selection, '_select_ensemble', return_value=original) as selector,
               patch.object(statistical_selection, 'version', return_value='1.1.10'),
               patch.object(science, 'characterize_selection', return_value={'fixture': True}) as summarize):
             enriched = statistical_selection.select_from_scan(scan, 2, characterize=True)
             self.assertEqual(calls, [1])
             selector.assert_called_once()
+            self.assertEqual(selector.call_args.kwargs['scoring_workers'], 4)
             summarize.assert_called_once()
             np.testing.assert_array_equal(summarize.call_args.args[2], features)
             plain = statistical_selection.select_from_scan(scan, 2)
