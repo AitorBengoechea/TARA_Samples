@@ -10,7 +10,7 @@ python -m tara_samples.export.generate_sample_endf graphite 293.6 10 output/grap
   --backend ncrystal --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
 ```
 
-By default NCrystal writes the ENDF files with its native writer. The archive contains ten stochastic ENDF files, a separate native reference in `reference/`, and a provenance manifest. As in the NJOY route, one stochastic file must pass TARA’s NJOY ACE conversion before the ZIP is published.
+By default NCrystal writes the ENDF files with its native writer. The archive contains eleven ENDF files under `samples/`: the native reference `sample_0.endf` and ten stochastic files `sample_1.endf` through `sample_10.endf`. At the archive root, `report.html` provides the offline evaluation report and `manifest.json` maps export indices to original dataset sample IDs. As in the NJOY route, one stochastic file must pass TARA’s NJOY ACE conversion before the ZIP is published.
 
 ## Experimental one-pass writer
 

@@ -10,13 +10,14 @@ from http.client import HTTPConnection
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from tara_samples.local import launch
 
 
 REQUEST = {"material": "graphite", "temperature_k": 293.6, "count": 2}
+REPORT = b'<!doctype html><title>Fixture report</title><a href="manifest.json">Manifest</a>'
 
 
 class LocalLaunchTests(unittest.TestCase):
@@ -38,12 +39,14 @@ class LocalLaunchTests(unittest.TestCase):
                 raise ValueError("ACE failed")
             update("publish_results")
             with ZipFile(directory / "endf-samples.zip", "w") as archive:
+                archive.writestr("report.html", REPORT)
                 archive.writestr("manifest.json", json.dumps({
                     **request, "samples": [{"sample_id": 9, "encoded_temperature_k": 293.6},
                                             {"sample_id": 12, "encoded_temperature_k": 293.6}],
                     "reference_library": "JEFF-4.0", "engine": "njoy",
+                    "reference": {"sample_id": 0, "encoded_temperature_k": 293.6},
                     "runtime": {"tara_version": "1.1.10"}, "dataset_id": "fixture-id",
-                    "ace_validation": {"sample_id": 9},
+                    "ace_validation": {"sample_id": 9, "export_index": 1},
                 }))
 
         self.requests = launch.LocalRequests(self.root, runner)
@@ -102,6 +105,7 @@ class LocalLaunchTests(unittest.TestCase):
                         {**navigation, "Sec-Fetch-Mode": "cors"}):
             self.assertEqual(self.http("GET", "/", auth=False, headers=headers)[0], 403)
         for path in ("/api/requests/unknown", "/api/requests/unknown/download",
+                     "/api/requests/unknown/report", "/api/requests/unknown/manifest",
                      "/request-backend.mjs"):
             self.assertEqual(self.http("GET", path, headers=navigation)[0], 403)
         self.assertEqual(self.http("POST", "/api/requests", REQUEST, headers=navigation)[0], 403)
@@ -144,7 +148,8 @@ class LocalLaunchTests(unittest.TestCase):
         self.assertEqual(status["summary"], {
             "material": "graphite", "material_state": "solid", "temperature_k": 293.6,
             "encoded_temperatures_k": [293.6],
-            "sample_count": 2, "reference_library": "JEFF-4.0", "engine": "njoy",
+            "sample_count": 2, "reference_included": True, "ace_export_index": 1,
+            "reference_library": "JEFF-4.0", "engine": "njoy",
             "tara_version": "1.1.10", "dataset_id": "fixture-id", "ace_sample_id": 9,
             "archive_bytes": (self.root / identifier / "endf-samples.zip").stat().st_size,
         })
@@ -157,6 +162,43 @@ class LocalLaunchTests(unittest.TestCase):
         self.requests.join()
         self.assertNotEqual(next_id, identifier)
         self.assertTrue((self.root / identifier / "endf-samples.zip").exists())
+
+    def test_report_members_are_authenticated_and_bound_to_successful_request(self):
+        identifier = self.submit()
+        route = f"/api/requests/{identifier}"
+        for member in ("report", "manifest"):
+            self.assertEqual(self.http("GET", f"{route}/{member}", auth=False)[0], 403)
+            self.assertEqual(self.http("GET", f"{route}/{member}")[0], 409)
+        self.release.set()
+        self.requests.join()
+        with ZipFile(self.root / identifier / "endf-samples.zip") as source:
+            self.assertEqual(self.http("GET", route + "/report"), (200, source.read("report.html")))
+            self.assertEqual(self.http("GET", route + "/manifest"), (200, source.read("manifest.json")))
+        for member in ("report", "manifest"):
+            self.assertEqual(self.http("GET", f"{route}/{member}", auth=False)[0], 403)
+            self.assertEqual(self.http("GET", f"{route}/{member}", headers={"Origin": "https://evil.example"})[0], 403)
+            self.assertEqual(self.http("GET", f"/api/requests/unknown/{member}")[0], 404)
+        self.assertEqual(self.http("GET", route + "/report.html")[0], 404)
+        self.assertEqual(self.http("GET", route + "/../report")[0], 404)
+        next_id = self.submit()
+        self.requests.join()
+        self.assertNotEqual(next_id, identifier)
+        self.assertEqual(self.http("GET", route + "/report")[0], 404)
+
+    def test_missing_report_does_not_disable_zip_download(self):
+        identifier = self.submit()
+        self.release.set()
+        self.requests.join()
+        archive = self.root / identifier / "endf-samples.zip"
+        with ZipFile(archive) as source:
+            manifest = source.read("manifest.json")
+        with ZipFile(archive, "w") as source:
+            source.writestr("manifest.json", manifest)
+        route = f"/api/requests/{identifier}"
+        self.assertEqual(self.http("GET", route + "/report")[0], 404)
+        self.assertEqual(self.http("GET", route + "/download")[0], 200)
+        archive.write_bytes(b"not a ZIP")
+        self.assertEqual(self.http("GET", route + "/report")[0], 500)
 
     def test_ace_failure_never_enables_download(self):
         self.fail = True
@@ -171,6 +213,8 @@ class LocalLaunchTests(unittest.TestCase):
         self.assertFalse(status["download_available"])
         self.assertIsNone(status["summary"])
         self.assertEqual(self.http("GET", route + "/download")[0], 409)
+        self.assertEqual(self.http("GET", route + "/report")[0], 409)
+        self.assertEqual(self.http("GET", route + "/manifest")[0], 409)
         self.assertFalse((self.root / identifier / "endf-samples.zip").exists())
 
     def test_close_rejects_unauthorized_and_active_requests(self):
@@ -387,19 +431,101 @@ class EnvironmentCheckTests(unittest.TestCase):
         server.assert_not_called()
 
     def test_owned_window_closes_after_server_stops(self):
-        with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env", "--n-jobs", "1"]),
+        # A browser can request the actual page synchronously during launch.
+        # Before the correction that request would time out before serve_forever.
+        requests = Mock()
+        window = Mock()
+        order = []
+        requests.join.side_effect = lambda: order.append("requests joined")
+        window.close.side_effect = lambda: order.append("window closed")
+        with launch.LocalServer(0, requests) as server:
+            def open_window(url):
+                self.assertEqual(url, server.origin + "/")
+                connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                try:
+                    connection.request("GET", "/")
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertIn(server.token.encode(), response.read())
+                    connection.request("POST", "/api/close", headers={"X-TARA-Session": server.token})
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    response.read()
+                finally:
+                    connection.close()
+                return window
+
+            with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", str(self.base), "--active-env", "--n-jobs", "1"]),
+                  patch.object(launch, "check_environment", return_value=[]),
+                  patch.object(launch, "LocalServer", return_value=server),
+                  patch.object(launch, "LocalRequests", return_value=requests),
+                  patch.object(launch.application_window, "open_application_window", side_effect=open_window) as start,
+                  patch.object(launch, "open_browser") as fallback,
+                  redirect_stdout(StringIO())):
+                launch.main()
+            start.assert_called_once_with(server.origin + "/")
+        self.assertEqual(order, ["requests joined", "window closed"])
+        requests.begin_close.assert_called_once()
+        fallback.assert_not_called()
+
+    def test_fallback_browser_can_access_live_server(self):
+        requests = Mock()
+        with launch.LocalServer(0, requests) as server:
+            def fallback(url):
+                self.assertEqual(url, server.origin + "/")
+                connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                try:
+                    connection.request("GET", "/")
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    response.read()
+                    connection.request("POST", "/api/close", headers={"X-TARA-Session": server.token})
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    response.read()
+                finally:
+                    connection.close()
+                return True
+
+            with (patch.object(launch.application_window, "open_application_window", return_value=None),
+                  patch.object(launch, "open_browser", side_effect=fallback) as browser,
+                  redirect_stdout(StringIO()) as log):
+                launch._serve_with_browser(server, server.origin + "/")
+            browser.assert_called_once_with(server.origin + "/")
+        self.assertIn("normal browser tab", log.getvalue())
+        requests.join.assert_called_once()
+
+    def test_interrupted_browser_start_stops_server_and_joins_requests(self):
+        requests = Mock()
+        with launch.LocalServer(0, requests) as server:
+            with (patch.object(launch.application_window, "open_application_window", side_effect=KeyboardInterrupt),
+                  self.assertRaises(KeyboardInterrupt)):
+                launch._serve_with_browser(server, server.origin + "/")
+            self.assertFalse(any(thread.name == "tara-http-server" for thread in threading.enumerate()))
+        requests.join.assert_called_once()
+
+    def test_server_failure_prevents_browser_launch(self):
+        requests = Mock()
+        with launch.LocalServer(0, requests) as server:
+            with (patch.object(server, "serve_forever", side_effect=OSError("server failure")),
+                  patch.object(launch.application_window, "open_application_window") as start,
+                  self.assertRaisesRegex(OSError, "server failure")):
+                launch._serve_with_browser(server, server.origin + "/")
+        start.assert_not_called()
+        requests.join.assert_called_once()
+
+    def test_no_browser_retains_direct_server_mode(self):
+        with (patch.object(launch.sys, "argv", ["launch.py", "--no-browser", "--base-endf", str(self.base), "--active-env", "--n-jobs", "1"]),
               patch.object(launch, "check_environment", return_value=[]),
               patch.object(launch, "LocalServer") as server,
               patch.object(launch, "LocalRequests") as requests,
               patch.object(launch.application_window, "open_application_window") as window,
               patch.object(launch, "open_browser") as fallback,
               redirect_stdout(StringIO())):
-            server.return_value.__enter__.return_value.origin = "http://127.0.0.1:37249"
             launch.main()
-        window.assert_called_once_with("http://127.0.0.1:37249/")
         server.return_value.__enter__.return_value.serve_forever.assert_called_once()
         requests.return_value.join.assert_called_once()
-        window.return_value.close.assert_called_once()
+        window.assert_not_called()
         fallback.assert_not_called()
 
     def test_failed_preflight_prevents_browser_and_server(self):

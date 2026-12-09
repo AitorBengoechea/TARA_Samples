@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from . import ncrystal_mf7
+from . import ncrystal_mf7, report, portable_ensemble
 from .._shared.format_records import LEAPR_CARD_FIELDS
 from ..dataset import (
     ROOT, _sha256, _validate_temperature, _read_json, _ids_in_range,
@@ -54,11 +54,27 @@ def _leapr_calls(data, metadata, sample_ids, temperature, work):
     template = _leapr_template(parameters)
     seen = set()
     expected = set(sample_ids)
+
+    def spectra():
+        # Sample zero is stored separately from the stochastic case intervals.
+        # Keep the original ordered positive IDs for sparse reconstruction.
+        stochastic_ids = [sample_id for sample_id in sample_ids if sample_id != 0]
+        if stochastic_ids:
+            yield from _reconstruct(data, metadata, stochastic_ids)
+        if 0 in expected:
+            yield 0, _read_reference(data, metadata)
+
     for sample_id, spectrum in performance.timed_iter(
-            "spectrum_reconstruction", _reconstruct(data, metadata, sample_ids)):
+            "spectrum_reconstruction", spectra()):
         if sample_id in seen or sample_id not in expected:
             raise ValueError(f"Unexpected or duplicate reconstructed sample ID {sample_id}.")
         path = work / f"sample_{sample_id:06d}.endf"
+        if sample_id == 0:
+            # The reference is last in this iterator; do not change stochastic comments.
+            template.footer_comments[1:3] = [
+                "'NJOY LEAPR calculation from the stored reference spectrum'/\n",
+                "'Unperturbed published reference, dataset sample ID 0'/\n",
+            ]
         module = serialize_leapr_spectrum(
             template, spectrum, temperature=temperature, export_full_spectra=True,
             material_state="solid",
@@ -308,15 +324,48 @@ def _runtime_provenance(njoy_exec):
     return runtime
 
 
-def _publish_zip(output, archive, files, manifest, *, reference=None):
+def _export_filename(index):
+    """Relative path of a sequentially numbered ENDF archive member."""
+    return f"samples/sample_{index}.endf"
+
+
+def _publish_zip(output, archive, files, manifest, *, reference=None, characterization=None,
+                 source_dataset=None):
     """Write a staged archive and publish it without replacing an existing ZIP."""
+    records = [manifest["reference"], *manifest["samples"]]
+    ids = [record["sample_id"] for record in records]
+    if ids != sorted(set(ids)) or ids[0] != 0 or len(ids) < 2 or set(files) != set(ids):
+        raise ValueError("Invalid or incomplete ENDF publication records.")
+    if reference is not None and reference != files[0][0]:
+        raise ValueError("Reference path does not match the validated ENDF file.")
+    for index, record in enumerate(records):
+        if (record["export_index"] != index or record["file"] != _export_filename(index)
+                or record["role"] != ("reference" if index == 0 else "stochastic")
+                or record["encoded_temperature_k"] != files[record["sample_id"]][1]):
+            raise ValueError("Invalid sequential ENDF publication mapping.")
+    ace = manifest["ace_validation"]
+    if ace["sample_id"] != ids[1] or ace["export_index"] != 1:
+        raise ValueError("ACE validation does not match the first stochastic evaluation.")
+    ensemble_path = None
+    if source_dataset is not None:
+        ensemble_path = archive.with_name("ensemble.h5")
+        with performance.measure("portable_ensemble"):
+            descriptor = portable_ensemble.write_ensemble(source_dataset, ensemble_path, manifest,
+                                                           characterization=characterization)
+        script = Path(__file__).with_name("export_ensemble")
+        descriptor["export_script"] = {"file": "export_ensemble", "sha256": _sha256(script)}
+        manifest = {**manifest, "ensemble": descriptor}
+    html_report = (report.render_report(manifest) if characterization is None else
+                   report.render_report(manifest, characterization=characterization))
     with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
-        for sample in manifest["samples"]:
-            path, _ = files[sample["sample_id"]]
-            bundle.write(path, arcname=path.name)
-        if reference is not None:
-            bundle.write(reference, arcname=manifest["reference"]["file"])
+        bundle.writestr("report.html", html_report, compresslevel=9)
         bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
+        if ensemble_path is not None:
+            bundle.write(ensemble_path, arcname="ensemble.h5")
+            bundle.write(script, arcname="export_ensemble")
+        for record in records:
+            path, _ = files[record["sample_id"]]
+            bundle.write(path, arcname=record["file"])
     output.hardlink_to(archive)
 
 
@@ -336,6 +385,8 @@ def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature
     """Construct the common local and hosted provenance manifest."""
     manifest = {
         "material": material,
+        "material_state": metadata["state"],
+        "dataset_sample_count": metadata["n_samples"],
         "dataset_id": dataset_id,
         "dataset_sha256": dataset_sha256,
         "reference_library": metadata["nuclear_data_library"],
@@ -346,13 +397,16 @@ def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature
         "engine": backend,
         "runtime": runtime,
         "selection_seed": seed,
+        "reference": {"sample_id": 0, "export_index": 0, "file": _export_filename(0),
+                      "backend": backend, "writer": "native", "role": "reference",
+                      "encoded_temperature_k": files[0][1]},
         "samples": [
-            {"sample_id": sample_id, "file": files[sample_id][0].name,
+            {"sample_id": sample_id, "export_index": index, "file": _export_filename(index),
              "backend": backend, "writer": sample_writer, "role": "stochastic",
              "encoded_temperature_k": files[sample_id][1]}
-            for sample_id in sample_ids
+            for index, sample_id in enumerate(sample_ids, start=1)
         ],
-        "ace_validation": {"sample_id": sample_ids[0], "ace_sha256": ace_hash,
+        "ace_validation": {"sample_id": sample_ids[0], "export_index": 1, "ace_sha256": ace_hash,
                            "base_endf_sha256": base_endf_sha256},
     }
     selection = selection_plan.manifest_entry(plan)
@@ -370,7 +424,9 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
         n_jobs = -1 if backend == "njoy" else 1
     if backend != "njoy" and n_jobs != 1:
         raise ValueError("Parallel execution is currently supported only for NJOY.")
-    workers = parallel_tasks.worker_count(n_jobs, count)
+    if count < 1:
+        raise ValueError("At least one stochastic sample is required.")
+    workers = parallel_tasks.worker_count(n_jobs, count + 1)
     if n_jobs != 1:
         print(f"NJOY worker allocation: {workers}", flush=True)
     if sample_writer == "one_pass" and material != "graphite":
@@ -406,12 +462,15 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
                     selection_plan.validate_statistical_plan(plan, dataset_id, metadata["n_samples"])
                     sample_ids = plan["sample_ids"]
             if backend == "njoy":
+                # Preserve the first stochastic ID for early ACE. The reference
+                # joins the same bounded generation/validation worker pool.
+                export_ids = [*sample_ids, 0]
                 with performance.measure("generation_and_validation"):
                     if workers > 1:
-                        files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work,
+                        files = _generate_endf(data, metadata, export_ids, temperature, njoy_exec, work,
                                                n_jobs=n_jobs, ace_base=base_endf.resolve(), ace_results=ace_results)
                     else:
-                        files = _generate_endf(data, metadata, sample_ids, temperature, njoy_exec, work, n_jobs=n_jobs)
+                        files = _generate_endf(data, metadata, export_ids, temperature, njoy_exec, work, n_jobs=n_jobs)
             else:
                 parameters = _read_json(data.get_node(parameters_path))
                 spectrum = _read_reference(data, metadata)
@@ -419,6 +478,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
                     parameters, spectrum, _reconstruct(data, metadata, sample_ids, reference=spectrum),
                     sample_ids, temperature, work, sample_writer, elastic_mode or "mixed",
                 )
+                reference_path, ref_record = reference
+                files[0] = (reference_path, ref_record["encoded_temperature_k"])
         ace_id = sample_ids[0]
         ace_start = perf_counter()
         if ace_results:
@@ -442,10 +503,14 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
         reference_path = None
         if reference is not None:
             reference_path, ref_record = reference
-            manifest["reference"] = {**ref_record, "file": f"reference/{reference_path.name}"}
+            manifest["reference"].update(ref_record)
             manifest["ncrystal"] = {**writer_info, "complete": True}
             manifest["ace_validation"]["elapsed_seconds"] = ace_seconds
             for record in manifest["samples"]:
                 record.update(records[record["sample_id"]])
         with performance.measure("zip_packaging"):
-            _publish_zip(output, work / "samples.zip", files, manifest, reference=reference_path)
+            options = {"reference": reference_path, "source_dataset": dataset}
+            characterization = selection_plan.report_data(plan)
+            if characterization is not None:
+                options["characterization"] = characterization
+            _publish_zip(output, work / "samples.zip", files, manifest, **options)

@@ -46,10 +46,30 @@ def validate_seeded_plan(plan, dataset_id, available):
 
 
 def _digest(plan):
-    """Hash the JSON form of the request, provenance, and selected IDs."""
-    payload = {key: value for key, value in plan.items() if key != "selection_plan_sha256"}
+    """Hash the scientific plan; independently bind optional report data."""
+    payload = {key: value for key, value in plan.items()
+               if key not in ("selection_plan_sha256", "report_characterization")}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _report_digest(plan_digest, characterization):
+    payload = {"selection_plan_sha256": plan_digest, "data": characterization}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                    allow_nan=False).encode()).hexdigest()
+
+
+def report_data(plan):
+    """Read an independently bound report payload, never alter scientific provenance."""
+    if plan is None or "report_characterization" not in plan:
+        return None
+    envelope = plan["report_characterization"]
+    if (not isinstance(envelope, dict) or set(envelope) != {"data", "sha256"}
+            or not isinstance(envelope["data"], dict)
+            or "selection_plan_sha256" not in plan
+            or envelope["sha256"] != _report_digest(plan["selection_plan_sha256"], envelope["data"])):
+        raise ValueError("Report characterization checksum mismatch.")
+    return envelope["data"]
 
 
 def manifest_entry(plan):
@@ -93,7 +113,7 @@ def build_statistical_plan(material, temperature, count, seed, *, backend, n_job
     scan = thermodynamic_scan.ThermodynamicScan(
         dataset, temperature, thermodynamic_scan.QUALIFICATION_PROPERTIES, available, n_jobs=n_jobs,
     )
-    result = statistical_selection.select_from_scan(scan, count, seed=seed)
+    result = statistical_selection.select_from_scan(scan, count, seed=seed, characterize=True)
     if published._sha256(dataset) != dataset_hash:
         raise ValueError("The dataset changed during statistical selection.")
     # Keep the in-process plan identical to its serialized representation.
@@ -104,6 +124,11 @@ def build_statistical_plan(material, temperature, count, seed, *, backend, n_job
         "dataset_id": dataset_id, "dataset_sha256": dataset_hash, "selection_policy": policy,
     }
     plan["selection_plan_sha256"] = _digest(plan)
+    if result.characterization is not None:
+        plan["report_characterization"] = {
+            "data": result.characterization,
+            "sha256": _report_digest(plan["selection_plan_sha256"], result.characterization),
+        }
     validate_statistical_plan(plan, dataset_id, available)
     report = performance.current()
     if report is not None:
@@ -143,3 +168,4 @@ def validate_statistical_plan(plan, dataset_id, available):
         raise ValueError("Statistical selection provenance does not match the request or dataset.")
     if plan.get("selection_plan_sha256") != _digest(plan):
         raise ValueError("Statistical selection plan checksum mismatch.")
+    report_data(plan)

@@ -5,6 +5,7 @@ import io
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -30,10 +31,55 @@ class ApplicationWindowTests(unittest.TestCase):
             self.assertTrue(window.profile.is_dir())
             self.assertEqual(start.call_args.args[0][:3], ["/browser", f"--app={URL}",
                                                           f"--user-data-dir={window.profile}"])
+            self.assertIn("--password-store=basic", start.call_args.args[0])
             window.close()
             process.terminate.assert_called_once()
             process.kill.assert_not_called()
             self.assertFalse(window.profile.exists())
+
+    def test_non_linux_keeps_native_password_store(self):
+        process = Mock()
+        process.wait.side_effect = subprocess.TimeoutExpired("browser", 0.5)
+        process.poll.return_value = 0
+        for platform in ("win32", "darwin"):
+            with (self.subTest(platform=platform),
+                  patch.object(app, "is_wsl", return_value=False),
+                  patch.object(app.sys, "platform", platform),
+                  patch.object(app, "_native_browser", return_value="/browser"),
+                  patch.object(app.subprocess, "Popen", return_value=process) as start):
+                window = app.open_application_window(URL)
+                try:
+                    self.assertFalse(any(arg.startswith("--password-store=") for arg in start.call_args.args[0]))
+                finally:
+                    window.close()
+
+    def test_native_early_exit_reports_status_and_removes_profile(self):
+        process = Mock()
+        process.wait.return_value = 7
+        process.poll.return_value = 7
+        with (patch.object(app, "is_wsl", return_value=False),
+              patch.object(app.sys, "platform", "linux"),
+              patch.dict(app.os.environ, {"DISPLAY": ":0"}, clear=True),
+              patch.object(app, "_native_browser", return_value="/browser"),
+              patch.object(app.subprocess, "Popen", return_value=process) as start,
+              redirect_stderr(io.StringIO()) as stderr):
+            self.assertIsNone(app.open_application_window(URL))
+        self.assertIn("status 7", stderr.getvalue())
+        profile = Path(start.call_args.args[0][2].split("=", 1)[1])
+        self.assertFalse(profile.exists())
+        process.terminate.assert_not_called()
+
+    def test_native_spawn_failure_reports_error_and_removes_profile(self):
+        with (patch.object(app, "is_wsl", return_value=False),
+              patch.object(app.sys, "platform", "linux"),
+              patch.dict(app.os.environ, {"DISPLAY": ":0"}, clear=True),
+              patch.object(app, "_native_browser", return_value="/browser"),
+              patch.object(app.subprocess, "Popen", side_effect=PermissionError) as start,
+              redirect_stderr(io.StringIO()) as stderr):
+            self.assertIsNone(app.open_application_window(URL))
+        self.assertIn("PermissionError", stderr.getvalue())
+        profile = Path(start.call_args.args[0][2].split("=", 1)[1])
+        self.assertFalse(profile.exists())
 
     def test_native_already_closed_does_not_signal_other_processes(self):
         with tempfile.TemporaryDirectory() as root:
@@ -69,6 +115,7 @@ class ApplicationWindowTests(unittest.TestCase):
         script = base64.b64decode(command[4]).decode("utf-16-le")
         self.assertIn(base64.b64encode(URL.encode()).decode(), script)
         self.assertIn("--user-data-dir=", script)
+        self.assertNotIn("--password-store=", script)
         self.assertIn("Start-Process -FilePath $browser", script)
         self.assertIn("$process.CloseMainWindow()", script)
         self.assertIn("$process.Kill()", script)

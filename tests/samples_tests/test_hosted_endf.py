@@ -15,6 +15,7 @@ from tara_samples import dataset
 from tara_samples.export import pipeline as export
 from tara_samples.export import hosted_endf as hosted
 from tara_samples.selection import selection_plan, statistical_selection, thermodynamic_scan
+from .test_portable_ensemble import write_ensemble_fixture
 
 
 class HostedEndfTests(unittest.TestCase):
@@ -43,7 +44,8 @@ class HostedEndfTests(unittest.TestCase):
         for mock in (patch.dict("sys.modules", modules),
                      patch.object(export, "_dataset_path", return_value=self.dataset),
                      patch.object(dataset, "_dataset_path", return_value=self.dataset),
-                     patch.object(export, "_runtime_provenance", return_value=self.runtime)):
+                     patch.object(export, "_runtime_provenance", return_value=self.runtime),
+                     patch.object(export.portable_ensemble, "write_ensemble", side_effect=write_ensemble_fixture)):
             mock.start()
             self.addCleanup(mock.stop)
         self.plan = hosted.select("graphite", 293.6, 4, 42)
@@ -66,7 +68,7 @@ class HostedEndfTests(unittest.TestCase):
               patch.object(export, "_validate_ace", return_value="ace-digest") as ace,
               redirect_stdout(io.StringIO()) as log):
             receipt = hosted.validate(self.plan, self.work, self.base, progress=progress)
-        self.assertEqual(per_file.call_count, 4)
+        self.assertEqual(per_file.call_count, 5)
         ace.assert_called_once()
         self.assertEqual(ace.call_args.args[0].name, f"sample_{self.plan['sample_ids'][0]:06d}.endf")
         return receipt, log.getvalue()
@@ -76,11 +78,21 @@ class HostedEndfTests(unittest.TestCase):
         policy = {"method": "ensemble_statistical", "dataset_id": "fixture", "requested_count": 4,
                   "candidate_count": 100, "inlier_count": 80, "first_sample_id": 1,
                   "temperature_k": 293.6, "seed": 42, "properties": ("cv", "teff", "entropy")}
-        result = SimpleNamespace(selected_ids=(2, 3, 7, 90), policy=policy)
+        ids = (2, 3, 7, 90)
+        characterization = {"dataset_id": "fixture", "temperature_k": 293.6,
+                            "tara_version": "test", "thermodynamics": None,
+                            "spectra": {"selected_count": 4, "energy_ev": [0., .1, .2],
+                                        "reference_per_ev": [0., 10., 0.],
+                                        "p5_per_ev": [0., 9., 0.], "median_per_ev": [0., 10., 0.],
+                                        "p95_per_ev": [0., 11., 0.],
+                                        "previews": [{"sample_id": sample_id, "export_index": i,
+                                                      "density_per_ev": [0., 10., 0.]}
+                                                     for i, sample_id in enumerate(ids, 1)]}}
+        result = SimpleNamespace(selected_ids=ids, policy=policy, characterization=characterization)
         with (patch.object(thermodynamic_scan, "ThermodynamicScan") as scan,
               patch.object(statistical_selection, "select_from_scan", return_value=result) as select):
             plan = hosted.select("graphite", 293.6, 4, 42, statistical=True, n_jobs=2)
-        select.assert_called_once_with(scan.return_value, 4, seed=42)
+        select.assert_called_once_with(scan.return_value, 4, seed=42, characterize=True)
         self.assertEqual(scan.call_args.args[3], 100)
         self.assertEqual(scan.call_args.kwargs["n_jobs"], 2)
         return plan
@@ -115,7 +127,7 @@ class HostedEndfTests(unittest.TestCase):
         self.assertEqual(record["sha256"], {
             str(sample_id): hashlib.sha256(
                 (self.work / f"sample_{sample_id:06d}.endf").read_bytes()).hexdigest()
-            for sample_id in self.plan["sample_ids"]
+            for sample_id in [*self.plan["sample_ids"], 0]
         })
 
     def test_seeded_plan_rejects_changed_identity_seed_or_order(self):
@@ -152,6 +164,11 @@ class HostedEndfTests(unittest.TestCase):
             hosted.publish(self.plan, self.work, receipt, output)
         with ZipFile(output) as archive:
             manifest = json.loads(archive.read("manifest.json"))
+            html = archive.read("report.html").decode()
+            self.assertIn("03 / Vibrational spectra", html)
+            self.assertIn("sample_4 (dataset ID 90)", html)
+            self.assertIn("Physical thermodynamic characterization is unavailable", html)
+            self.assertNotIn("report_characterization", manifest)
         self.assertEqual([entry["sample_id"] for entry in manifest["samples"]], [2, 3, 7, 90])
         self.assertEqual(manifest["selection"]["policy"], self.plan["selection_policy"])
         self.assertEqual(manifest["selection"]["plan_sha256"], self.plan["selection_plan_sha256"])
@@ -177,7 +194,7 @@ class HostedEndfTests(unittest.TestCase):
         receipt, validation_log = self.receipt()
         for log in (generation_log, validation_log):
             self.assertEqual([int(line.rsplit(' ', 1)[-1][:-1]) for line in log.splitlines()
-                              if line.endswith('%')], [0, 25, 50, 75, 100])
+                              if line.endswith('%')], [0, 20, 40, 60, 80, 100])
         self.assertIn("Final NJOY ACE conversion: passed", validation_log)
         # The workflow stages share the same workspace.
         output = self.root / "hosted.zip"
@@ -252,7 +269,7 @@ class HostedEndfTests(unittest.TestCase):
         generation, validation = [], []
         self.generate_fixture(lambda p, phase: generation.append((p, phase)))
         self.receipt(lambda p, phase: validation.append((p, phase)))
-        self.assertEqual(generation, [(p, None) for p in (0, 25, 50, 75, 100)])
+        self.assertEqual(generation, [(p, None) for p in (0, 20, 40, 60, 80, 100)])
         self.assertEqual(validation, generation + [(100, "ace")])
 
     def test_changed_dataset_rejected_before_generation(self):
@@ -358,6 +375,15 @@ class HostedEndfTests(unittest.TestCase):
             hosted.publish(self.plan, self.work, receipt, output)
         self.assertFalse(output.exists())
 
+    def test_changed_report_metadata_prevents_publication(self):
+        self.generate_fixture()
+        receipt, _ = self.receipt()
+        receipt["manifest"]["dataset_sample_count"] = 999
+        output = self.root / "not-published.zip"
+        with self.assertRaisesRegex(ValueError, "dataset report metadata"):
+            hosted.publish(self.plan, self.work, receipt, output)
+        self.assertFalse(output.exists())
+
     def test_changed_generation_record_prevents_publication(self):
         self.generate_fixture()
         receipt, _ = self.receipt()
@@ -367,6 +393,38 @@ class HostedEndfTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "receipt does not match"):
             hosted.publish(self.plan, self.work, receipt, output)
         self.assertFalse(output.exists())
+
+    def test_reference_tampering_and_missing_reference_block_publication(self):
+        self.generate_fixture()
+        receipt, _ = self.receipt()
+        output = self.root / "not-published.zip"
+        reference = self.work / "sample_000000.endf"
+        original = reference.read_bytes()
+        reference.write_bytes(b"changed reference")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            hosted.publish(self.plan, self.work, receipt, output)
+        reference.write_bytes(original)
+        receipt["manifest"]["reference"]["file"] = "samples/sample_1.endf"
+        with self.assertRaisesRegex(ValueError, "sequential ENDF filenames"):
+            hosted.publish(self.plan, self.work, receipt, output)
+        reference.unlink()
+        with self.assertRaisesRegex(ValueError, "missing generated ENDF"):
+            hosted.validate(self.plan, self.work, self.base)
+        self.assertFalse(output.exists())
+
+    def test_reference_must_pass_file_validation_before_ace(self):
+        self.generate_fixture()
+
+        def validate(_validator, sample_id, *_):
+            if sample_id == 0:
+                raise ValueError("invalid reference")
+            return 293.6
+
+        with (patch.object(export, "_validate_endf_file", side_effect=validate),
+              patch.object(export, "_validate_ace") as ace, redirect_stdout(io.StringIO())):
+            with self.assertRaisesRegex(ValueError, "invalid reference"):
+                hosted.validate(self.plan, self.work, self.base)
+            ace.assert_not_called()
 
     def test_missing_file_rejected(self):
         self.generate_fixture()
@@ -415,4 +473,11 @@ class HostedEndfTests(unittest.TestCase):
         with ZipFile(output) as archive:
             manifest = json.loads(archive.read("manifest.json"))
             self.assertEqual([item["sample_id"] for item in manifest["samples"]], self.plan["sample_ids"])
-            self.assertEqual(len(archive.namelist()), 5)
+            self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "export_ensemble"] + [f"samples/sample_{i}.endf" for i in range(5)])
+            self.assertEqual(manifest["reference"]["sample_id"], 0)
+            self.assertEqual(manifest["reference"]["export_index"], 0)
+            self.assertEqual(manifest["reference"]["role"], "reference")
+            for index, item in enumerate([manifest["reference"], *manifest["samples"]]):
+                self.assertEqual(item["file"], f"samples/sample_{index}.endf")
+                self.assertEqual(item["export_index"], index)
+                self.assertEqual(archive.read(item["file"]), f"fixture-{item['sample_id']}".encode())

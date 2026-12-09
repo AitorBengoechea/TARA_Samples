@@ -18,7 +18,7 @@ from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from . import setup_local, application_window
 from .. import dataset as dataset_access
@@ -32,6 +32,7 @@ ASSETS = {
     "/request-backend.mjs": (ROOT / "docs/request-backend.mjs", "text/javascript; charset=utf-8"),
     "/logo/logo_mod.png": (ROOT / "logo/logo_mod.png", "image/png"),
     "/logo/logo_2.jpg": (ROOT / "logo/logo_2.jpg", "image/jpeg"),
+    "/logo/aprende_logo.png": (ROOT / "logo/aprende_logo.png", "image/png"),
 }
 
 
@@ -173,18 +174,25 @@ def thermal_scattering_summary(archive):
     with ZipFile(archive) as source:
         manifest = json.loads(source.read("manifest.json"))
     samples = manifest["samples"]
-    catalogue = json.loads((ROOT / "materials/manifest.json").read_text(encoding="utf-8"))
-    entry = next(item for item in catalogue["materials"]
-                 if item["material_id"] == manifest["material"])
-    state = entry["material_state"]
+    reference = manifest.get("reference")
+    records = [reference, *samples] if reference is not None else samples
+    state = manifest.get("material_state")
+    if state is None:
+        # Older archives did not record material state.
+        catalogue = json.loads((ROOT / "materials/manifest.json").read_text(encoding="utf-8"))
+        entry = next(item for item in catalogue["materials"]
+                     if item["material_id"] == manifest["material"])
+        state = entry["material_state"]
     if state not in {"solid", "liquid"}:
         raise ValueError(f"Unsupported material state for summary: {state}")
     return {
         "material": manifest["material"],
         "material_state": state,
         "temperature_k": manifest["temperature_k"],
-        "encoded_temperatures_k": sorted({sample["encoded_temperature_k"] for sample in samples}),
+        "encoded_temperatures_k": sorted({sample["encoded_temperature_k"] for sample in records}),
         "sample_count": len(samples),
+        "reference_included": reference is not None,
+        "ace_export_index": manifest["ace_validation"].get("export_index"),
         "reference_library": manifest["reference_library"],
         "engine": manifest["engine"],
         "tara_version": manifest["runtime"]["tara_version"],
@@ -268,6 +276,13 @@ class LocalRequests:
             raise BusyError("The validated ZIP is not available.")
         return self.output / identifier / "endf-samples.zip"
 
+    def report_member(self, identifier, member):
+        """Return an allowlisted member of the current successfully published ZIP."""
+        if member not in {"report.html", "manifest.json"}:
+            raise KeyError(member)
+        with ZipFile(self.download(identifier)) as archive:
+            return archive.read(member)
+
     def begin_close(self):
         """Atomically prevent new requests; never interrupt an active calculation."""
         with self.lock:
@@ -285,10 +300,15 @@ class LocalServer(ThreadingHTTPServer):
 
     def __init__(self, port, requests):
         self.requests = requests
+        self.serving = threading.Event()
         self.token = secrets.token_hex(32)
         super().__init__(("127.0.0.1", port), LocalHandler)
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.host}"
+
+    def service_actions(self):
+        """Signal that serve_forever has entered its request loop."""
+        self.serving.set()
 
 
 class LocalHandler(BaseHTTPRequestHandler):
@@ -365,8 +385,20 @@ class LocalHandler(BaseHTTPRequestHandler):
                         self._headers(200, "application/zip", path.stat().st_size, download=True)
                         shutil.copyfileobj(source, self.wfile)
                     return
+                if parts[4] in ("report", "manifest"):
+                    member, content_type = {
+                        "report": ("report.html", "text/html; charset=utf-8"),
+                        "manifest": ("manifest.json", "application/json; charset=utf-8"),
+                    }[parts[4]]
+                    try:
+                        data = self.server.requests.report_member(parts[3], member)
+                    except BadZipFile:
+                        self._json(500, {"error": "Cannot read the validated archive."})
+                        return
+                    self._bytes(200, data, content_type)
+                    return
             except (KeyError, FileNotFoundError):
-                self._json(404, {"error": "Request or ZIP not found."})
+                self._json(404, {"error": "Request or archive member not found."})
                 return
             except BusyError as error:
                 self._json(409, {"error": str(error)})
@@ -424,6 +456,50 @@ def open_browser(url):
         return webbrowser.open(url)
     except (OSError, subprocess.SubprocessError, webbrowser.Error):
         return False
+
+
+def _serve_with_browser(server, url):
+    """Serve before starting the browser; retain the main thread as window owner."""
+    finished = threading.Event()
+    errors = []
+    window = None
+
+    def serve():
+        try:
+            server.serve_forever()
+        except Exception as error:
+            errors.append(error)
+        finally:
+            finished.set()
+            # Also wake startup if the server failed before entering its loop.
+            server.serving.set()
+
+    worker = threading.Thread(target=serve, name="tara-http-server")
+    worker.start()
+    try:
+        if not server.serving.wait(timeout=5):
+            raise RuntimeError("Local HTTP server did not enter its request loop.")
+        if not finished.is_set():
+            window = application_window.open_application_window(url)
+            if window is None:
+                if open_browser(url):
+                    print("Using a normal browser tab; close it manually after shutdown.", flush=True)
+                else:
+                    print("Could not open a browser automatically. Open the URL above manually.", flush=True)
+        finished.wait()
+        if errors:
+            raise errors[0]
+    finally:
+        # Never call shutdown from the serving thread. Wait for in-flight
+        # calculations before closing only the browser process we own.
+        if not finished.is_set():
+            server.shutdown()
+        worker.join()
+        try:
+            server.requests.join()
+        finally:
+            if window is not None:
+                window.close()
 
 
 def main():
@@ -492,22 +568,16 @@ def main():
         url = server.origin + "/"
         print(f"TARA_Samples local interface: {url}", flush=True)
         print("Prototype — not fully operational and under development. Use Close application when idle, or Ctrl+C; active work is allowed to finish.", flush=True)
-        window = None
         try:
-            if not args.no_browser:
-                window = application_window.open_application_window(url)
-                if window is None:
-                    if open_browser(url):
-                        print("Using a normal browser tab; close it manually after shutdown.", flush=True)
-                    else:
-                        print("Could not open a browser automatically. Open the URL above manually.", flush=True)
-            server.serve_forever()
+            if args.no_browser:
+                try:
+                    server.serve_forever()
+                finally:
+                    requests.join()
+            else:
+                _serve_with_browser(server, url)
         except KeyboardInterrupt:
             pass
-        finally:
-            requests.join()
-            if window is not None:
-                window.close()
 
 
 if __name__ == "__main__":

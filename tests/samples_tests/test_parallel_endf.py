@@ -17,6 +17,7 @@ from unittest.mock import patch
 from tests.samples_tests import compare_endf_bundles
 from tara_samples.execution import parallel_tasks, performance
 from tara_samples.export import pipeline as export, hosted_endf
+from .test_portable_ensemble import write_ensemble_fixture
 
 # Load C-extension dependencies before any sys.modules fixture snapshots;
 # re-importing PyTables after a mock restores sys.modules can break Col identity.
@@ -208,7 +209,7 @@ class ParallelExportTests(unittest.TestCase):
             (path / "__init__.py").touch()
         modules = {
             "core/config.py": "class TaraConfig:\n    def __init__(self, **kw): pass\n",
-            "core/data/input_pdos.py": "class PhononSpectra:\n    @staticmethod\n    def from_standardized(*a, **kw): return 1\n",
+            "core/data/input_pdos.py": "class PhononSpectra:\n    @staticmethod\n    def from_standardized(*a, **kw): return 0\n",
             "core/sampler/concrete_samplers.py": "class TaraSampler:\n    def __init__(self, **kw): pass\n    def reconstruct_sample(self, **kw): return int(kw['spatial_multipliers'][0])\n",
             "input_output/leapr/core.py": "class LeaprFile:\n    def __init__(self, *a): pass\n",
             "input_output/leapr/workflows.py": "def serialize_leapr_spectrum(template, spectrum, **kw): return 'invalid' if spectrum == 99 else f'deck-{spectrum}'\n",
@@ -255,7 +256,7 @@ class ParallelExportTests(unittest.TestCase):
     def test_unified_pool_reconstructs_and_validates_actual_hdf5_rows(self):
         dataset, metadata = self._dataset_fixture()
         import tables
-        ids = [1, 2, 3, 4, 5, 6, 7, 9, 10]
+        ids = [1, 2, 3, 4, 5, 6, 7, 9, 10, 0]
         serial, parallel = self.root / 'serial', self.root / 'parallel'
         serial.mkdir(); parallel.mkdir()
         updates = []
@@ -266,6 +267,7 @@ class ParallelExportTests(unittest.TestCase):
                 actual = export._generate_endf(data, metadata, ids, 293.6, 'fake', parallel,
                     n_jobs=-1, progress=lambda done, total: updates.append((done, total)))
         self.assertEqual(set(actual), set(ids))
+        self.assertEqual(actual[0][0].read_bytes(), b'deck-0')
         for i in ids:
             self.assertEqual(expected[i][0].read_bytes(), actual[i][0].read_bytes())
             self.assertEqual(expected[i][1], actual[i][1])
@@ -324,6 +326,7 @@ class ParallelExportTests(unittest.TestCase):
         base.write_bytes(b'fail')
         output = self.root / 'result.zip'
         with (patch.object(export, '_dataset_path', return_value=dataset),
+              patch.object(export.portable_ensemble, 'write_ensemble', side_effect=write_ensemble_fixture),
               patch.object(export, '_runtime_provenance', return_value={}),
               redirect_stdout(io.StringIO())):
             with self.assertRaisesRegex(RuntimeError, 'ACE failed'):
@@ -366,7 +369,7 @@ class ParallelExportTests(unittest.TestCase):
     def test_validation_failure_blocks_ace(self):
         ids = [2, 9]
         work = self.root / "invalid"
-        raw = self._raw(ids, work, 2, bad="invalid")
+        raw = self._raw([0, *ids], work, 2, bad="invalid")
         base = self.root / "base.endf"
         base.touch()
         plan = {"sample_ids": ids, "temperature_k": 293.6}
@@ -382,12 +385,12 @@ class ParallelExportTests(unittest.TestCase):
     def test_parallel_validation_progress_and_ace_use_selected_order(self):
         ids = [2, 9, 17, 100]
         work = self.root / "valid"
-        raw = self._raw(ids, work, 2)
+        raw = self._raw([*ids, 0], work, 2)
         base = self.root / "base.endf"
         base.touch()
         plan = {"sample_ids": ids, "temperature_k": 293.6, "material": "graphite",
                 "dataset_id": "fixture", "dataset_sha256": "digest", "selection_seed": 42}
-        record = {"runtime": {}, "metadata": {"nuclear_data_library": "JEFF-4.0"}}
+        record = {"runtime": {}, "metadata": {"nuclear_data_library": "JEFF-4.0", "state": "solid", "n_samples": 100}}
         (work / "generation.json").write_text("{}", encoding="utf-8")
         updates = []
         with (patch.object(hosted_endf, "_read_generation", return_value=(record, raw)),
@@ -396,7 +399,7 @@ class ParallelExportTests(unittest.TestCase):
               redirect_stdout(io.StringIO())):
             receipt = hosted_endf.validate(plan, work, base, n_jobs=2,
                                            progress=lambda *args: updates.append(args))
-        self.assertEqual(updates, [(p, None) for p in (0, 25, 50, 75, 100)] + [(100, "ace")])
+        self.assertEqual(updates, [(p, None) for p in (0, 20, 40, 60, 80, 100)] + [(100, "ace")])
         self.assertEqual([x["sample_id"] for x in receipt["manifest"]["samples"]], ids)
         ace.assert_called_once()
         self.assertEqual(ace.call_args.args[0], raw[ids[0]])

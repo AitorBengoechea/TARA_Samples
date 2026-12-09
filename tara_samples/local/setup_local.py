@@ -138,12 +138,56 @@ def _prepare_numerical_cache(python, root, runtime, pin):
                            "with the verified runtime.") from error
 
 
+def _python_candidates():
+    """Prefer the current interpreter, then versioned Python executables on PATH."""
+    if sys.version_info >= (3, 13):
+        yield sys.executable
+    names = {"python3.13"}
+    for directory in os.get_exec_path():
+        try:
+            entries = os.listdir(directory or os.curdir)
+        except OSError:
+            continue
+        for name in entries:
+            match = re.fullmatch(r"python3\.(\d+)", name)
+            if match and int(match.group(1)) >= 13:
+                names.add(name)
+    for name in (*sorted(names, key=lambda name: int(name.split(".")[1])), "python3", "python"):
+        yield shutil.which(name)
+
+
+def _scientific_python():
+    """Find an installed Python >=3.13 with venv and ensurepip support."""
+    probe = 'import sys, venv, ensurepip; print(*sys.version_info[:2], sep=".")'
+    seen = set()
+    for candidate in _python_candidates():
+        if not candidate:
+            continue
+        # Keep the executable's own path (including virtual-environment symlinks).
+        executable = os.path.abspath(candidate)
+        if executable in seen:
+            continue
+        seen.add(executable)
+        try:
+            result = subprocess.run([executable, "-I", "-c", probe],
+                                    capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+            continue
+        match = re.fullmatch(r"(\d+)\.(\d+)", result.stdout.strip())
+        if result.returncode == 0 and match and tuple(map(int, match.groups())) >= (3, 13):
+            return executable
+    raise RuntimeError("No compatible scientific Python found. Install Python 3.13 or newer "
+                       "with venv and ensurepip support and make it available on PATH, "
+                       "or run setup directly with that interpreter. "
+                       "You do not need to change your default Python.")
+
+
 def setup(root=ROOT, runtime=RUNTIME):
     """Build the pinned runtime or prepare the cache for a verified installation."""
     if sys.platform != "linux":
         raise RuntimeError("Automated installation currently supports Linux and WSL only.")
-    if sys.version_info < (3, 13):
-        raise RuntimeError("Run setup with Python 3.13 or newer (3.13 recommended).")
+    if sys.version_info < (3, 11):
+        raise RuntimeError("Run setup with Python 3.11 or newer.")
     pin = tara_revision(root)
     managed = installed_runtime(root, runtime)
     if managed is not None:
@@ -153,6 +197,7 @@ def setup(root=ROOT, runtime=RUNTIME):
     missing = [tool for tool in TOOLS if shutil.which(tool) is None]
     if missing:
         raise RuntimeError("Install the missing system tools first: " + ", ".join(missing))
+    scientific_python = _scientific_python()
     # Never overwrite an existing runtime or touch a sibling TARA checkout.
     runtime.mkdir(exist_ok=False)
     python, njoy = runtime_paths(runtime)
@@ -163,8 +208,8 @@ def setup(root=ROOT, runtime=RUNTIME):
                                 check=True, text=True, capture_output=capture)
         return result.stdout.strip() if capture else None
 
-    print("[1/4] Create isolated Python environment", flush=True)
-    run(sys.executable, "-I", "-m", "venv", runtime / "venv")
+    print(f"[1/4] Create isolated Python environment using {scientific_python}", flush=True)
+    run(scientific_python, "-I", "-m", "venv", runtime / "venv")
     print("[2/4] Install pinned TARA and scientific dependencies", flush=True)
     run(python, "-I", "-m", "pip", "--isolated", "--require-virtualenv", "install",
         f"tara[plot] @ git+{TARA_URL}@{pin}")

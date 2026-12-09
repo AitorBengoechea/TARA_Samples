@@ -140,6 +140,8 @@ def _open_wsl(url):
             return window
     except queue.Empty:
         pass
+    print("Dedicated Windows application browser did not signal readiness.",
+          file=sys.stderr, flush=True)
     window.close()
     return None
 
@@ -155,19 +157,31 @@ def open_application_window(url):
         if browser is None:
             return None
         profile = Path(tempfile.mkdtemp(prefix="tara-app-"))
+        arguments = [browser, f"--app={url}", f"--user-data-dir={profile}",
+                     "--no-first-run", "--no-default-browser-check"]
+        if sys.platform == "linux":
+            # This disposable profile has no user credentials. Do not unlock
+            # GNOME/KWallet or change the user's normal browser password store.
+            arguments.append("--password-store=basic")
         try:
-            process = subprocess.Popen([browser, f"--app={url}", f"--user-data-dir={profile}",
-                                        "--no-first-run", "--no-default-browser-check"],
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
+            process = subprocess.Popen(arguments, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as error:
             shutil.rmtree(profile, ignore_errors=True)
+            print(f"Dedicated application browser could not start ({type(error).__name__}).",
+                  file=sys.stderr, flush=True)
             return None
         window = ApplicationWindow(process, profile=profile)
         try:
-            process.wait(timeout=0.5)
+            status = process.wait(timeout=0.5)
         except subprocess.TimeoutExpired:
             return window
+        except BaseException:
+            window.close()
+            raise
+        print(f"Dedicated application browser exited during startup (status {status}).",
+              file=sys.stderr, flush=True)
         window.close()
-    except (OSError, subprocess.SubprocessError):
-        pass
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Dedicated application browser startup failed ({type(error).__name__}).",
+              file=sys.stderr, flush=True)
     return None

@@ -10,6 +10,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from tara_samples.export import generate_sample_endf as cli, pipeline
+from .test_portable_ensemble import write_ensemble_fixture
 
 
 class GenerateSampleEndfTests(unittest.TestCase):
@@ -58,6 +59,53 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
         with self.assertRaises(ValueError):
             pipeline._validate_temperature(legacy, float("nan"))
 
+    def test_ncrystal_archive_preserves_native_reference_and_writer_provenance(self):
+        metadata = {"nuclear_data_library": "fixture", "n_samples": 100, "state": "solid"}
+        data = SimpleNamespace(get_node=lambda path: object())
+
+        def fake_export(_parameters, _reference, _spectra, ids, temp, work, writer, _mode):
+            files, records = {}, {}
+            for sample_id in [0, *ids]:
+                path = work / f"sample_{sample_id:06d}.endf"
+                path.write_bytes(f"fixture-{sample_id}".encode())
+                files[sample_id] = (path, temp)
+                records[sample_id] = {"sample_id": sample_id, "encoded_temperature_k": temp,
+                    "backend": "ncrystal", "role": "reference" if sample_id == 0 else "stochastic",
+                    "writer": "native" if sample_id == 0 else writer, "sha256": pipeline._sha256(path)}
+            ref = files.pop(0)[0], records.pop(0)
+            return files, ref, records, {"sample_writer": writer}
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dataset = root / "fixture.h5"
+            dataset.touch()
+            base = root / "base.endf"
+            base.touch()
+            output = root / "samples.zip"
+            tables = SimpleNamespace(open_file=lambda *a, **k: nullcontext(data))
+            with (patch.dict("sys.modules", {"tables": tables}),
+                  patch.object(pipeline, "_dataset_path", return_value=dataset),
+                  patch.object(pipeline, "_dataset_metadata", return_value=(metadata, "fixture")),
+                  patch.object(pipeline, "_read_json"), patch.object(pipeline, "_read_reference"),
+                  patch.object(pipeline, "_reconstruct"),
+                  patch.object(pipeline.ncrystal_mf7, "export_samples", side_effect=fake_export),
+                  patch.object(pipeline, "_runtime_provenance", return_value={}),
+                  patch.object(pipeline.portable_ensemble, "write_ensemble", side_effect=write_ensemble_fixture),
+                  patch.object(pipeline, "_validate_ace", return_value="ace")):
+                pipeline.generate_bundle("graphite", 293.6, 2, output, seed=42, base_endf=base,
+                    njoy_exec="fake", backend="ncrystal", sample_writer="one_pass", n_jobs=1)
+            with ZipFile(output) as archive:
+                manifest = json.loads(archive.read("manifest.json"))
+                self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "export_ensemble", "samples/sample_0.endf", "samples/sample_1.endf", "samples/sample_2.endf"])
+                self.assertEqual(manifest["reference"]["writer"], "native")
+                self.assertEqual(manifest["reference"]["role"], "reference")
+                for index, record in enumerate([manifest["reference"], *manifest["samples"]]):
+                    self.assertEqual(record["export_index"], index)
+                    self.assertEqual(record["file"], f"samples/sample_{index}.endf")
+                    self.assertEqual(archive.read(record["file"]), f"fixture-{record['sample_id']}".encode())
+                self.assertTrue(all(record["writer"] == "one_pass" for record in manifest["samples"]))
+                self.assertTrue(manifest["ncrystal"]["complete"])
+
     def test_ace_spot_check_gates_zip_publication(self):
         metadata = {
             "material": "graphite", "state": "solid", "temperature_k": 293.6,
@@ -78,7 +126,7 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
             results = {}
             for sample_id in sample_ids:
                 path = work / f"sample_{sample_id:06d}.endf"
-                path.write_bytes(b"test tape")
+                path.write_bytes(f"test tape {sample_id}".encode())
                 results[sample_id] = (path, temperature)
             return results
 
@@ -94,6 +142,7 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 patch.object(pipeline, "_dataset_path", return_value=source),
                 patch.object(pipeline, "_generate_endf", side_effect=fake_endf),
                 patch.object(pipeline, "_runtime_provenance", return_value={}),
+                patch.object(pipeline.portable_ensemble, "write_ensemble", side_effect=write_ensemble_fixture) as portable_writer,
                 patch.object(pipeline, "_validate_ace") as validate,
             ):
                 request = ("graphite", 293.6, 10, output)
@@ -127,16 +176,27 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 self.assertFalse(output.exists())
                 base.write_bytes(b"test base evaluation")
 
+                portable_writer.assert_not_called()
                 validate.reset_mock(side_effect=True)
                 validate.return_value = "ace-digest"
                 pipeline.generate_bundle(*request, **options)
                 validate.assert_called_once()
+                portable_writer.assert_called_once()
 
             with ZipFile(output) as archive:
                 manifest = json.loads(archive.read("manifest.json"))
                 sample_ids = [entry["sample_id"] for entry in manifest["samples"]]
                 self.assertEqual(sample_ids, pipeline._select_ids(10, 100000, 42))
-                self.assertEqual(len(archive.namelist()), 11)
+                self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "export_ensemble"] + [f"samples/sample_{i}.endf" for i in range(11)])
+                reference = manifest["reference"]
+                self.assertEqual(reference, {"sample_id": 0, "export_index": 0, "file": "samples/sample_0.endf",
+                                             "backend": "njoy", "writer": "native", "role": "reference",
+                                             "encoded_temperature_k": 293.6})
+                for index, item in enumerate([reference, *manifest["samples"]]):
+                    self.assertEqual(item["export_index"], index)
+                    self.assertEqual(item["file"], f"samples/sample_{index}.endf")
+                    self.assertEqual(archive.read(item["file"]), f"test tape {item['sample_id']}".encode())
+                self.assertEqual(manifest["ace_validation"]["export_index"], 1)
                 self.assertEqual(manifest["ace_validation"]["sample_id"], sample_ids[0])
                 self.assertEqual(manifest["ace_validation"]["ace_sha256"], "ace-digest")
-                self.assertEqual(validate.call_args.args[0].name, manifest["samples"][0]["file"])
+                self.assertEqual(validate.call_args.args[0].name, f"sample_{sample_ids[0]:06d}.endf")
