@@ -24,9 +24,6 @@ on:
 permissions:
   contents: read
 
-env:
-  TARA_REVISION: 42bae4168597cb7be3f504256512cb0fe73ceb92
-
 jobs:
   generate:
     name: 🧪 Generate thermal scattering data
@@ -65,20 +62,35 @@ jobs:
         uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: 📥 Retrieve the selected TARA source
+      - name: 📥 Retrieve current TARA main
         id: checkout_tara
         uses: actions/checkout@v6
         with:
           repository: AitorBengoechea/TARA
-          ref: ${{ env.TARA_REVISION }}
+          ref: main
           path: tara-inputs
           persist-credentials: false
       - name: 🛠️ Install TARA in the shared runtime
         id: install_tara
         run: |
           revision="$(git -C tara-inputs rev-parse HEAD)"
-          test "$revision" = "$TARA_REVISION"
-          python -m pip install --no-deps ./tara-inputs
+          source_url="$(python -c 'from pathlib import Path; print(Path("tara-inputs").resolve().as_uri())')"
+          python -m pip install --upgrade "tara @ git+${source_url}@${revision}"
+          python -m pip check
+          python - "$revision" "$source_url" <<'PY'
+          import json
+          import re
+          import sys
+          from importlib.metadata import distribution
+
+          revision, source_url = sys.argv[1:]
+          install = json.loads(distribution("tara").read_text("direct_url.json") or "{}")
+          vcs = install.get("vcs_info", {})
+          if (not re.fullmatch(r"[0-9a-f]{40}", revision)
+                  or install.get("url") != source_url or vcs.get("vcs") != "git"
+                  or vcs.get("commit_id") != revision):
+              raise SystemExit("Installed TARA does not match the main checkout")
+          PY
           printf 'TARA_SAMPLES_TARA_COMMIT=%s\n' "$revision" >> "$GITHUB_ENV"
       - name: 🔎 Filter dataset (random selection for now)
         id: select
@@ -127,7 +139,7 @@ jobs:
           FAILED_STAGE: >-
             ${{ steps.validate_request.outcome == 'failure' && 'Validate request' ||
             steps.checkout_samples.outcome == 'failure' && 'Retrieve TARA_Samples and the material dataset' ||
-            steps.checkout_tara.outcome == 'failure' && 'Retrieve the selected TARA source' ||
+            steps.checkout_tara.outcome == 'failure' && 'Retrieve current TARA main' ||
             steps.install_tara.outcome == 'failure' && 'Install TARA in the shared runtime' ||
             steps.select.outcome == 'failure' && 'Filter dataset' ||
             steps.generate_endf.outcome == 'failure' && 'Generate ENDF' ||

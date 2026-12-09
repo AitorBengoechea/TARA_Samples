@@ -12,9 +12,10 @@ Use a compatible TARA revision exposing the public `TaraSampler.stream_ensemble`
 `PhononSpectra.from_standardized`, `TaraSampler.reconstruct_sample` and
 `TaraSampler.reconstruct_batch` interfaces. The workflow uses TARA's own numerical
 operators and nuclear data engines; there is no duplicate sampler.
-Reference and ensemble thermodynamic characterization use TARA 1.1.10, the version
-currently audited for native batch calculations and physical unit conventions.
-New TARA versions require a unit-convention audit before being enabled.
+Reference and ensemble thermodynamic characterization follow TARA `main` and its
+native batch and physical unit conventions. The coordinated upstream dependency
+policy replaces the fixed version allowlist; native physical-identity and replay
+qualification still check the scientific contract.
 Local tests exercise real TARA spectrum replay and format reconstruction;
 live NJOY and NCrystal acceptance checks remain mandatory on the target HPC.
 
@@ -82,7 +83,7 @@ Archive or move legacy outputs manually after confirming the new run succeeds.
 
 Use Python 3.11 or newer with NumPy and PyTables for catalogue-only use.
 Native generation uses a qualified Python 3.13+ TARA, NJOY and NCrystal
-environment. Place authorized local source evaluations and material settings
+environment prepared from the latest official TARA `main` revision. Place authorized local source evaluations and material settings
 under the ignored `source_materials/` tree. Each material lives at
 `source_materials/<material>/`, with one `<material>.toml` alongside one LEAPR
 and/or one NCMAT input. Copy the [commented configuration template](../source_materials/material.toml)
@@ -189,7 +190,42 @@ unknown configuration provenance (the field is omitted). The material-specific
 metadata format is provisional and may evolve as knowledge becomes available.
 Effective numerical sampling parameters are still stored in HDF5 case metadata.
 The two obsolete output filename
-settings are removed; filenames now follow the material identifier. Activate the TARA installation (including NCrystal,
+settings are removed; filenames now follow the material identifier.
+
+### Scientific environment preparation (laptop and HPC)
+
+Before starting a new generation campaign, prepare or update TARA from official
+`main` using [managed setup](project.md#local-installation), or activate your
+isolated scientific Python environment and update it explicitly on the laptop or
+HPC login node with network access. Finish running calculations and queued jobs
+using that environment before changing it. For an active environment:
+
+```bash
+(
+    set -euo pipefail
+    revision="$(git ls-remote --exit-code https://github.com/AitorBengoechea/TARA.git refs/heads/main | cut -f1)"
+    [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+    python -m pip install --upgrade --force-reinstall "tara[plot] @ git+https://github.com/AitorBengoechea/TARA.git@$revision"
+    python -m pip check
+    python - "$revision" <<'PY'
+import json
+import sys
+from importlib.metadata import distribution
+
+installed = json.loads(distribution("tara").read_text("direct_url.json") or "{}")
+if installed.get("vcs_info", {}).get("commit_id") != sys.argv[1]:
+    raise SystemExit("Installed TARA does not match the resolved main revision")
+print("Installed TARA commit:", sys.argv[1])
+PY
+)
+```
+
+This explicit refresh may reinstall dependencies. The managed setup instead reuses
+a verified current environment. Keep the environment unchanged for the duration
+of a calculation, including queued HPC jobs; neither the dispatcher nor the Slurm
+launcher installs packages. Select the prepared interpreter with `TARA_PYTHON`
+if needed. The generation provenance records the installed revision and source
+fingerprints. Activate the prepared TARA installation (including NCrystal,
 endf-parserpy and the native dependencies required by the selected engines).
 For NJOY, make `njoy` available on PATH or set `TARA_NJOY_EXEC` to the actual
 executable path. Liquid NCrystal export additionally requires the compatible

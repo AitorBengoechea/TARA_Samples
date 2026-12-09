@@ -41,6 +41,13 @@ def _read_receipt(runtime):
     try:
         record = json.loads((runtime / RECEIPT).read_text(encoding="utf-8"))
         identity = record["identity"]
+        installed = json.loads((runtime / "installed.json").read_text(encoding="utf-8"))
+        direct_url = identity["tara_direct_url"]
+        if (not installed["tara_commit"] or installed["tara_commit"] != identity["tara_commit"]
+                or direct_url not in identity["files"]
+                or json.loads(Path(direct_url).read_text(encoding="utf-8"))["vcs_info"]["commit_id"]
+                != identity["tara_commit"]):
+            return None
         cache_name = record["cache"]
         if Path(cache_name).name != cache_name or not cache_name.startswith("prepared-"):
             return None
@@ -71,10 +78,18 @@ def configure():
 def _identity(runtime, pin):
     """Capture the installed build and dependencies that can affect cached machine code."""
     import hashlib
+    import json
     from importlib.metadata import distribution
 
     tara = distribution("tara")
-    watched = [Path(sys.executable).resolve(), *(tara.locate_file(name) for name in KERNEL_SOURCES)]
+    direct_urls = [file.locate() for file in tara.files or ()
+                   if file.name == "direct_url.json" and file.parent.name.endswith(".dist-info")]
+    if (len(direct_urls) != 1 or json.loads(direct_urls[0].read_text(encoding="utf-8"))
+            .get("vcs_info", {}).get("commit_id") != pin):
+        raise RuntimeError("Cannot prepare a cache for an unverified TARA revision.")
+    direct_url = direct_urls[0]
+    watched = [Path(sys.executable).resolve(), direct_url,
+               *(tara.locate_file(name) for name in KERNEL_SOURCES)]
     versions = {}
     for name in ("tara", "numba", "llvmlite", "numpy", "scipy"):
         package = distribution(name)
@@ -83,6 +98,7 @@ def _identity(runtime, pin):
                        if file.name == "RECORD" and file.parent.name.endswith(".dist-info"))
     return {
         "runtime": str(runtime), "python": sys.version, "tara_commit": pin,
+        "tara_direct_url": str(direct_url),
         "host": _host(), "dependencies": versions,
         "recipe_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "files": {str(path): _stamp(path) for path in watched},

@@ -217,7 +217,7 @@ def _write_thermodynamics(target, source, metadata, manifest, ids, characterizat
     _json_array(target, group, "properties_json", list(PROPERTIES))
     target.create_array(group, "native_values", values)
     x, y = source.root.reference.energy_ev.read(), source.root.reference.density_per_ev.read()
-    physical = physical_thermodynamics_supported(source, metadata, x, y, manifest["runtime"]["tara_version"])
+    physical = physical_thermodynamics_supported(source, metadata, x, y)
     group._v_attrs.physical_units_available = physical
     if physical:
         definitions = {name: (unit, factor) for name, unit, factor in

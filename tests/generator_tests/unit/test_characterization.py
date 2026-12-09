@@ -1,6 +1,8 @@
 """Physical characterization adapter tests and native TARA validation."""
 import importlib.util
 import json
+import sys
+from types import ModuleType
 import unittest
 from unittest.mock import Mock, patch
 
@@ -14,6 +16,19 @@ from tests.generator_tests.fixtures.thermodynamics import fixture, mock_physics
 
 
 class CharacterizationTests(unittest.TestCase):
+    def test_installed_version_is_reported_without_a_fixed_allowlist(self):
+        analyzer = ModuleType("analyzer")
+        analyzer.__path__ = []
+        physics = ModuleType("analyzer.physics")
+        physics.thermodynamics = mock_physics()
+        adapter._tara_thermodynamics.cache_clear()
+        self.addCleanup(adapter._tara_thermodynamics.cache_clear)
+        with (patch.dict(sys.modules, {"analyzer": analyzer, "analyzer.physics": physics}),
+              patch.object(adapter, "version", return_value="1.1.16")):
+            energy, density = fixture()
+            result = adapter.characterize_reference(energy, density, mass_amu=12.011, atom_label="C")
+            self.assertEqual(result["tara_version"], "1.1.16")
+
     def test_all_properties_and_conversion_factors(self):
         physics = mock_physics()
         energy, density = fixture()

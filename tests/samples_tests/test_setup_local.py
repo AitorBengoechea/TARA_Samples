@@ -22,9 +22,7 @@ class SetupTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.runtime = self.root / ".tara-local"
         self.pin = "a" * 40
-        self.workflow = self.root / ".github/workflows/generate-endf.yml"
-        self.workflow.parent.mkdir(parents=True)
-        self.workflow.write_text(f"env:\n  TARA_REVISION: {self.pin}\n")
+        self.latest = patch.object(setup, "tara_revision", return_value=self.pin).start()
         self.commands = []
         self.addCleanup(patch.stopall)
         patch.object(setup.sys, "platform", "linux").start()
@@ -52,12 +50,6 @@ class SetupTests(unittest.TestCase):
     def install(self):
         with patch.object(setup.subprocess, "run", side_effect=self.fake_run), redirect_stdout(StringIO()):
             setup.setup(self.root, self.runtime)
-
-    def test_reads_single_reference_pin(self):
-        self.assertEqual(setup.tara_revision(self.root), self.pin)
-        self.workflow.write_text("env:\n  TARA_REVISION: main\n")
-        with self.assertRaisesRegex(ValueError, "source pin"):
-            setup.tara_revision(self.root)
 
     def test_install_commands_and_provenance(self):
         self.install()
@@ -123,23 +115,88 @@ class SetupTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "incomplete"):
             setup.setup(self.root, self.runtime)
 
-    def test_stale_pin_rejected_without_overwrite(self):
+    def test_launch_verifies_receipt_without_resolving_main(self):
         self.install()
-        self.workflow.write_text("env:\n  TARA_REVISION: " + "c" * 40 + "\n")
-        with self.assertRaisesRegex(RuntimeError, "pins have changed"):
-            setup.installed_runtime(self.root, self.runtime)
-        self.assertTrue((self.runtime / "installed.json").exists())
+        self.latest.reset_mock()
+        self.latest.side_effect = RuntimeError("network unavailable")
+        self.assertEqual(setup.installed_runtime(self.root, self.runtime), setup.runtime_paths(self.runtime))
+        self.latest.assert_not_called()
 
-    def test_managed_reuse_rejects_installed_source_and_binary_drift(self):
-        """Check reuse on each call and avoid reinstalling on detected drift."""
+    def test_update_preserves_njoy_and_refreshes_receipt_and_cache(self):
+        self.install()
+        _, njoy = setup.runtime_paths(self.runtime)
+        original_stat = njoy.stat()
+        old = json.loads((self.runtime / "installed.json").read_text())
+        cache_receipt = self.runtime / numerical_cache.RECEIPT
+        cache_receipt.write_text("old cache")
+        self.latest.return_value = "c" * 40
+        self.commands.clear()
+        self.install()
+        commands = [args for args, _ in self.commands]
+        self.assertFalse(any("venv" in args or "clone" in args or args[0] == "cmake" for args in commands))
+        self.assertIn(f"tara[plot] @ git+{setup.TARA_URL}@{'c' * 40}", commands[0])
+        self.assertIn("--upgrade", commands[0])
+        self.assertEqual(json.loads((self.runtime / "installed.json").read_text()),
+                         {**old, "tara_commit": "c" * 40})
+        self.assertEqual(njoy.stat(), original_stat)
+        self.assertFalse(cache_receipt.exists())
+        self.assertEqual(commands[-1][-1], "c" * 40)
+        self.verify_tara.assert_called_with(setup.runtime_paths(self.runtime)[0], "c" * 40, self.runtime)
+        self.scientific_python.assert_called_once()
+
+    def test_same_version_update_forces_exact_source_if_pip_keeps_old_commit(self):
+        self.install()
+        self.latest.return_value = "c" * 40
+        self.commands.clear()
+        self.verify_tara.side_effect = [ValueError("old commit"), None, None]
+        self.install()
+        commands = [args for args, _ in self.commands]
+        self.assertIn("--force-reinstall", commands[1])
+        self.assertIn("--no-deps", commands[1])
+        self.assertEqual(commands[0][-1], commands[1][-1])
+
+    def test_failed_update_blocks_launch_and_can_retry(self):
+        self.install()
+        self.latest.return_value = "c" * 40
+        cache_receipt = self.runtime / numerical_cache.RECEIPT
+        cache_receipt.write_text("old cache")
+        with patch.object(setup.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "pip")):
+            with redirect_stdout(StringIO()), self.assertRaises(subprocess.CalledProcessError):
+                setup.setup(self.root, self.runtime)
+        record = json.loads((self.runtime / "installed.json").read_text())
+        self.assertIsNone(record["tara_commit"])
+        self.assertFalse(cache_receipt.exists())
+        with self.assertRaisesRegex(RuntimeError, "update is incomplete"):
+            setup.installed_runtime(self.root, self.runtime)
+        self.commands.clear()
+        self.install()
+        self.assertEqual(json.loads((self.runtime / "installed.json").read_text())["tara_commit"], "c" * 40)
+        self.assertFalse(any(args[0] == "cmake" for args, _ in self.commands))
+
+    def test_resolution_failure_does_not_change_runtime(self):
+        self.install()
+        receipt = self.runtime / "installed.json"
+        before = receipt.read_bytes()
+        cache_receipt = self.runtime / numerical_cache.RECEIPT
+        cache_receipt.write_text("existing cache")
+        self.latest.side_effect = subprocess.CalledProcessError(1, "git")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.install()
+        self.assertEqual(receipt.read_bytes(), before)
+        self.assertEqual(cache_receipt.read_text(), "existing cache")
+
+    def test_managed_launch_rejects_drift_setup_repairs_tara_but_not_njoy(self):
         self.install()
         python, njoy = setup.runtime_paths(self.runtime)
         self.verify_tara.side_effect = ValueError("Installed TARA source changed")
         with self.assertRaisesRegex(RuntimeError, "Installed TARA source changed"):
-            self.install()
+            setup.installed_runtime(self.root, self.runtime)
         self.verify_tara.assert_called_with(python, self.pin, self.runtime)
-
+        self.verify_tara.side_effect = [ValueError("Installed TARA source changed"), None, None]
+        self.install()
         self.verify_tara.side_effect = None
+        self.assertEqual(setup.installed_runtime(self.root, self.runtime), (python, njoy))
+
         njoy.write_bytes(b"changed")
         with self.assertRaisesRegex(RuntimeError, "Managed NJOY executable changed"):
             self.install()
@@ -179,6 +236,59 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(self.runtime.exists())
 
 
+class RevisionResolutionTests(unittest.TestCase):
+    def test_resolves_exactly_main_from_official_remote(self):
+        revision = "d" * 40
+        with patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout=f"{revision}\trefs/heads/main\n")) as run:
+            self.assertEqual(setup.tara_revision(), revision)
+        self.assertEqual(run.call_args.args[0],
+                         ["git", "ls-remote", "--exit-code", setup.TARA_URL, "refs/heads/main"])
+        self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_rejects_ambiguous_or_invalid_remote_response(self):
+        for response in ("", "a" * 40 + "\trefs/heads/other\n", "0" * 40 + "\trefs/heads/main\n",
+                         ("a" * 40 + "\trefs/heads/main\n") * 2):
+            with (self.subTest(response=response), patch.object(setup.subprocess, "run",
+                  return_value=subprocess.CompletedProcess([], 0, stdout=response))):
+                with self.assertRaisesRegex(ValueError, "TARA main revision"):
+                    setup.tara_revision()
+
+
+class InstalledIdentityTests(unittest.TestCase):
+    def test_real_isolated_probe_checks_commit_origin_and_source_bytes(self):
+        import base64
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            python, _ = setup.runtime_paths(runtime)
+            subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(runtime / "venv")],
+                           check=True, capture_output=True)
+            site = Path(subprocess.check_output([str(python), "-I", "-c",
+                "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip())
+            metadata = site / "tara-0.0.0.dist-info"
+            metadata.mkdir()
+            (metadata / "METADATA").write_text("Name: tara\nVersion: 0.0.0\n")
+            source = site / "tara_identity_fixture.py"
+            source.write_bytes(b"fixture = True\n")
+            digest = base64.urlsafe_b64encode(hashlib.sha256(source.read_bytes()).digest()).decode().rstrip("=")
+            (metadata / "RECORD").write_text(f"{source.name},sha256={digest},{source.stat().st_size}\n")
+            pin = "a" * 40
+            direct_url = metadata / "direct_url.json"
+            install = {"url": setup.TARA_URL, "vcs_info": {"vcs": "git", "commit_id": pin}}
+            direct_url.write_text(json.dumps(install))
+            setup._verify_installed_tara(python, pin, runtime)
+            with self.assertRaisesRegex(ValueError, "expected revision"):
+                setup._verify_installed_tara(python, "b" * 40, runtime)
+            direct_url.write_text(json.dumps({**install, "url": "https://example.invalid/TARA.git"}))
+            with self.assertRaisesRegex(ValueError, "official Git repository"):
+                setup._verify_installed_tara(python, pin, runtime)
+            direct_url.write_text(json.dumps(install))
+            source.write_bytes(b"fixture = False\n")
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                setup._verify_installed_tara(python, pin, runtime)
+
+
 class NumericalCacheTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -189,13 +299,20 @@ class NumericalCacheTests(unittest.TestCase):
         self.python.touch()
         self.cache = self.runtime / "numba-cache/prepared-test"
         self.cache.mkdir(parents=True)
+        self.pin = "a" * 40
+        self.install_receipt = self.runtime / "installed.json"
+        self.install_receipt.write_text(json.dumps({"tara_commit": self.pin}))
+        self.direct_url = self.runtime / "direct_url.json"
+        self.direct_url.write_text(json.dumps({"vcs_info": {"commit_id": self.pin}}))
         self.receipt = self.runtime / numerical_cache.RECEIPT
         self.receipt.write_text(json.dumps({
             "cache": self.cache.name,
             "identity": {
                 "python": sys.version, "host": numerical_cache._host(),
-                "runtime": str(self.runtime),
-                "files": {str(self.python): numerical_cache._stamp(self.python)},
+                "runtime": str(self.runtime), "tara_commit": self.pin,
+                "tara_direct_url": str(self.direct_url),
+                "files": {str(self.python): numerical_cache._stamp(self.python),
+                          str(self.direct_url): numerical_cache._stamp(self.direct_url)},
             },
         }))
 
@@ -213,6 +330,14 @@ class NumericalCacheTests(unittest.TestCase):
         self.assertEqual(self.configured_cache({"NUMBA_NUM_THREADS": "2"}), str(self.cache))
         self.assertEqual(self.configured_cache({"NUMBA_CACHE_DIR": "trial-cache"}), "trial-cache")
         self.assertIsNone(self.configured_cache({"NUMBA_CPU_NAME": "generic"}))
+
+    def test_startup_ignores_incomplete_or_different_tara_revision(self):
+        for revision in (None, "b" * 40):
+            self.install_receipt.write_text(json.dumps({"tara_commit": revision}))
+            self.assertIsNone(self.configured_cache({}))
+        self.install_receipt.write_text(json.dumps({"tara_commit": self.pin}))
+        self.direct_url.write_text(json.dumps({"vcs_info": {"commit_id": "b" * 40}}))
+        self.assertIsNone(self.configured_cache({}))
 
     def test_startup_ignores_stale_missing_or_corrupt_receipt(self):
         with patch.object(numerical_cache, "_host", return_value="another-host"):
