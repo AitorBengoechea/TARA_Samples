@@ -30,7 +30,12 @@ def discover(root: Path) -> tuple[str, ...]:
 def load_configuration(root: Path, identifier: str, constructor) -> dict:
     """Read and validate a selected evaluation's configuration (no code execution)."""
     directory = material_directory(root, identifier)
-    path = directory / "material.toml"
+    path = directory / f"{identifier}.toml"
+    legacy = directory / "material.toml"
+    if path != legacy and (legacy.exists() or legacy.is_symlink()):
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"Ambiguous material configuration: {path} and {legacy}")
+        path = legacy
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Expected a regular material configuration: {path}")
     try:

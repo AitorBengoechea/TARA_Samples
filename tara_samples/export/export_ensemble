@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Portable ensemble command wrapper. No installation or environment changes.
+set -euo pipefail
+
+usage() {
+    cat <<'HELP'
+TARA Samples — portable ensemble exports
+
+Usage: bash export_ensemble COMMAND [--output-dir EXISTING_DIRECTORY]
+  --help          Show these instructions (no Python required)
+  info            Material, temperature, provenance, available formats
+  vdos            vdos.csv (energy eV, density 1/eV; sample_0 to sample_N;
+                  blank cells beyond physical support)
+  thermodynamics  thermodynamics.csv (stored physical units when available,
+                  otherwise explicitly native TARA units)
+  leapr           leapr/sample_0.leapr ... sample_N.leapr (NJOY input decks)
+  ncmat           ncmat/sample_0.ncmat ... sample_N.ncmat (NCrystal inputs)
+  all             Export all available formats; skip absent LEAPR/NCMAT records
+
+Extract the ZIP first. Keep ensemble.h5 and manifest.json together with this
+script. Outputs default to the directory containing ensemble.h5. Index 0 is
+the unperturbed reference; indices 1 to N match the original ENDF files.
+Existing exports are never overwritten. No NJOY executable, original dataset,
+GUI or statistical selection is required.
+
+Requirements: Python 3.13+ and the compatible TARA Samples source/modules.
+For reconstruction, activate the TARA version/revision recorded in the manifest.
+The info and thermodynamics commands require NumPy and PyTables but not TARA.
+If needed, obtain TARA Samples from:
+  https://github.com/AitorBengoechea/TARA_Samples
+Use a revision supporting portable schema 1 and this command. To use a checkout
+without installation, set TARA_SAMPLES_ROOT to the repository root, for example:
+  TARA_SAMPLES_ROOT=/path/to/TARA_Samples bash export_ensemble info
+To select an already installed Python interpreter explicitly:
+  TARA_SAMPLES_PYTHON=/path/to/venv/bin/python bash export_ensemble all
+No software is installed automatically.
+HELP
+}
+
+if [[ $# -eq 0 || "$1" == --help || "$1" == -h ]]; then
+    usage
+    exit 0
+fi
+case "$1" in
+    info|vdos|thermodynamics|leapr|ncmat|all) ;;
+    *) printf 'ERROR: Unknown command: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+esac
+
+PYTHON=${TARA_SAMPLES_PYTHON:-}
+if [[ -z "$PYTHON" ]]; then
+    PYTHON=$(command -v python || command -v python3 || true)
+fi
+if [[ -z "$PYTHON" ]] || ! "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 13) else 1)' >/dev/null 2>&1; then
+    printf '%s\n' 'ERROR: Python 3.13 or newer is required. Please install or activate a compatible Python environment.' >&2
+    exit 1
+fi
+
+HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+if [[ -n ${TARA_SAMPLES_ROOT:-} ]]; then
+    if [[ ! -f "$TARA_SAMPLES_ROOT/tara_samples/ensemble.py" ]]; then
+        printf '%s\n' 'ERROR: TARA_SAMPLES_ROOT does not point to a compatible TARA_Samples checkout.' >&2
+        exit 1
+    fi
+    ROOT=$(cd -- "$TARA_SAMPLES_ROOT" && pwd -P)
+    export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+fi
+if ! "$PYTHON" -c 'from tara_samples import Ensemble' >/dev/null 2>&1; then
+    printf '%s\n' 'ERROR: Compatible TARA_Samples modules are unavailable. Set TARA_SAMPLES_ROOT or activate the correct environment. See --help.' >&2
+    exit 1
+fi
+exec "$PYTHON" -m tara_samples.ensemble "$HERE/ensemble.h5" "$@"

@@ -17,6 +17,7 @@ from unittest.mock import patch
 from tests.samples_tests import compare_endf_bundles
 from tara_samples.execution import parallel_tasks, performance
 from tara_samples.export import pipeline as export, hosted_endf
+from .test_portable_ensemble import write_ensemble_fixture
 
 # Load C-extension dependencies before any sys.modules fixture snapshots;
 # re-importing PyTables after a mock restores sys.modules can break Col identity.
@@ -325,6 +326,7 @@ class ParallelExportTests(unittest.TestCase):
         base.write_bytes(b'fail')
         output = self.root / 'result.zip'
         with (patch.object(export, '_dataset_path', return_value=dataset),
+              patch.object(export.portable_ensemble, 'write_ensemble', side_effect=write_ensemble_fixture),
               patch.object(export, '_runtime_provenance', return_value={}),
               redirect_stdout(io.StringIO())):
             with self.assertRaisesRegex(RuntimeError, 'ACE failed'):

@@ -29,8 +29,13 @@ jobs:
         run: python -m unittest discover -s tests/generator_tests -t . -v
       - name: Test shared scientific contracts
         run: python -m unittest discover -s tests/shared_tests -t . -v
-      - name: Check generated material tables
-        run: python tools/update_materials_readme.py --check
+      - name: Verify material documentation generation
+        run: |
+          python tools/update_material_documentation.py
+          python tools/update_materials_readme.py
+          python tools/update_material_documentation.py --check
+          python tools/update_materials_readme.py --check
+          git diff --exit-code -- materials/ source_materials/
 
   generator-catalogue:
     runs-on: ubuntu-24.04

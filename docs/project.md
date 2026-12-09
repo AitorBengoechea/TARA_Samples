@@ -15,15 +15,17 @@ Omit `--seed` for a fresh random selection. Use the same seed, input filenames, 
 
 ## Catalogue maintenance and verification
 
-After updating [the material manifest](../materials/manifest.json), regenerate the tables and test from the repository root.
+The [material catalogue](materials.md) and individual material pages are generated from the public HDF5 datasets and [material manifest](../materials/manifest.json). Individual material pages are stored in `docs/materials/<material_id>.md`, with their figures in `docs/materials/figures/<material_id>/`. Do not edit the generated Markdown or figures directly. Install NumPy, SciPy and PyTables in the documentation environment; no TARA or native nuclear data engines are required. From the repository root:
 
 ```bash
+python tools/update_material_documentation.py
 python tools/update_materials_readme.py
+python tools/update_material_documentation.py --check
 python tools/update_materials_readme.py --check
 python -m unittest discover -s tests/samples_tests -t . -v
 ```
 
-Include the regenerated README and updated manifest in the same pull request. GitHub Actions runs the tests and checks that the tables match the manifest on pull requests and pushes to `main`. See the [runtime documentation](../.github/runtime/README.md) for the container build status.
+Use `--material graphite` with the individual page generator to refresh one material. The generators do not calculate new spectra or thermodynamic properties; they display existing verified characterization and mark unavailable results as pending. `--check` is read-only. Pull request CI verifies regeneration without committing changes. The [documentation workflow](../.github/workflows/update-material-documentation.yml) regenerates both documents after each push to `main`, including merged pull requests, and commits only changed documentation. A manual workflow run on `main` can also refresh the pages. The workflow requires permission to push normal commits to `main`; if branch protection blocks the push, it fails rather than bypassing the rules. Bot commits using the built-in GitHub token do not recursively trigger this workflow. See the [runtime documentation](../.github/runtime/README.md) for the container build status.
 
 ## Public interface preview
 

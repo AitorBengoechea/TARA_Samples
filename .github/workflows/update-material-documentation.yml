@@ -1,0 +1,63 @@
+name: Update material documentation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: material-documentation-main
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install documentation dependencies
+        run: |
+          python -m pip install numpy scipy tables
+          python -m pip check
+      - name: Test documentation generators
+        run: python -m unittest -v tests.samples_tests.test_update_materials_readme tests.samples_tests.test_update_material_documentation
+      - name: Generate and verify scientific documentation
+        run: |
+          set -euo pipefail
+          python tools/update_material_documentation.py
+          python tools/update_materials_readme.py
+          python tools/update_material_documentation.py --check
+          python tools/update_materials_readme.py --check
+          git diff --check
+          git diff --exit-code -- materials/ source_materials/
+      - name: Publish changed generated documentation
+        run: |
+          set -euo pipefail
+          # The checkout is a trusted main commit. Only generated docs are staged.
+          git add -A -- docs/materials.md
+          if [ -d docs/materials ] || [ -n "$(git ls-files -- docs/materials/)" ]; then
+            git add -A -- docs/materials/
+          fi
+          git diff --cached --check
+          if git diff --cached --quiet; then
+            echo 'Material documentation is current.'
+            exit 0
+          fi
+          # Do not publish results computed from a superseded main revision.
+          git fetch origin main
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse FETCH_HEAD)" ]; then
+            echo 'Main advanced; its newer push will regenerate documentation.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Regenerate scientific material documentation'
+          # Normal push only: never force or bypass repository rules.
+          git push origin HEAD:main

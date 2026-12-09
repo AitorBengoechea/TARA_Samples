@@ -43,6 +43,19 @@ def _index(archive):
     expected = {'manifest.json', *(record['file'] for record in indexed.values())}
     if report_layout:
         expected.add('report.html')
+    if 'ensemble' in manifest:
+        ensemble = manifest['ensemble']
+        if (not report_layout or ensemble['file'] != 'ensemble.h5'
+                or 'ensemble.h5' not in names
+                or _digest(archive, 'ensemble.h5') != ensemble['sha256']):
+            raise ValueError("Portable ensemble member checksum or layout mismatch.")
+        expected.add('ensemble.h5')
+        script = ensemble.get('export_script')
+        if script is not None:
+            if (script.get('file') != 'export_ensemble' or 'export_ensemble' not in names
+                    or _digest(archive, 'export_ensemble') != script.get('sha256')):
+                raise ValueError("Portable export script checksum or layout mismatch.")
+            expected.add('export_ensemble')
     if set(names) != expected:
         raise ValueError("Unexpected or missing ZIP members.")
     return manifest, indexed
@@ -60,9 +73,10 @@ def compare(first, second):
     with ZipFile(first) as a, ZipFile(second) as b:
         ma, sa = _index(a)
         mb, sb = _index(b)
-        # Compare all common scientific provenance, including the ACE digest.
-        pa = {k: v for k, v in ma.items() if k not in ('samples', 'reference')}
-        pb = {k: v for k, v in mb.items() if k not in ('samples', 'reference')}
+        # Compare ENDF scientific provenance; optional ensemble bytes are
+        # independently checked by _index, not treated as ENDF differences.
+        pa = {k: v for k, v in ma.items() if k not in ('samples', 'reference', 'ensemble')}
+        pb = {k: v for k, v in mb.items() if k not in ('samples', 'reference', 'ensemble')}
         provenance = sorted(k for k in pa.keys() | pb.keys()
                             if k not in pa or k not in pb or pa[k] != pb[k])
         common = sorted(sa.keys() & sb.keys())

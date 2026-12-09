@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from . import ncrystal_mf7, report
+from . import ncrystal_mf7, report, portable_ensemble
 from .._shared.format_records import LEAPR_CARD_FIELDS
 from ..dataset import (
     ROOT, _sha256, _validate_temperature, _read_json, _ids_in_range,
@@ -329,7 +329,8 @@ def _export_filename(index):
     return f"samples/sample_{index}.endf"
 
 
-def _publish_zip(output, archive, files, manifest, *, reference=None):
+def _publish_zip(output, archive, files, manifest, *, reference=None, characterization=None,
+                 source_dataset=None):
     """Write a staged archive and publish it without replacing an existing ZIP."""
     records = [manifest["reference"], *manifest["samples"]]
     ids = [record["sample_id"] for record in records]
@@ -345,10 +346,23 @@ def _publish_zip(output, archive, files, manifest, *, reference=None):
     ace = manifest["ace_validation"]
     if ace["sample_id"] != ids[1] or ace["export_index"] != 1:
         raise ValueError("ACE validation does not match the first stochastic evaluation.")
-    html_report = report.render_report(manifest)
+    ensemble_path = None
+    if source_dataset is not None:
+        ensemble_path = archive.with_name("ensemble.h5")
+        with performance.measure("portable_ensemble"):
+            descriptor = portable_ensemble.write_ensemble(source_dataset, ensemble_path, manifest,
+                                                           characterization=characterization)
+        script = Path(__file__).with_name("export_ensemble")
+        descriptor["export_script"] = {"file": "export_ensemble", "sha256": _sha256(script)}
+        manifest = {**manifest, "ensemble": descriptor}
+    html_report = (report.render_report(manifest) if characterization is None else
+                   report.render_report(manifest, characterization=characterization))
     with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
         bundle.writestr("report.html", html_report, compresslevel=9)
         bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
+        if ensemble_path is not None:
+            bundle.write(ensemble_path, arcname="ensemble.h5")
+            bundle.write(script, arcname="export_ensemble")
         for record in records:
             path, _ = files[record["sample_id"]]
             bundle.write(path, arcname=record["file"])
@@ -495,4 +509,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
             for record in manifest["samples"]:
                 record.update(records[record["sample_id"]])
         with performance.measure("zip_packaging"):
-            _publish_zip(output, work / "samples.zip", files, manifest, reference=reference_path)
+            options = {"reference": reference_path, "source_dataset": dataset}
+            characterization = selection_plan.report_data(plan)
+            if characterization is not None:
+                options["characterization"] = characterization
+            _publish_zip(output, work / "samples.zip", files, manifest, **options)
