@@ -1,6 +1,7 @@
 """Exercise the strict public-transfer gate on real, synthetic schema-6 HDF5."""
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from dataset_generation.persistence.publication_validation import validate_publi
 from dataset_generation.persistence.reference_thermodynamics import write_reference_thermodynamics
 from tests.generator_tests.fixtures.compact import make_file
 from tests.generator_tests.fixtures.thermodynamics import result_fixture
+from tools.check_material_publication import check_collection
 
 
 class PublicationValidationTests(unittest.TestCase):
@@ -171,6 +173,198 @@ class PublicationValidationTests(unittest.TestCase):
         result = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Publication storage PASS", result.stdout)
+
+
+    def collection(self):
+        """Set up a real Git baseline containing an unchanged historical file."""
+        root = self.path.parent
+        materials = root / "materials"
+        materials.mkdir()
+        self.path = self.path.rename(materials / self.path.name)
+        self.manifest = materials / "manifest.json"
+        self.refresh_catalogue()
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        self.git(root, "add", "-f", "--", "materials/")
+        self.git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                 "commit", "-qm", "Historical public dataset")
+        return root, self.git(root, "rev-parse", "HEAD").strip()
+
+    @staticmethod
+    def git(root, *args):
+        return subprocess.check_output(["git", "-C", str(root), *args], text=True)
+
+    def refresh_catalogue(self):
+        entries = [{"material_id": path.stem, **inspect_dataset(path, path.stem)}
+                   for path in sorted(self.path.parent.glob("*.h5"))]
+        self.manifest.write_text(json.dumps({"materials": entries}), encoding="utf-8")
+
+    def test_collection_unchanged_legacy_is_read_only(self):
+        root, base = self.collection()
+        before = self.path.read_bytes(), self.manifest.read_bytes()
+        self.assertEqual(check_collection(root, base=base), {"graphite": "catalogue"})
+        self.assertEqual(check_collection(root), {"graphite": "catalogue"})
+        self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+        self.assertEqual(self.git(root, "status", "--porcelain"), "")
+
+    def test_collection_changed_legacy_rejected_even_without_commit(self):
+        root, base = self.collection()
+        self.metadata(generator_version="old")
+        # The catalogue fields are unchanged; actual file bytes must still be checked.
+        with self.assertRaisesRegex(ValueError, "fixed-VDOS solid production dataset"):
+            check_collection(root, base=base)
+
+    def test_collection_current_replacement_passes_and_preserves_bytes(self):
+        root, base = self.collection()
+        self.complete()
+        self.refresh_catalogue()
+        before = self.path.read_bytes(), self.manifest.read_bytes()
+        self.assertEqual(check_collection(root, base=base), {"graphite": "publication"})
+        self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+
+    def test_collection_current_new_file_and_unchanged_legacy(self):
+        root, base = self.collection()
+        self.path = self.path.with_name("beryllium.h5")
+        make_file(self.path, ("ncrystal",), n_samples=4)
+        self.complete()
+        self.refresh_catalogue()
+        self.assertEqual(check_collection(root, base=base),
+                         {"graphite": "catalogue", "beryllium": "publication"})
+
+    def test_collection_new_old_schema_rejected(self):
+        root, base = self.collection()
+        self.path = self.path.with_name("beryllium.h5")
+        make_file(self.path, ("ncrystal",), n_samples=4)
+        self.refresh_catalogue()
+        with tables.open_file(self.path, "a") as info:
+            info.root._v_attrs.schema_version = SCHEMA_VERSION - 1
+        with self.assertRaisesRegex(ValueError, "beryllium.h5: Expected HDF5 schema version"):
+            check_collection(root, base=base)
+
+    def test_collection_incomplete_new_file_rejected(self):
+        root, base = self.collection()
+        self.path = self.path.with_name("beryllium.h5")
+        make_file(self.path, ("ncrystal",), n_samples=4)
+        self.refresh_catalogue()
+        with self.assertRaisesRegex(ValueError, "beryllium.h5: New publication requires"):
+            check_collection(root, base=base)
+
+    def test_collection_unlisted_file_rejected(self):
+        root, base = self.collection()
+        make_file(self.path.with_name("unlisted.h5"), ("ncrystal",))
+        with self.assertRaisesRegex(ValueError, "unlisted HDF5=.*unlisted"):
+            check_collection(root, base=base)
+
+    def test_collection_missing_file_and_complete_removal(self):
+        root, base = self.collection()
+        self.path.unlink()
+        with self.assertRaisesRegex(ValueError, "missing HDF5=.*graphite"):
+            check_collection(root, base=base)
+        self.refresh_catalogue()
+        self.assertEqual(check_collection(root, base=base), {})
+
+    def test_collection_manifest_mismatch_and_duplicate_rejected(self):
+        root, base = self.collection()
+        entry = json.loads(self.manifest.read_text())["materials"][0]
+        for field, value in (("n_samples", 99), ("has_reference", 1), ("extra", True)):
+            with self.subTest(field=field):
+                self.manifest.write_text(json.dumps({"materials": [dict(entry, **{field: value})]}))
+                with self.assertRaisesRegex(ValueError, f"Manifest differs from HDF5: {field}"):
+                    check_collection(root, base=base)
+        self.manifest.write_text(json.dumps({"materials": [entry, dict(entry, material_id="Graphite")]}))
+        with self.assertRaisesRegex(ValueError, "Conflicting material identifier"):
+            check_collection(root, base=base)
+
+    def test_collection_nested_hidden_and_linked_data_rejected(self):
+        root, base = self.collection()
+        materials = self.path.parent
+        nested = materials / "nested"
+        nested.mkdir()
+        for candidate in (nested / "extra.h5", materials / ".hidden.h5", materials / "extra.H5"):
+            with self.subTest(candidate=candidate):
+                shutil.copyfile(self.path, candidate)
+                with self.assertRaisesRegex(ValueError, "regular, direct public .h5 file"):
+                    check_collection(root, base=base)
+                candidate.unlink()
+        link = materials / "alias.h5"
+        link.symlink_to(self.path)
+        with self.assertRaisesRegex(ValueError, "Symbolic link in public materials"):
+            check_collection(root, base=base)
+        link.unlink()
+        self.manifest.unlink()
+        self.manifest.symlink_to(self.path)
+        with self.assertRaisesRegex(ValueError, "Symbolic link in public materials"):
+            check_collection(root, base=base)
+
+    def test_collection_rename_does_not_inherit_historical_exception(self):
+        root, base = self.collection()
+        self.path = self.path.rename(self.path.with_name("renamed.h5"))
+        self.metadata(material="renamed")
+        self.refresh_catalogue()
+        with self.assertRaisesRegex(ValueError, "renamed.h5: New publication requires"):
+            check_collection(root, base=base)
+
+    def test_collection_invalid_baseline_fails_closed(self):
+        root, base = self.collection()
+        for invalid in ("HEAD", "", "0" * len(base), "f" * len(base)):
+            with self.subTest(baseline=invalid), self.assertRaises(ValueError):
+                check_collection(root, base=invalid)
+
+    def test_replacement_regenerates_documentation_from_real_stored_values(self):
+        from tools import update_material_documentation as documentation
+        from tools.update_materials_readme import CATALOGUE_TEMPLATE, render_readme
+        from xml.etree import ElementTree
+
+        # Extend the compact synthetic fixture with the documented case fields
+        # consumed by the renderer. All characterization uses real HDF5 writers.
+        with tables.open_file(self.path, "a") as info:
+            rows = info.root.case_index[:]
+            enriched = np.empty(rows.shape, dtype=rows.dtype.descr + [("n_domains", "i8"), ("freeze_origin", "?")])
+            for field in rows.dtype.names:
+                enriched[field] = rows[field]
+            enriched["n_domains"] = 1
+            enriched["freeze_origin"] = True
+            info.remove_node("/case_index")
+            info.create_table("/", "case_index", obj=enriched)
+            group = info.root.samples.case_000001
+            generation = decode_json_array(group.generation_json[:])
+            generation.update(max_energy_shift_mev=5., max_amplitude_shift_pct=5., freeze_origin=True)
+            info.remove_node(group, "generation_json")
+            write_json_array(info, group, "generation_json", generation)
+        root, base = self.collection()
+        (root / "docs").mkdir()
+        documentation.generate(root)
+        page = root / "docs/materials/graphite.md"
+        old = page.read_text()
+        self.assertIn("does not contain physical reference or ensemble thermodynamic summaries", old)
+        self.complete()
+        self.refresh_catalogue()
+        before = self.path.read_bytes(), self.manifest.read_bytes()
+        self.assertEqual(check_collection(root, base=base), {"graphite": "publication"})
+        with self.assertRaisesRegex(ValueError, "documentation is stale"):
+            documentation.generate(root, check=True)
+        self.assertEqual(page.read_text(), old)
+        outputs = documentation.generate(root)
+        self.assertEqual(documentation.generate(root, check=True), outputs)
+        updated = page.read_text()
+        self.assertIn("Stored harmonic characterization", updated)
+        self.assertIn("Population: all 4 accepted stochastic spectra", updated)
+        self.assertIn("Population SD", updated)
+        self.assertIn(hashlib.sha256(before[0]).hexdigest(), updated)
+        self.assertNotIn("does not contain physical reference or ensemble thermodynamic summaries", updated)
+        figures = root / "docs/materials/figures/graphite"
+        for name in ("cv_temperature.svg", "msd_temperature.svg", "cv_distribution.svg", "msd_distribution.svg"):
+            ElementTree.parse(figures / name)
+        catalogue = render_readme(CATALOGUE_TEMPLATE, json.loads(before[1])["materials"])
+        self.assertIn("[Graphite](materials/graphite.md)", catalogue)
+        self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+
+    def test_collection_catalogue_only_still_checks_schema(self):
+        root, _ = self.collection()
+        with tables.open_file(self.path, "a") as info:
+            info.root._v_attrs.schema_version = SCHEMA_VERSION - 1
+        with self.assertRaisesRegex(ValueError, "Expected HDF5 schema version"):
+            check_collection(root)
 
 
 if __name__ == "__main__":
