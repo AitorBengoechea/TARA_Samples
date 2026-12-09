@@ -31,6 +31,8 @@ class SetupTests(unittest.TestCase):
         patch.object(setup.sys, "version_info", (3, 13)).start()
         patch.object(setup.shutil, "which", return_value="/usr/bin/tool").start()
         self.verify_tara = patch.object(setup, "_verify_installed_tara").start()
+        self.scientific_python = patch.object(setup, "_scientific_python",
+                                              return_value=sys.executable).start()
 
     def fake_run(self, args, **kwargs):
         self.commands.append((args, kwargs))
@@ -75,6 +77,26 @@ class SetupTests(unittest.TestCase):
         before = len(self.commands)
         self.install()
         self.assertEqual(len(self.commands), before)
+
+    def test_setup_from_older_python_uses_selected_scientific_interpreter(self):
+        self.scientific_python.return_value = "/opt/scientific/bin/python3.13"
+        with patch.object(setup.sys, "version_info", (3, 11)):
+            self.install()
+        self.assertEqual(self.commands[0][0], [self.scientific_python.return_value,
+                         "-I", "-m", "venv", str(self.runtime / "venv")])
+        self.scientific_python.assert_called_once()
+        # Reuse must not depend on discovering another scientific interpreter.
+        self.scientific_python.side_effect = RuntimeError("No compatible Python")
+        with patch.object(setup.sys, "version_info", (3, 12)):
+            self.install()
+        self.scientific_python.assert_called_once()
+
+    def test_missing_scientific_python_does_not_create_directory(self):
+        self.scientific_python.side_effect = RuntimeError("No compatible scientific Python")
+        with patch.object(setup.sys, "version_info", (3, 12)):
+            with self.assertRaisesRegex(RuntimeError, "No compatible scientific Python"):
+                setup.setup(self.root, self.runtime)
+        self.assertFalse(self.runtime.exists())
 
     def test_install_failure_does_not_mark_runtime_ready(self):
         with patch.object(setup.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "pip")):
@@ -141,12 +163,70 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(self.runtime.exists())
 
 
+class InterpreterDiscoveryTests(unittest.TestCase):
+    def test_compatible_current_python_preferred(self):
+        with (patch.object(setup.sys, "version_info", (3, 13)),
+              patch.object(setup.sys, "executable", "/current/python"),
+              patch.object(setup.shutil, "which") as which,
+              patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess(
+                  [], 0, stdout="3.13\n")) as run):
+            self.assertEqual(setup._scientific_python(), "/current/python")
+        which.assert_not_called()
+        self.assertEqual(run.call_args.args[0][:3], ["/current/python", "-I", "-c"])
+
+    def test_older_python_discovers_installed_python313(self):
+        for version in ((3, 11), (3, 12)):
+            with (self.subTest(version=version),
+                  patch.object(setup.sys, "version_info", version),
+                  patch.object(setup.os, "get_exec_path", return_value=["/bin"]),
+                  patch.object(setup.os, "listdir", return_value=["python3.13"]),
+                  patch.object(setup.shutil, "which", return_value="/bin/python3.13") as which,
+                  patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess(
+                      [], 0, stdout="3.13\n")) as run):
+                self.assertEqual(setup._scientific_python(), "/bin/python3.13")
+                which.assert_called_once_with("python3.13")
+                self.assertEqual(run.call_args.args[0][:3], ["/bin/python3.13", "-I", "-c"])
+
+    def test_rejects_mislabeled_or_unusable_interpreters_and_accepts_newer(self):
+        with (patch.object(setup.sys, "version_info", (3, 12)),
+              patch.object(setup.os, "get_exec_path", return_value=["/bin"]),
+              patch.object(setup.os, "listdir", return_value=["python3.15", "python3.14", "python3.13-config"]),
+              patch.object(setup.shutil, "which", side_effect=lambda name: "/bin/" + name),
+              patch.object(setup.subprocess, "run", side_effect=[
+                  subprocess.CompletedProcess([], 0, stdout="3.12\n"),
+                  subprocess.CompletedProcess([], 1, stdout=""),
+                  subprocess.CompletedProcess([], 0, stdout="3.15\n")]) as run):
+            self.assertEqual(setup._scientific_python(), "/bin/python3.15")
+        self.assertEqual([call.args[0][0] for call in run.call_args_list],
+                         ["/bin/python3.13", "/bin/python3.14", "/bin/python3.15"])
+
+    def test_falls_back_to_alias_when_versioned_python_is_unavailable(self):
+        with (patch.object(setup.sys, "version_info", (3, 12)),
+              patch.object(setup.os, "get_exec_path", return_value=["/bin"]),
+              patch.object(setup.os, "listdir", side_effect=OSError("unreadable")),
+              patch.object(setup.shutil, "which", side_effect=[None, "/bin/python3"]),
+              patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess(
+                  [], 0, stdout="3.14\n"))):
+            self.assertEqual(setup._scientific_python(), "/bin/python3")
+
+    def test_missing_compatible_python_reports_actionable_error(self):
+        with (patch.object(setup.sys, "version_info", (3, 12)),
+              patch.object(setup.os, "get_exec_path", return_value=[]),
+              patch.object(setup.shutil, "which", side_effect=["/bad/python", "/slow/python", "/old/python"]),
+              patch.object(setup.subprocess, "run", side_effect=[
+                  OSError("cannot execute"), subprocess.TimeoutExpired("python", 10),
+                  subprocess.CompletedProcess([], 0, stdout="3.12\n")])):
+            with self.assertRaisesRegex(RuntimeError, "No compatible scientific Python.*default Python"):
+                setup._scientific_python()
+
+
 class ManagedLauncherTests(unittest.TestCase):
     def test_reexecs_managed_python_preserving_arguments(self):
         python = Path("/managed/venv/bin/python")
         njoy = Path("/managed/njoy-build/njoy")
         args = ["launch.py", "--base-endf", "base.endf", "--check"]
         with (patch.object(launch.sys, "argv", args),
+              patch.object(launch.sys, "version_info", (3, 11)),
               patch.object(launch.sys, "prefix", "/another/venv"),
               patch.object(setup, "installed_runtime", return_value=(python, njoy)),
               patch.object(setup, "runtime_environment", return_value={"PATH": "/bin"}),

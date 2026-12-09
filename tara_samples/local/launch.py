@@ -18,7 +18,7 @@ from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from . import setup_local, application_window
 from .. import dataset as dataset_access
@@ -32,6 +32,7 @@ ASSETS = {
     "/request-backend.mjs": (ROOT / "docs/request-backend.mjs", "text/javascript; charset=utf-8"),
     "/logo/logo_mod.png": (ROOT / "logo/logo_mod.png", "image/png"),
     "/logo/logo_2.jpg": (ROOT / "logo/logo_2.jpg", "image/jpeg"),
+    "/logo/aprende_logo.png": (ROOT / "logo/aprende_logo.png", "image/png"),
 }
 
 
@@ -173,18 +174,25 @@ def thermal_scattering_summary(archive):
     with ZipFile(archive) as source:
         manifest = json.loads(source.read("manifest.json"))
     samples = manifest["samples"]
-    catalogue = json.loads((ROOT / "materials/manifest.json").read_text(encoding="utf-8"))
-    entry = next(item for item in catalogue["materials"]
-                 if item["material_id"] == manifest["material"])
-    state = entry["material_state"]
+    reference = manifest.get("reference")
+    records = [reference, *samples] if reference is not None else samples
+    state = manifest.get("material_state")
+    if state is None:
+        # Older archives did not record material state.
+        catalogue = json.loads((ROOT / "materials/manifest.json").read_text(encoding="utf-8"))
+        entry = next(item for item in catalogue["materials"]
+                     if item["material_id"] == manifest["material"])
+        state = entry["material_state"]
     if state not in {"solid", "liquid"}:
         raise ValueError(f"Unsupported material state for summary: {state}")
     return {
         "material": manifest["material"],
         "material_state": state,
         "temperature_k": manifest["temperature_k"],
-        "encoded_temperatures_k": sorted({sample["encoded_temperature_k"] for sample in samples}),
+        "encoded_temperatures_k": sorted({sample["encoded_temperature_k"] for sample in records}),
         "sample_count": len(samples),
+        "reference_included": reference is not None,
+        "ace_export_index": manifest["ace_validation"].get("export_index"),
         "reference_library": manifest["reference_library"],
         "engine": manifest["engine"],
         "tara_version": manifest["runtime"]["tara_version"],
@@ -267,6 +275,13 @@ class LocalRequests:
         if status["state"] != "succeeded" or not status["download_available"]:
             raise BusyError("The validated ZIP is not available.")
         return self.output / identifier / "endf-samples.zip"
+
+    def report_member(self, identifier, member):
+        """Return an allowlisted member of the current successfully published ZIP."""
+        if member not in {"report.html", "manifest.json"}:
+            raise KeyError(member)
+        with ZipFile(self.download(identifier)) as archive:
+            return archive.read(member)
 
     def begin_close(self):
         """Atomically prevent new requests; never interrupt an active calculation."""
@@ -365,8 +380,20 @@ class LocalHandler(BaseHTTPRequestHandler):
                         self._headers(200, "application/zip", path.stat().st_size, download=True)
                         shutil.copyfileobj(source, self.wfile)
                     return
+                if parts[4] in ("report", "manifest"):
+                    member, content_type = {
+                        "report": ("report.html", "text/html; charset=utf-8"),
+                        "manifest": ("manifest.json", "application/json; charset=utf-8"),
+                    }[parts[4]]
+                    try:
+                        data = self.server.requests.report_member(parts[3], member)
+                    except BadZipFile:
+                        self._json(500, {"error": "Cannot read the validated archive."})
+                        return
+                    self._bytes(200, data, content_type)
+                    return
             except (KeyError, FileNotFoundError):
-                self._json(404, {"error": "Request or ZIP not found."})
+                self._json(404, {"error": "Request or archive member not found."})
                 return
             except BusyError as error:
                 self._json(409, {"error": str(error)})

@@ -62,7 +62,7 @@ def main() -> None:
                 raise ValueError("Performance profiling currently supports NJOY only.")
             if args.profile.resolve() == args.output.resolve():
                 raise ValueError("The profile and ZIP must be different files.")
-            report = performance.Report(workers=parallel_tasks.worker_count(args.n_jobs, args.count),
+            report = performance.Report(workers=parallel_tasks.worker_count(args.n_jobs, args.count + 1),
                 request={"material": args.material, "temperature_k": args.temperature,
                          "count": args.count, "seed": seed, "n_jobs": args.n_jobs})
             with args.profile.open("x", encoding="utf-8") as stream:

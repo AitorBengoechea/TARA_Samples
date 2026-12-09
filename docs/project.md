@@ -36,7 +36,7 @@ python tools/build_public_site.py output/public-site
 python -m http.server 8000 --bind 127.0.0.1 --directory output/public-site
 ```
 
-Open <http://localhost:8000/>. Choose a new output directory for each build. The builder publishes only the preview HTML, its request adapter and the two original logo assets.
+Open <http://localhost:8000/>. Choose a new output directory for each build. The builder publishes only the preview HTML, its request adapter and the three original logo assets.
 
 To enable deployment, a repository administrator selects **Settings → Pages → Build and deployment → Source → GitHub Actions**. The **Publish public interface** workflow builds the site on relevant pull requests and publishes only from `main`. Enable Pages before merging; if necessary, manually run the publishing workflow from `main` after merging. Restrict the `github-pages` deployment environment to `main`. The deployment reports the actual site URL. Forks can enable their own Pages site independently. The README link points to the upstream project's site.
 
@@ -52,6 +52,7 @@ user’s computer. No GitHub credentials are required.
 | `submit({material, temperature_k, count})` | `{id}` identifying the request |
 | `getStatus(id)` | Request identity, input snapshot, `mode`, `state`, `stage`, `progress_percent`, `phase`, `error`, `download_available` |
 | `getDownload(id)` | Authorized download URL when available; otherwise `null` |
+| `getReport(id)` | Authorized report HTML and manifest blob from the validated ZIP; otherwise `null` |
 
 States are `queued`, `running`, `succeeded` and `failed`. Stage identifiers,
 in order, are `validate_request`, `filter_dataset`, `generate_endf`,
@@ -81,24 +82,35 @@ Ordinary dataset generation and utilization do not require Node.js.
 ## Local installation
 
 The automated installer currently targets Linux and Windows Subsystem for Linux
-(WSL). Install Python 3.13 (including `venv` and `ensurepip`), Git, CMake, GCC,
-G++, GFortran and Make using your system's package manager. On Debian/Ubuntu,
-where Python 3.13 is already available, the compiler tools can be installed with:
+(WSL). The setup command and graphical application launcher can use Python
+3.11 or newer. The scientific runtime requires an installed Python 3.13 or newer
+(3.13 recommended), including `venv` and `ensurepip`. It need not be the
+default `python` command. Install Git, CMake, GCC, G++, GFortran and Make
+using your system's package manager. On Debian/Ubuntu, where a compatible
+scientific Python is already available, the compiler tools can be installed with:
 
 ```bash
 sudo apt install git cmake build-essential gfortran
 ```
 
-Python 3.13 and its venv support must be obtained separately if they are not
-available in your distribution. Depending on the platform and package wheels,
-additional development libraries may be needed. The setup script itself does
+A compatible scientific Python and its venv support must be obtained separately
+if they are not available in your distribution. Depending on the platform and
+package wheels, additional development libraries may be needed. The setup script itself does
 not use administrator privileges or change system packages.
 
-From the repository root, run once (using Python 3.13):
+From the repository root, run once with your existing Python (3.11 or newer):
 
 ```bash
 python -m tara_samples.local.setup_local
 ```
+
+Setup prefers the invoking interpreter if it supports the scientific runtime;
+otherwise it looks on `PATH` for `python3.13`, newer versioned Python 3
+executables, then `python3` and `python`. It checks the actual interpreter version
+and availability of `venv` and `ensurepip` before creating the runtime. If the
+compatible interpreter is not on `PATH`, run the same setup command using its
+full executable path. Setup does not install Python itself or change the default
+Python interpreter. An existing compatible managed runtime is reused.
 
 The setup downloads and installs the TARA source revision specified by
 `.github/workflows/generate-endf.yml` and its declared scientific dependencies in
@@ -147,10 +159,11 @@ The launcher automatically uses the managed Python interpreter and built NJOY
 when available. No activation is needed. If you prefer your own compatible
 TARA installation, activate it and use `--active-env` (and `--njoy /path/to/njoy`
 if needed). Without a managed installation, the launcher uses the current
-Python environment. The automated installation is not yet qualified on native
+Python environment. These two alternatives require Python 3.13 or newer. The automated installation is not yet qualified on native
 Windows or macOS; existing compatible environments can still use the launcher.
 
-The launcher checks Python (3.13 or newer for the hosted reference revision),
+After selecting the scientific runtime, the launcher checks its Python version
+(3.13 or newer for the hosted reference revision),
 NumPy, PyTables, the installed TARA distribution and the specific APIs required
 by the NJOY export, the NJOY executable, the readable graphite HDF5 file and the
 base neutron ENDF file before opening the browser. To check the environment
@@ -183,12 +196,28 @@ available through that launcher's API. Completed validated ZIPs remain under
 `output/local-requests/<request-id>/endf-samples.zip`; the browser can also save
 a copy. Generated intermediate files are cleaned up. The browser loads the
 ZIP as a blob for download. The saved ZIP is also directly accessible on disk.
-The Thermal Scattering Summary appears automatically after a successful validated export, using its manifest; the complete provenance remains in the ZIP. The interface is a prototype under development. Click **Close application** when idle to stop the local server and close its dedicated application window. Normal browser tabs opened as a fallback or manually must be closed manually. Other browser sessions are not affected. The button does not cancel active calculations. Press Ctrl+C in the terminal if needed; any active calculation is allowed to finish.
+The interface displays elapsed time measured by the browser and the progress
+reported by the execution backend; no completion-time estimate is calculated.
+After successful publication, **Download evaluation ZIP** saves the validated
+archive, and **Open scientific report** opens its existing `report.html` in a
+new browser tab without extracting the ZIP. The browser view provides a download
+link to the archived manifest while the local interface remains open. Allow
+pop-ups if needed, or extract the ZIP and open `report.html` directly.
+The interface is a prototype under development. Click **Close application**
+when idle to stop the local server and close its dedicated application window.
+Report tabs in its disposable browser session may close with that window.
+Normal browser tabs opened as a fallback or manually must be closed manually.
+Other browser sessions are not affected. The button does not cancel active
+calculations. Press Ctrl+C in the terminal if needed; active work is allowed
+to finish.
 No external network access or GitHub authentication is needed for execution
 once the required local inputs and dependencies are installed. The public
 Pages website remains in simulation mode.
 
 ### Command-line export
+
+Direct scientific Python usage and the export CLI require a compatible
+scientific environment using Python 3.13 or newer.
 
 The local interface and CLI both validate the requested count against the
 available candidates and report a shortage if too few samples qualify. For
@@ -205,14 +234,24 @@ mkdir -p output
 Use a new ZIP filename and adjust the base file path to your own evaluation.
 The local application and export CLI use [ensemble-based statistical selection](statistical-selection.md).
 The seed reproduces calibration and clustering for the same dataset and runtime.
-Sample ID 0 is reserved for the unperturbed reference. The ZIP records the
-original selected IDs, policy provenance and selection-plan checksum. With an
-existing compatible environment, use its Python and NJOY executable instead.
+Each successful ENDF export contains N+1 tapes for N requested stochastic samples:
+`samples/sample_0.endf` is the unperturbed reference (dataset sample ID 0), followed by
+`samples/sample_1.endf` through `samples/sample_N.endf` in ascending selected dataset-ID order,
+without zero padding. Extract the ZIP and open the root `report.html` in a browser
+for a self-contained, printable scientific report, including actual selection and verification scope.
+The root `manifest.json` preserves the
+original `sample_id`, the sequential `export_index` and `file` for the separate
+reference record and each stochastic sample, plus policy provenance and the
+selection-plan checksum. All tapes pass backend-specific file and temperature
+validation; the mandatory NJOY ACE spot check remains on the first stochastic
+sample. With an existing compatible environment, use its Python and NJOY
+executable instead.
 
 ### Parallel NJOY processing
 
 Local NJOY CLI exports and the local launcher default to `--n-jobs -1`,
-TARA's automatic CPU allocation capped by the number of requested samples.
+TARA's automatic CPU allocation capped by the number of ENDF tapes (the
+requested stochastic count plus the reference).
 Use `--n-jobs 1` for the sequential reference or a positive integer to override
 allocation. The optional NCrystal backend and the staged GitHub Actions workflow
 remain sequential by default.
@@ -227,7 +266,7 @@ at least eight batches per worker when the request is sufficiently large.
 The parallel workers explicitly limit numerical library threads to one,
 including inherited BLAS/OpenMP limits (using `threadpoolctl`, already a
 scikit-learn dependency in TARA's runtime) and initialized Numba/NumExpr pools.
-The parent and the sequential reference are not subject to this override.
+The parent and serial execution are not subject to this override.
 
 For multiple workers, the first selected ID is submitted as a singleton batch.
 After its ENDF validation, the same worker runs the mandatory ACE conversion
@@ -299,7 +338,11 @@ python -m tests.samples_tests.compare_endf_bundles \
 
 This checks native NJOY sample IDs, order, manifest provenance (including the
 ACE digest), encoded temperatures and SHA-256 of the decompressed ENDF
-members. ZIP compression and timestamps do not enter the comparison.
+members, including the reference for sequentially numbered archives. Legacy
+NJOY archives remain comparable to one another; a legacy archive without the
+reference is not an exact match to the new format. The previous root-level sequential layout
+is also readable. ZIP compression, timestamps, report HTML and the `samples/` path prefix
+do not enter the scientific comparison. Missing provenance fields are still reported as differences.
 Exit 0 means exact agreement, 1 means differences, and 2 means invalid input.
 A difference requires investigation; it is not by itself proof of a numerical
 physics discrepancy. The comparison does not replace native validation.

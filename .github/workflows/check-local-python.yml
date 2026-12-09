@@ -1,0 +1,80 @@
+name: Check local Python compatibility
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    name: Bootstrap Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # Install the scientific interpreter first so the bootstrap interpreter
+      # becomes the default python on PATH without hiding python3.13.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify the default interpreter
+        env:
+          BOOTSTRAP_VERSION: ${{ matrix.python }}
+        run: |
+          python -S -c 'import os, sys; actual = ".".join(map(str, sys.version_info[:2])); print(sys.executable, actual); assert actual == os.environ["BOOTSTRAP_VERSION"]'
+          python3.13 -I -c 'import sys, venv, ensurepip; assert sys.version_info[:2] == (3, 13)'
+      - name: Test installer and launcher without scientific dependencies
+        run: |
+          python -S -m unittest -v tests.samples_tests.test_setup_local tests.samples_tests.test_local_launch
+          python -S -m tara_samples.local.setup_local --help
+          python -S -m tara_samples.local.launch --help
+      - name: Discover scientific Python and create a real isolated environment
+        run: |
+          python -S - <<'PY'
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+
+          from tara_samples.local.setup_local import _scientific_python
+
+          scientific = _scientific_python()
+          print(f"Bootstrap: {sys.executable}; scientific: {scientific}", flush=True)
+          subprocess.run([scientific, "-I", "-c",
+                          "import sys, venv, ensurepip; assert sys.version_info[:2] == (3, 13)"],
+                         check=True)
+          with tempfile.TemporaryDirectory() as directory:
+              runtime = Path(directory) / "venv"
+              subprocess.run([scientific, "-I", "-m", "venv", str(runtime)], check=True)
+              subprocess.run([str(runtime / "bin/python"), "-I", "-c",
+                              "import sys; assert sys.version_info[:2] == (3, 13); "
+                              "assert sys.prefix != sys.base_prefix; print(sys.version)"],
+                             check=True)
+              subprocess.run([str(runtime / "bin/python"), "-I", "-m", "pip", "--version"],
+                             check=True)
+          PY
+
+  compatibility:
+    name: Local Python compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    needs: bootstrap
+    if: ${{ always() }}
+    steps:
+      - name: Require every bootstrap matrix job to pass
+        env:
+          BOOTSTRAP_RESULT: ${{ needs.bootstrap.result }}
+        run: test "$BOOTSTRAP_RESULT" = success

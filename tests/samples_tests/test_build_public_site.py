@@ -30,14 +30,14 @@ class BuildPublicSiteTests(unittest.TestCase):
             build_site(site)
             self.assertEqual(
                 {p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file()},
-                {"index.html", "request-backend.mjs", "logo/logo_mod.png", "logo/logo_2.jpg"},
+                {"index.html", "request-backend.mjs", "logo/logo_mod.png", "logo/logo_2.jpg", "logo/aprende_logo.png"},
             )
-            for name in ("logo_mod.png", "logo_2.jpg"):
+            for name in ("logo_mod.png", "logo_2.jpg", "aprende_logo.png"):
                 self.assertEqual((site / "logo" / name).read_bytes(), (ROOT / "logo" / name).read_bytes())
             html = (site / "index.html").read_text(encoding="utf-8")
             assets = Assets()
             assets.feed(html)
-            self.assertCountEqual(assets.paths, ["./logo/logo_mod.png", "./logo/logo_mod.png", "./logo/logo_2.jpg"])
+            self.assertCountEqual(assets.paths, ["./logo/logo_mod.png", "./logo/logo_mod.png", "./logo/logo_2.jpg", "./logo/aprende_logo.png"])
             for path in assets.paths:
                 self.assertTrue((site / path).is_file())
             self.assertEqual((site / "request-backend.mjs").read_bytes(),
@@ -45,7 +45,9 @@ class BuildPublicSiteTests(unittest.TestCase):
             self.assertIn("from './request-backend.mjs'", html)
             self.assertIn("simulation only", html)
             self.assertNotIn("github.com/AitorBengoechea/TARA_Samples/actions", html)
-            self.assertIn("thermalScatteringRows(data)", html)
+            self.assertIn("Configure your request", html)
+            self.assertIn("Open scientific report", html)
+            self.assertNotIn("data-state=", html)
             self.assertIn('<meta name="tara-local-token" content="">', html)
             self.assertNotIn("../logo/", html)
 

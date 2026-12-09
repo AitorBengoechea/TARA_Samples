@@ -66,7 +66,7 @@ class HostedEndfTests(unittest.TestCase):
               patch.object(export, "_validate_ace", return_value="ace-digest") as ace,
               redirect_stdout(io.StringIO()) as log):
             receipt = hosted.validate(self.plan, self.work, self.base, progress=progress)
-        self.assertEqual(per_file.call_count, 4)
+        self.assertEqual(per_file.call_count, 5)
         ace.assert_called_once()
         self.assertEqual(ace.call_args.args[0].name, f"sample_{self.plan['sample_ids'][0]:06d}.endf")
         return receipt, log.getvalue()
@@ -115,7 +115,7 @@ class HostedEndfTests(unittest.TestCase):
         self.assertEqual(record["sha256"], {
             str(sample_id): hashlib.sha256(
                 (self.work / f"sample_{sample_id:06d}.endf").read_bytes()).hexdigest()
-            for sample_id in self.plan["sample_ids"]
+            for sample_id in [*self.plan["sample_ids"], 0]
         })
 
     def test_seeded_plan_rejects_changed_identity_seed_or_order(self):
@@ -177,7 +177,7 @@ class HostedEndfTests(unittest.TestCase):
         receipt, validation_log = self.receipt()
         for log in (generation_log, validation_log):
             self.assertEqual([int(line.rsplit(' ', 1)[-1][:-1]) for line in log.splitlines()
-                              if line.endswith('%')], [0, 25, 50, 75, 100])
+                              if line.endswith('%')], [0, 20, 40, 60, 80, 100])
         self.assertIn("Final NJOY ACE conversion: passed", validation_log)
         # The workflow stages share the same workspace.
         output = self.root / "hosted.zip"
@@ -252,7 +252,7 @@ class HostedEndfTests(unittest.TestCase):
         generation, validation = [], []
         self.generate_fixture(lambda p, phase: generation.append((p, phase)))
         self.receipt(lambda p, phase: validation.append((p, phase)))
-        self.assertEqual(generation, [(p, None) for p in (0, 25, 50, 75, 100)])
+        self.assertEqual(generation, [(p, None) for p in (0, 20, 40, 60, 80, 100)])
         self.assertEqual(validation, generation + [(100, "ace")])
 
     def test_changed_dataset_rejected_before_generation(self):
@@ -358,6 +358,15 @@ class HostedEndfTests(unittest.TestCase):
             hosted.publish(self.plan, self.work, receipt, output)
         self.assertFalse(output.exists())
 
+    def test_changed_report_metadata_prevents_publication(self):
+        self.generate_fixture()
+        receipt, _ = self.receipt()
+        receipt["manifest"]["dataset_sample_count"] = 999
+        output = self.root / "not-published.zip"
+        with self.assertRaisesRegex(ValueError, "dataset report metadata"):
+            hosted.publish(self.plan, self.work, receipt, output)
+        self.assertFalse(output.exists())
+
     def test_changed_generation_record_prevents_publication(self):
         self.generate_fixture()
         receipt, _ = self.receipt()
@@ -367,6 +376,38 @@ class HostedEndfTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "receipt does not match"):
             hosted.publish(self.plan, self.work, receipt, output)
         self.assertFalse(output.exists())
+
+    def test_reference_tampering_and_missing_reference_block_publication(self):
+        self.generate_fixture()
+        receipt, _ = self.receipt()
+        output = self.root / "not-published.zip"
+        reference = self.work / "sample_000000.endf"
+        original = reference.read_bytes()
+        reference.write_bytes(b"changed reference")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            hosted.publish(self.plan, self.work, receipt, output)
+        reference.write_bytes(original)
+        receipt["manifest"]["reference"]["file"] = "samples/sample_1.endf"
+        with self.assertRaisesRegex(ValueError, "sequential ENDF filenames"):
+            hosted.publish(self.plan, self.work, receipt, output)
+        reference.unlink()
+        with self.assertRaisesRegex(ValueError, "missing generated ENDF"):
+            hosted.validate(self.plan, self.work, self.base)
+        self.assertFalse(output.exists())
+
+    def test_reference_must_pass_file_validation_before_ace(self):
+        self.generate_fixture()
+
+        def validate(_validator, sample_id, *_):
+            if sample_id == 0:
+                raise ValueError("invalid reference")
+            return 293.6
+
+        with (patch.object(export, "_validate_endf_file", side_effect=validate),
+              patch.object(export, "_validate_ace") as ace, redirect_stdout(io.StringIO())):
+            with self.assertRaisesRegex(ValueError, "invalid reference"):
+                hosted.validate(self.plan, self.work, self.base)
+            ace.assert_not_called()
 
     def test_missing_file_rejected(self):
         self.generate_fixture()
@@ -415,4 +456,11 @@ class HostedEndfTests(unittest.TestCase):
         with ZipFile(output) as archive:
             manifest = json.loads(archive.read("manifest.json"))
             self.assertEqual([item["sample_id"] for item in manifest["samples"]], self.plan["sample_ids"])
-            self.assertEqual(len(archive.namelist()), 5)
+            self.assertEqual(archive.namelist(), ["report.html", "manifest.json"] + [f"samples/sample_{i}.endf" for i in range(5)])
+            self.assertEqual(manifest["reference"]["sample_id"], 0)
+            self.assertEqual(manifest["reference"]["export_index"], 0)
+            self.assertEqual(manifest["reference"]["role"], "reference")
+            for index, item in enumerate([manifest["reference"], *manifest["samples"]]):
+                self.assertEqual(item["file"], f"samples/sample_{index}.endf")
+                self.assertEqual(item["export_index"], index)
+                self.assertEqual(archive.read(item["file"]), f"fixture-{item['sample_id']}".encode())

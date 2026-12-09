@@ -17,6 +17,7 @@ from tara_samples.local import launch
 
 
 REQUEST = {"material": "graphite", "temperature_k": 293.6, "count": 2}
+REPORT = b'<!doctype html><title>Fixture report</title><a href="manifest.json">Manifest</a>'
 
 
 class LocalLaunchTests(unittest.TestCase):
@@ -38,12 +39,14 @@ class LocalLaunchTests(unittest.TestCase):
                 raise ValueError("ACE failed")
             update("publish_results")
             with ZipFile(directory / "endf-samples.zip", "w") as archive:
+                archive.writestr("report.html", REPORT)
                 archive.writestr("manifest.json", json.dumps({
                     **request, "samples": [{"sample_id": 9, "encoded_temperature_k": 293.6},
                                             {"sample_id": 12, "encoded_temperature_k": 293.6}],
                     "reference_library": "JEFF-4.0", "engine": "njoy",
+                    "reference": {"sample_id": 0, "encoded_temperature_k": 293.6},
                     "runtime": {"tara_version": "1.1.10"}, "dataset_id": "fixture-id",
-                    "ace_validation": {"sample_id": 9},
+                    "ace_validation": {"sample_id": 9, "export_index": 1},
                 }))
 
         self.requests = launch.LocalRequests(self.root, runner)
@@ -102,6 +105,7 @@ class LocalLaunchTests(unittest.TestCase):
                         {**navigation, "Sec-Fetch-Mode": "cors"}):
             self.assertEqual(self.http("GET", "/", auth=False, headers=headers)[0], 403)
         for path in ("/api/requests/unknown", "/api/requests/unknown/download",
+                     "/api/requests/unknown/report", "/api/requests/unknown/manifest",
                      "/request-backend.mjs"):
             self.assertEqual(self.http("GET", path, headers=navigation)[0], 403)
         self.assertEqual(self.http("POST", "/api/requests", REQUEST, headers=navigation)[0], 403)
@@ -144,7 +148,8 @@ class LocalLaunchTests(unittest.TestCase):
         self.assertEqual(status["summary"], {
             "material": "graphite", "material_state": "solid", "temperature_k": 293.6,
             "encoded_temperatures_k": [293.6],
-            "sample_count": 2, "reference_library": "JEFF-4.0", "engine": "njoy",
+            "sample_count": 2, "reference_included": True, "ace_export_index": 1,
+            "reference_library": "JEFF-4.0", "engine": "njoy",
             "tara_version": "1.1.10", "dataset_id": "fixture-id", "ace_sample_id": 9,
             "archive_bytes": (self.root / identifier / "endf-samples.zip").stat().st_size,
         })
@@ -157,6 +162,43 @@ class LocalLaunchTests(unittest.TestCase):
         self.requests.join()
         self.assertNotEqual(next_id, identifier)
         self.assertTrue((self.root / identifier / "endf-samples.zip").exists())
+
+    def test_report_members_are_authenticated_and_bound_to_successful_request(self):
+        identifier = self.submit()
+        route = f"/api/requests/{identifier}"
+        for member in ("report", "manifest"):
+            self.assertEqual(self.http("GET", f"{route}/{member}", auth=False)[0], 403)
+            self.assertEqual(self.http("GET", f"{route}/{member}")[0], 409)
+        self.release.set()
+        self.requests.join()
+        with ZipFile(self.root / identifier / "endf-samples.zip") as source:
+            self.assertEqual(self.http("GET", route + "/report"), (200, source.read("report.html")))
+            self.assertEqual(self.http("GET", route + "/manifest"), (200, source.read("manifest.json")))
+        for member in ("report", "manifest"):
+            self.assertEqual(self.http("GET", f"{route}/{member}", auth=False)[0], 403)
+            self.assertEqual(self.http("GET", f"{route}/{member}", headers={"Origin": "https://evil.example"})[0], 403)
+            self.assertEqual(self.http("GET", f"/api/requests/unknown/{member}")[0], 404)
+        self.assertEqual(self.http("GET", route + "/report.html")[0], 404)
+        self.assertEqual(self.http("GET", route + "/../report")[0], 404)
+        next_id = self.submit()
+        self.requests.join()
+        self.assertNotEqual(next_id, identifier)
+        self.assertEqual(self.http("GET", route + "/report")[0], 404)
+
+    def test_missing_report_does_not_disable_zip_download(self):
+        identifier = self.submit()
+        self.release.set()
+        self.requests.join()
+        archive = self.root / identifier / "endf-samples.zip"
+        with ZipFile(archive) as source:
+            manifest = source.read("manifest.json")
+        with ZipFile(archive, "w") as source:
+            source.writestr("manifest.json", manifest)
+        route = f"/api/requests/{identifier}"
+        self.assertEqual(self.http("GET", route + "/report")[0], 404)
+        self.assertEqual(self.http("GET", route + "/download")[0], 200)
+        archive.write_bytes(b"not a ZIP")
+        self.assertEqual(self.http("GET", route + "/report")[0], 500)
 
     def test_ace_failure_never_enables_download(self):
         self.fail = True
@@ -171,6 +213,8 @@ class LocalLaunchTests(unittest.TestCase):
         self.assertFalse(status["download_available"])
         self.assertIsNone(status["summary"])
         self.assertEqual(self.http("GET", route + "/download")[0], 409)
+        self.assertEqual(self.http("GET", route + "/report")[0], 409)
+        self.assertEqual(self.http("GET", route + "/manifest")[0], 409)
         self.assertFalse((self.root / identifier / "endf-samples.zip").exists())
 
     def test_close_rejects_unauthorized_and_active_requests(self):

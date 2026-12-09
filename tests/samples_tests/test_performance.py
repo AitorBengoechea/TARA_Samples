@@ -113,6 +113,31 @@ class BundleComparisonTests(unittest.TestCase):
             self.assertEqual(report['different_endf_ids'], [2])
             self.assertEqual(report['different_provenance_fields'], ['selection_seed'])
 
+    def test_sequential_archives_include_reference_in_comparison(self):
+        with tempfile.TemporaryDirectory() as d:
+            from tara_samples.export import pipeline
+
+            root = Path(d)
+            a, b = root / 'a.zip', root / 'b.zip'
+            files = {i: (root / f'internal-{i}.endf', 293.6) for i in (0, 2, 18)}
+            for i, (path, _) in files.items():
+                path.write_bytes(str(i).encode())
+            manifest = pipeline._bundle_manifest('graphite', 'fixture', 'digest',
+                {'nuclear_data_library': 'fixture', 'state': 'solid', 'n_samples': 100}, 293.6, 'njoy', 'native', {}, 42,
+                [2, 18], files, 'ace', 'base')
+            pipeline._publish_zip(a, root / 'stage-a.zip', files, manifest)
+            pipeline._publish_zip(b, root / 'stage-b.zip', files, manifest)
+            report = compare_endf_bundles.compare(a, b)
+            self.assertTrue(report['exact_match'])
+            self.assertEqual(report['sample_count_first'], 2)
+            self.assertEqual(report['identical_endf_count'], 3)
+            b.unlink()
+            files[0][0].write_bytes(b'changed reference')
+            pipeline._publish_zip(b, root / 'stage-c.zip', files, manifest)
+            report = compare_endf_bundles.compare(a, b)
+            self.assertFalse(report['exact_match'])
+            self.assertEqual(report['different_endf_ids'], [0])
+
     def test_unexpected_member_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             a, b = Path(d) / 'a.zip', Path(d) / 'b.zip'
