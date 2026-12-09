@@ -166,6 +166,10 @@ def publish(plan, work, receipt, output):
     if receipt["generation_sha256"] != dataset_access._sha256(work / "generation.json"):
         raise ValueError("Validation receipt does not match the generation record.")
     manifest = receipt["manifest"]
+    if (any(manifest[key] != plan[key] for key in ("material", "dataset_id", "dataset_sha256",
+                                                   "temperature_k", "selection_seed"))
+            or manifest["runtime"] != record["runtime"]):
+        raise ValueError("Validation receipt does not match the source or generation runtime.")
     if [item["sample_id"] for item in manifest["samples"]] != plan["sample_ids"]:
         raise ValueError("Validation receipt does not match selected samples.")
     if manifest.get("selection") != selection_plan.manifest_entry(plan):
@@ -183,7 +187,9 @@ def publish(plan, work, receipt, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as directory:
         characterization = selection_plan.report_data(plan)
-        options = {} if characterization is None else {"characterization": characterization}
+        options = {"source_dataset": dataset_access._dataset_path(plan["material"])}
+        if characterization is not None:
+            options["characterization"] = characterization
         export._publish_zip(output, Path(directory) / "samples.zip", checked, manifest, **options)
 
 

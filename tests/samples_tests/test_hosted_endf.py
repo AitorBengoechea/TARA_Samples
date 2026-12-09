@@ -15,6 +15,7 @@ from tara_samples import dataset
 from tara_samples.export import pipeline as export
 from tara_samples.export import hosted_endf as hosted
 from tara_samples.selection import selection_plan, statistical_selection, thermodynamic_scan
+from .test_portable_ensemble import write_ensemble_fixture
 
 
 class HostedEndfTests(unittest.TestCase):
@@ -43,7 +44,8 @@ class HostedEndfTests(unittest.TestCase):
         for mock in (patch.dict("sys.modules", modules),
                      patch.object(export, "_dataset_path", return_value=self.dataset),
                      patch.object(dataset, "_dataset_path", return_value=self.dataset),
-                     patch.object(export, "_runtime_provenance", return_value=self.runtime)):
+                     patch.object(export, "_runtime_provenance", return_value=self.runtime),
+                     patch.object(export.portable_ensemble, "write_ensemble", side_effect=write_ensemble_fixture)):
             mock.start()
             self.addCleanup(mock.stop)
         self.plan = hosted.select("graphite", 293.6, 4, 42)
@@ -471,7 +473,7 @@ class HostedEndfTests(unittest.TestCase):
         with ZipFile(output) as archive:
             manifest = json.loads(archive.read("manifest.json"))
             self.assertEqual([item["sample_id"] for item in manifest["samples"]], self.plan["sample_ids"])
-            self.assertEqual(archive.namelist(), ["report.html", "manifest.json"] + [f"samples/sample_{i}.endf" for i in range(5)])
+            self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5"] + [f"samples/sample_{i}.endf" for i in range(5)])
             self.assertEqual(manifest["reference"]["sample_id"], 0)
             self.assertEqual(manifest["reference"]["export_index"], 0)
             self.assertEqual(manifest["reference"]["role"], "reference")

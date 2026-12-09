@@ -10,6 +10,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from tara_samples.export import generate_sample_endf as cli, pipeline
+from .test_portable_ensemble import write_ensemble_fixture
 
 
 class GenerateSampleEndfTests(unittest.TestCase):
@@ -89,12 +90,13 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                   patch.object(pipeline, "_reconstruct"),
                   patch.object(pipeline.ncrystal_mf7, "export_samples", side_effect=fake_export),
                   patch.object(pipeline, "_runtime_provenance", return_value={}),
+                  patch.object(pipeline.portable_ensemble, "write_ensemble", side_effect=write_ensemble_fixture),
                   patch.object(pipeline, "_validate_ace", return_value="ace")):
                 pipeline.generate_bundle("graphite", 293.6, 2, output, seed=42, base_endf=base,
                     njoy_exec="fake", backend="ncrystal", sample_writer="one_pass", n_jobs=1)
             with ZipFile(output) as archive:
                 manifest = json.loads(archive.read("manifest.json"))
-                self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "samples/sample_0.endf", "samples/sample_1.endf", "samples/sample_2.endf"])
+                self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "samples/sample_0.endf", "samples/sample_1.endf", "samples/sample_2.endf"])
                 self.assertEqual(manifest["reference"]["writer"], "native")
                 self.assertEqual(manifest["reference"]["role"], "reference")
                 for index, record in enumerate([manifest["reference"], *manifest["samples"]]):
@@ -140,6 +142,7 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 patch.object(pipeline, "_dataset_path", return_value=source),
                 patch.object(pipeline, "_generate_endf", side_effect=fake_endf),
                 patch.object(pipeline, "_runtime_provenance", return_value={}),
+                patch.object(pipeline.portable_ensemble, "write_ensemble", side_effect=write_ensemble_fixture) as portable_writer,
                 patch.object(pipeline, "_validate_ace") as validate,
             ):
                 request = ("graphite", 293.6, 10, output)
@@ -173,16 +176,18 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 self.assertFalse(output.exists())
                 base.write_bytes(b"test base evaluation")
 
+                portable_writer.assert_not_called()
                 validate.reset_mock(side_effect=True)
                 validate.return_value = "ace-digest"
                 pipeline.generate_bundle(*request, **options)
                 validate.assert_called_once()
+                portable_writer.assert_called_once()
 
             with ZipFile(output) as archive:
                 manifest = json.loads(archive.read("manifest.json"))
                 sample_ids = [entry["sample_id"] for entry in manifest["samples"]]
                 self.assertEqual(sample_ids, pipeline._select_ids(10, 100000, 42))
-                self.assertEqual(archive.namelist(), ["report.html", "manifest.json"] + [f"samples/sample_{i}.endf" for i in range(11)])
+                self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5"] + [f"samples/sample_{i}.endf" for i in range(11)])
                 reference = manifest["reference"]
                 self.assertEqual(reference, {"sample_id": 0, "export_index": 0, "file": "samples/sample_0.endf",
                                              "backend": "njoy", "writer": "native", "role": "reference",

@@ -152,6 +152,36 @@ def summarize_features(ids, features, result, properties, reference_native):
             "inlier_count": int(mask.sum()), "selected_count": len(positions)}
 
 
+def physical_thermodynamics_supported(data, metadata, x, y, tara_version):
+    """Use the same audited publication gate for report and portable values."""
+    import numpy as np
+
+    return (tara_version in SUPPORTED_TARA_VERSIONS
+            and x[0] == 0.0 and metadata.get("auto_normalize_reference") is True
+            and abs(float(np.trapezoid(y, x)) - 1.0) <= AREA_ATOL
+            and all(str(case._v_attrs.evaluation_mode) == "stochastic"
+                    for case in data.root.samples._f_iter_nodes("Group")))
+
+
+def selected_thermodynamics(ids, features, selected_ids, properties, reference_native):
+    """Retain only the exact selected feature rows and the reference, in index order."""
+    import numpy as np
+
+    ids = np.asarray(ids)
+    selected = np.asarray(selected_ids, dtype=np.int64)
+    positions = np.searchsorted(ids, selected)
+    if (ids.ndim != 1 or ids.dtype.kind not in "iu" or not len(selected)
+            or np.any(positions >= len(ids)) or not np.array_equal(ids[positions], selected)
+            or selected[0] <= 0 or np.any(np.diff(selected) <= 0)):
+        raise ValueError("Invalid selected thermodynamic row mapping.")
+    values = checked_native_values(np.asarray(features)[positions], (len(selected), len(properties)),
+                                  invalid="Invalid selected thermodynamic rows.")
+    reference = checked_native_values(reference_native, (len(properties),),
+                                     invalid="Invalid reference thermodynamics.")
+    return {"source_sample_ids": [0, *selected.tolist()], "properties": list(properties),
+            "native_values": np.vstack((reference, values)).tolist()}
+
+
 def characterize_selection(scan, ids, features, result, policy):
     """Characterize the exact selected IDs before the scan matrix is released."""
     import numpy as np
@@ -169,22 +199,19 @@ def characterize_selection(scan, ids, features, result, policy):
         # P16 conversions assume unit-normalized, zero-origin atomic VDOS.
         # Do not silently publish physical units for positive-origin, preview,
         # unnormalized or unreviewed inputs; the native selection remains valid.
-        physical = (policy["tara_version"] in SUPPORTED_TARA_VERSIONS
-                    and x[0] == 0.0 and metadata.get("auto_normalize_reference") is True
-                    and abs(float(np.trapezoid(y, x)) - 1.0) <= AREA_ATOL
-                    and all(str(case._v_attrs.evaluation_mode) == "stochastic"
-                            for case in data.root.samples._f_iter_nodes("Group")))
-        thermodynamics = None
-        if physical:
-            from analyzer.physics.thermodynamics import ThermodynamicBatchCalculator
+        physical = physical_thermodynamics_supported(data, metadata, x, y, policy["tara_version"])
+        from analyzer.physics.thermodynamics import ThermodynamicBatchCalculator
 
-            calculator = ThermodynamicBatchCalculator(
-                x, calculation.temperature_k, properties=calculation.properties,
-                mass_amu=calculation.mass_amu)
-            native = checked_native_values(
-                calculator.evaluate(y[None, :], np.array([len(x)], dtype=np.int64)),
-                (1, len(calculation.properties)), invalid="Invalid reference thermodynamics.")[0]
-            thermodynamics = summarize_features(ids, features, result, calculation.properties, native)
+        calculator = ThermodynamicBatchCalculator(
+            x, calculation.temperature_k, properties=calculation.properties,
+            mass_amu=calculation.mass_amu)
+        native = checked_native_values(
+            calculator.evaluate(y[None, :], np.array([len(x)], dtype=np.int64)),
+            (1, len(calculation.properties)), invalid="Invalid reference thermodynamics.")[0]
+        individual = selected_thermodynamics(ids, features, result.selected_ids,
+                                             calculation.properties, native)
+        thermodynamics = (summarize_features(ids, features, result, calculation.properties, native)
+                          if physical else None)
     return {"dataset_id": calculation.dataset_id, "temperature_k": calculation.temperature_k,
             "tara_version": policy["tara_version"], "spectra": spectra,
-            "thermodynamics": thermodynamics}
+            "thermodynamics": thermodynamics, "selected_thermodynamics": individual}
