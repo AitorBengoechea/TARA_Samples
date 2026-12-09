@@ -21,7 +21,10 @@ class RefactorContractTests(unittest.TestCase):
         import dataset_generation
 
         root = Path(dataset_generation.__file__).resolve().parent
-        self.assertEqual({path.name for path in root.glob("*.py")}, {"__init__.py"})
+        self.assertEqual({path.name for path in root.glob("*.py")},
+                         {"__init__.py", "create_dataset.py", "dataset_parameters.py", "sampling_parameters.py"})
+        for name in ("create_dataset.py", "dataset_parameters.py", "sampling_parameters.py"):
+            self.assertFalse((root.parent / name).exists())
         pairs = {
             "characterization": "analysis.physical_thermodynamics",
             "duplicate_index": "sampling_engine.duplicate_index",
@@ -51,7 +54,7 @@ class RefactorContractTests(unittest.TestCase):
                 spec = importlib.util.find_spec("dataset_generation." + new)
                 self.assertIsNotNone(spec)
                 self.assertEqual(Path(spec.origin).resolve(), root / (new.replace(".", "/") + ".py"))
-        self.assertIs(importlib.import_module("create_dataset"),
+        self.assertIs(importlib.import_module("dataset_generation.create_dataset"),
                       importlib.import_module("dataset_generation.workflow.production"))
 
     def test_json_array_unchanged(self):

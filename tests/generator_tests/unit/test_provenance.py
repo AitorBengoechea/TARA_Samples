@@ -10,8 +10,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import create_dataset as entry
-import dataset_parameters as config
+from dataset_generation import create_dataset as entry
+from dataset_generation import dataset_parameters as config
 from dataset_generation import SCHEMA_VERSION, __version__
 
 
@@ -104,8 +104,8 @@ class ProvenanceTests(unittest.TestCase):
         provenance = self._load_provenance()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            files = [root / name for name in ("create_dataset.py", "dataset_parameters.py",
-                "sampling_parameters.py", "dataset_generation/__init__.py",
+            files = [root / name for name in ("dataset_generation/create_dataset.py", "dataset_generation/dataset_parameters.py",
+                "dataset_generation/sampling_parameters.py", "dataset_generation/__init__.py",
                 "dataset_generation/reporting/provenance.py", "dataset_generation/analysis/fixture.py",
                 "tara_samples/__init__.py", "tara_samples/_shared/fixture.py",
                 "tara_samples/local/ui.py")]
@@ -114,7 +114,7 @@ class ProvenanceTests(unittest.TestCase):
                 path.write_text(f"# fixture {i}\n")
             with patch.object(provenance, "__file__", str(files[4])):
                 first = provenance._generator_sha256()
-                for path in (files[5], files[6], files[7]):
+                for path in (files[0], files[1], files[2], files[5], files[6], files[7]):
                     path.write_text("# changed executed implementation\n")
                     changed = provenance._generator_sha256()
                     self.assertNotEqual(changed, first)

@@ -28,19 +28,19 @@ def main():
         raise RuntimeError("An engine namespace is visible in the metadata profile.")
 
     sys.path.insert(0, str(ROOT))
-    import dataset_parameters
+    from dataset_generation import dataset_parameters
 
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "generated_materials"
-        entry = str(ROOT / "create_dataset.py")
+        entry = "dataset_generation.create_dataset"
         with (patch.object(dataset_parameters, "MATERIALS_ROOT", output),
               patch.object(sys, "argv", [entry, "--manifest-only"])):
-            runpy.run_path(entry, run_name="__main__")
+            runpy.run_module(entry, run_name="__main__", alter_sys=True)
             manifest = output / "manifest.json"
             if json.loads(manifest.read_text()) != {"materials": []}:
                 raise RuntimeError("Expected an empty catalogue for a fresh output directory.")
             shutil.copyfile(ROOT / "materials/graphite.h5", output / "graphite.h5")
-            runpy.run_path(entry, run_name="__main__")
+            runpy.run_module(entry, run_name="__main__", alter_sys=True)
         materials = json.loads(manifest.read_text())["materials"]
         if [item["material_id"] for item in materials] != ["graphite"]:
             raise RuntimeError("The catalogue did not inspect the historical graphite dataset.")

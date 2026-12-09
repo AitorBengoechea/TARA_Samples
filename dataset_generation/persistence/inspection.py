@@ -11,7 +11,7 @@ from dataset_generation import SCHEMA_VERSION
 from dataset_generation.persistence.reconstruction import read_parameters, ENGINE_FOR_SUFFIX
 
 
-def inspect_dataset(path: Path, material: str) -> dict:
+def inspect_dataset(path: Path, material: str, *, for_publication: bool = False) -> dict:
     """Inspect schema-6 identity, reference and compact block layouts.
 
     Parameters
@@ -20,13 +20,22 @@ def inspect_dataset(path: Path, material: str) -> dict:
         Published or staged compact material file.
     material : str
         Expected material identifier, without the .h5 extension.
+    for_publication : bool, optional
+        Require the complete current solid-production storage contract.
+        The default keeps historical schema-6 catalogue compatibility.
 
     Returns
     -------
     dict
-        Selector-facing fields. This is a lightweight structural check,
-        not a replay of every sample or full checksum scan.
+        Selector-facing fields. By default this is a lightweight structural
+        check. Strict publication also checks all IDs, multipliers, stored
+        characterization and provenance, without scientific replay.
     """
+    if for_publication:
+        from dataset_generation.common.identifiers import MATERIAL_COMPONENT
+        if (path.is_symlink() or not path.is_file() or path.name != f"{material}.h5"
+                or not MATERIAL_COMPONENT.fullmatch(material)):
+            raise ValueError(f"Expected a regular material .h5 file: {path}.")
     with tables.open_file(path, mode="r") as info:
         attrs = info.root._v_attrs
         if attrs.schema_version != SCHEMA_VERSION or not attrs.dataset_id:
@@ -183,6 +192,9 @@ def inspect_dataset(path: Path, material: str) -> dict:
             summary["thermodynamic_validation"] = validation
         # Reject malformed non-finite metadata before publishing JSON.
         json.dumps(summary, allow_nan=False)
+        if for_publication:
+            from dataset_generation.persistence.publication_validation import validate_current_storage
+            validate_current_storage(info, meta, summary, energy, density)
         return summary
 
 

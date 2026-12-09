@@ -77,25 +77,37 @@ class EndfSummaryTests(unittest.TestCase):
         self.assertNotIn("<script>", text)
 
     def test_cli_reads_zip_and_appends_to_summary(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            archive_path = root / "samples.zip"
-            summary_path = root / "summary.md"
-            summary_path.write_text("Existing summary\n\n", encoding="utf-8")
-            with ZipFile(archive_path, "w") as archive:
-                archive.writestr("manifest.json", json.dumps(self.manifest))
-            env = {**os.environ, "ARTIFACT_URL": self.url,
-                   "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "example/fork",
-                   "GITHUB_SHA": "abc", "GITHUB_STEP_SUMMARY": str(summary_path)}
-            command = [sys.executable, str(summary.ROOT / "tools/write_endf_summary.py"),
-                       str(archive_path)]
-            subprocess.run(command, env=env, check=True, capture_output=True)
-            self.assertEqual(summary_path.read_text(encoding="utf-8"),
-                             "Existing summary\n\n" + self.render())
-            result = subprocess.run(command, env={**env, "ARTIFACT_URL": ""}, capture_output=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(summary_path.read_text(encoding="utf-8"),
-                             "Existing summary\n\n" + self.render())
+        # Exercise the actual CLI with a private catalogue. The published
+        # graphite population is not a fixed regression-test fixture.
+        for count in (5000, 1000000):
+            with self.subTest(catalogue_samples=count), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                script = root / "tools/write_endf_summary.py"
+                script.parent.mkdir()
+                script.write_bytes((summary.ROOT / "tools/write_endf_summary.py").read_bytes())
+                catalogue = {"materials": [{"material_id": "graphite", "n_samples": count}]}
+                catalogue_path = root / "materials/manifest.json"
+                catalogue_path.parent.mkdir()
+                catalogue_path.write_text(json.dumps(catalogue), encoding="utf-8")
+                archive_path = root / "samples.zip"
+                summary_path = root / "summary.md"
+                summary_path.write_text("Existing summary\n\n", encoding="utf-8")
+                with ZipFile(archive_path, "w") as archive:
+                    archive.writestr("manifest.json", json.dumps(self.manifest))
+                env = {**os.environ, "ARTIFACT_URL": self.url,
+                       "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "example/fork",
+                       "GITHUB_SHA": "abc", "GITHUB_STEP_SUMMARY": str(summary_path)}
+                command = [sys.executable, str(script), str(archive_path)]
+                expected = "Existing summary\n\n" + summary.render_summary(
+                    self.manifest, catalogue, self.url, self.logo)
+                subprocess.run(command, cwd=root, env=env, check=True, capture_output=True)
+                actual = summary_path.read_text(encoding="utf-8")
+                self.assertEqual(actual, expected)
+                self.assertIn(f"| Catalogue stochastic samples | {count:,} |", actual)
+                result = subprocess.run(command, cwd=root, env={**env, "ARTIFACT_URL": ""},
+                                        capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(summary_path.read_text(encoding="utf-8"), expected)
 
 
 if __name__ == "__main__":

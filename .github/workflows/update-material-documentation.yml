@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      base_revision:
+        description: 'Exact pre-publication commit for strict checks (empty: catalogue maintenance only)'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -26,8 +31,28 @@ jobs:
         run: |
           python -m pip install numpy scipy tables
           python -m pip check
+      - name: Validate public material collection
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_revision }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$BASE_REVISION" ]]; then
+            python -m tools.check_material_publication --catalogue-only
+          else
+            if [[ ! "$BASE_REVISION" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ || "$BASE_REVISION" =~ ^0+$ ]]; then
+              echo '::error::Missing or invalid exact publication baseline.'
+              exit 1
+            fi
+            if ! git cat-file -e "$BASE_REVISION^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$BASE_REVISION"
+            fi
+            python -m tools.check_material_publication --base "$BASE_REVISION"
+          fi
       - name: Test documentation generators
-        run: python -m unittest -v tests.samples_tests.test_update_materials_readme tests.samples_tests.test_update_material_documentation
+        run: |
+          python -m unittest -v tests.samples_tests.test_update_materials_readme \
+            tests.samples_tests.test_update_material_documentation \
+            tests.generator_tests.integration.test_publication_validation
       - name: Generate and verify scientific documentation
         run: |
           set -euo pipefail
@@ -37,6 +62,12 @@ jobs:
           python tools/update_materials_readme.py --check
           git diff --check
           git diff --exit-code -- materials/ source_materials/
+          protected_changes="$(git status --porcelain --untracked-files=all -- materials/ source_materials/)"
+          if [[ -n "$protected_changes" ]]; then
+            printf '%s\n' "$protected_changes"
+            echo '::error::Documentation generation changed protected scientific paths.'
+            exit 1
+          fi
       - name: Publish changed generated documentation
         run: |
           set -euo pipefail

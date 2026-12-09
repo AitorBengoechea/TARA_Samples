@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import importlib
 import importlib.util
 import json
 import math
@@ -27,17 +28,37 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def load_configuration(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / f"{name}.py")
+def generator_module(code):
+    """Select the historical script or the consolidated package entry point."""
+    if (code / "dataset_generation/create_dataset.py").is_file():
+        return "dataset_generation.create_dataset"
+    require((code / "create_dataset.py").is_file(), "Invalid generator checkout")
+    return "create_dataset"
+
+
+def load_configuration(name, code):
+    """Inject identical current settings into the appropriate module namespace."""
+    packaged = generator_module(code) == "dataset_generation.create_dataset"
+    module_name = f"dataset_generation.{name}" if packaged else name
+    spec = importlib.util.spec_from_file_location(module_name, ROOT / "dataset_generation" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
+    sys.modules[module_name] = module
     spec.loader.exec_module(module)
+    if packaged:
+        setattr(importlib.import_module("dataset_generation"), name, module)
     return module
 
 
 def check_checkout_imports(code):
     """Reject generator or shared imports resolved outside the intended checkout."""
     for name, module in tuple(sys.modules.items()):
+        # Only the two deliberately shared configuration files may originate
+        # in the current checkout when exercising a historical packaged baseline.
+        if name in ("dataset_generation.dataset_parameters", "dataset_generation.sampling_parameters"):
+            expected = ROOT / "dataset_generation" / (name.rsplit(".", 1)[-1] + ".py")
+            source = getattr(module, "__file__", None)
+            if source is not None and Path(source).resolve() == expected.resolve():
+                continue
         if (name in ("create_dataset", "dataset_generation", "tara_samples")
                 or name.startswith(("dataset_generation.", "tara_samples._shared"))):
             source = getattr(module, "__file__", None)
@@ -51,9 +72,9 @@ def check_checkout_imports(code):
 def worker(args):
     code = args.code_root.resolve()
     sys.path.insert(0, str(code))
-    dataset = load_configuration("dataset_parameters")
-    sampling = load_configuration("sampling_parameters")
-    import create_dataset as generator
+    dataset = load_configuration("dataset_parameters", code)
+    sampling = load_configuration("sampling_parameters", code)
+    generator = importlib.import_module(generator_module(code))
     import dataset_generation
     import tables
     require(Path(generator.__file__).resolve().is_relative_to(code) and
@@ -200,7 +221,8 @@ def main():
         return
     require(args.baseline_root is not None, "Supply the pre-refactor Git worktree")
     baseline = args.baseline_root.resolve()
-    require(baseline != ROOT and (baseline / "create_dataset.py").is_file(), "Invalid baseline checkout")
+    require(baseline != ROOT, "Invalid baseline checkout")
+    generator_module(baseline)
     require(args.samples > 0 and args.batch_size > 0 and 0 <= args.seed < 2**32, "Invalid settings")
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.material) is not None, "Invalid material identifier")
     args.output.mkdir(parents=True, exist_ok=False)
@@ -209,7 +231,10 @@ def main():
     try:
         # CLI contract, including argument help, must remain identical.
         def help_text(code):
-            return subprocess.check_output([sys.executable, "-E", "-s", "-B", "create_dataset.py", "--help"], cwd=code, text=True)
+            module = generator_module(code)
+            invocation = ["-m", module] if "." in module else ["create_dataset.py"]
+            return subprocess.check_output([sys.executable, "-E", "-s", "-B", *invocation, "--help"],
+                                           cwd=code, text=True)
         require(help_text(baseline) == help_text(ROOT), "CLI help changed")
         for label, code in (("baseline", baseline), ("refactored", ROOT)):
             with (args.output / f"{label}.log").open("w", encoding="utf-8") as log:

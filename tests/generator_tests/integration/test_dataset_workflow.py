@@ -16,9 +16,9 @@ from unittest.mock import Mock, patch
 import numpy as np
 import tables
 
-import create_dataset as entry
-import dataset_parameters as config
-import sampling_parameters as sampling
+from dataset_generation import create_dataset as entry
+from dataset_generation import dataset_parameters as config
+from dataset_generation import sampling_parameters as sampling
 from dataset_generation import __version__
 from dataset_generation.backends import tara as tara_backend
 from dataset_generation.persistence.manifest import write_manifest

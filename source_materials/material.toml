@@ -5,7 +5,7 @@
 # comes from the directory name, not from an option in this file.
 # This template is documentation, not a configured production input.
 # Uncomment only the settings appropriate to the actual material and evidence.
-# Omitted sampling options inherit the defaults in sampling_parameters.py.
+# Omitted sampling options inherit the defaults in dataset_generation/sampling_parameters.py.
 # TOML uses true/false (lowercase); omit optional values rather than using None.
 
 [material]
@@ -100,7 +100,7 @@
 # basis = "experimental_information"
 # scientific_justification = "Cite the actual measurements, calculations, uncertainty analysis or expert assessment and explain the selected bounds and domains."
 
-# Other settings remain GLOBAL in sampling_parameters.py, not TOML overrides:
+# Other settings remain GLOBAL in dataset_generation/sampling_parameters.py, not TOML overrides:
 # - Sampling method: latin_hypercube / monte_carlo.
 # - Domain correlation: independent / random_group (one multiplier shared by all domains).
 # - Energy/amplitude coupling: independent / coupled.
@@ -108,5 +108,5 @@
 # - Reference normalization, random seed, batching, memory and storage settings,
 #   and legacy compatibility flags.
 # Do not add these keys to [sampling]. Consult the generator guide and
-# sampling_parameters.py before changing global scientific settings.
+# dataset_generation/sampling_parameters.py before changing global scientific settings.
 # The default exploration bounds are NOT measured physical uncertainties.
