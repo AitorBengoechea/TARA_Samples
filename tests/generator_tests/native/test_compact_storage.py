@@ -297,9 +297,9 @@ class CompactStorageTests(unittest.TestCase):
            new=lambda self, values: np.ones(len(values), dtype=bool))
     def test_hybrid_generation_manifest_and_replay(self):
         """Exercise the complete compact generation path for distinct automatic partitions."""
-        from dataset_generation import create_dataset as entry
-        from dataset_generation import dataset_parameters as dataset
-        from dataset_generation import sampling_parameters as sampling
+        import create_dataset as entry
+        import dataset_parameters as dataset
+        import sampling_parameters as sampling
         from dataset_generation.sampling_engine.cases import sampling_cases
         from dataset_generation.acceptance.scientific import _check_sample_ids, _check_multipliers
 
@@ -544,9 +544,9 @@ class CompactStorageTests(unittest.TestCase):
            new=lambda self, values: np.ones(len(values), dtype=bool))
     def _check_retrospective_reproducibility(self, sampling_method):
         """Regenerate a production design using only its recorded effective seed."""
-        from dataset_generation import create_dataset as entry
-        from dataset_generation import dataset_parameters as dataset
-        from dataset_generation import sampling_parameters as sampling
+        import create_dataset as entry
+        import dataset_parameters as dataset
+        import sampling_parameters as sampling
 
         material = "graphite"
         energy = np.linspace(0., .12, 241)

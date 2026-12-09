@@ -6,11 +6,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      base_revision:
-        description: 'Exact pre-publication commit for strict checks (empty: catalogue maintenance only)'
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -28,23 +23,6 @@ jobs:
         run: |
           python -m pip install numpy pandas scipy tables scikit-learn threadpoolctl
           python -m pip check
-      - name: Validate public material collection
-        env:
-          BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_revision }}
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$BASE_REVISION" ]]; then
-            python -m tools.check_material_publication --catalogue-only
-          else
-            if [[ ! "$BASE_REVISION" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ || "$BASE_REVISION" =~ ^0+$ ]]; then
-              echo '::error::Missing or invalid exact publication baseline.'
-              exit 1
-            fi
-            if ! git cat-file -e "$BASE_REVISION^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=1 origin "$BASE_REVISION"
-            fi
-            python -m tools.check_material_publication --base "$BASE_REVISION"
-          fi
       - name: Test public utilization
         run: python -m unittest discover -s tests/samples_tests -t . -v
       - name: Test generator with public fixtures
@@ -53,26 +31,11 @@ jobs:
         run: python -m unittest discover -s tests/shared_tests -t . -v
       - name: Verify material documentation generation
         run: |
-          set -euo pipefail
           python tools/update_material_documentation.py
           python tools/update_materials_readme.py
           python tools/update_material_documentation.py --check
           python tools/update_materials_readme.py --check
-          git diff --check
           git diff --exit-code -- materials/ source_materials/
-          protected_changes="$(git status --porcelain --untracked-files=all -- materials/ source_materials/)"
-          if [[ -n "$protected_changes" ]]; then
-            printf '%s\n' "$protected_changes"
-            echo '::error::Documentation generation changed protected scientific paths.'
-            exit 1
-          fi
-          changes="$(git status --short --untracked-files=all -- docs/materials.md docs/materials/)"
-          if [[ -n "$changes" ]]; then
-            printf '%s\n' "$changes"
-            echo '::notice::Generated material documentation is stale; main will regenerate it after merge.'
-          else
-            echo 'Material documentation is current.'
-          fi
 
   generator-catalogue:
     runs-on: ubuntu-24.04

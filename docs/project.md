@@ -18,7 +18,6 @@ Omit `--seed` for a fresh random selection. Use the same seed, input filenames, 
 The [material catalogue](materials.md) and individual material pages are generated from the public HDF5 datasets and [material manifest](../materials/manifest.json). Individual material pages are stored in `docs/materials/<material_id>.md`, with their figures in `docs/materials/figures/<material_id>/`. Do not edit the generated Markdown or figures directly. Install NumPy, SciPy and PyTables in the documentation environment; no TARA or native nuclear data engines are required. From the repository root:
 
 ```bash
-python -m tools.check_material_publication --catalogue-only
 python tools/update_material_documentation.py
 python tools/update_materials_readme.py
 python tools/update_material_documentation.py --check
@@ -26,23 +25,7 @@ python tools/update_materials_readme.py --check
 python -m unittest discover -s tests/samples_tests -t . -v
 ```
 
-Use `--material graphite` with the individual page generator to refresh one material. The generators do not calculate new spectra or thermodynamic properties; they display stored characterization and mark unavailable results as pending. `--check` is read-only.
-
-### New or replaced public datasets
-
-First complete the [generator's publication validation and native acceptance](generator.md#validate-a-new-public-dataset). Transfer the accepted HDF5 and its matching manifest entry together; preserve the entries for all other published materials. Do not copy restricted inputs or local validation evidence into the public collection. With `BASE_REVISION` set to the full, verified target `main` commit before the dataset changes, run:
-
-```bash
-python -m tools.check_material_publication --base "$BASE_REVISION"
-```
-
-The collection check compares actual HDF5 bytes and paths to the baseline Git tree. Added, replaced and renamed files must pass the complete current storage gate; byte-identical historical files use their supported legacy structure. Every public HDF5 file must have exactly one corresponding manifest entry matching its inspected metadata. Missing files, unlisted files, nested HDF5 files, symlinks, invalid schemas and inconsistent catalogue entries fail the check. Neither the check nor documentation generation rewrites the manifest or HDF5 files. `--catalogue-only` is explicitly for maintenance, not qualification of new publications.
-
-### Automatic publication
-
-Pull request CI (`Check sample filter` / `test`) validates the prospective merged tree against the pull request base commit, runs the storage gate for changed datasets, regenerates and checks the documentation, and reports stale generated files without committing them. Generated Markdown and figures need not be committed in the pull request: the [documentation workflow](../.github/workflows/update-material-documentation.yml) validates each push to `main` against its previous commit, then regenerates and commits only changed documentation. Missing or unavailable comparison commits fail rather than silently skipping the new-publication gate. Configure the `test` check as required and ensure publication branches are reviewed; a failed check alone cannot prevent an authorized bypass or direct push.
-
-A manual workflow run on `main` can refresh the pages. Provide the full `base_revision` input to repeat strict checks against the pre-publication commit. Leaving it empty performs catalogue-only maintenance and is not new-publication acceptance. The publisher requires permission to push normal commits to `main`; if branch protection blocks the push, it fails rather than bypassing the rules. Bot commits using the built-in GitHub token do not recursively trigger this workflow. See the [runtime documentation](../.github/runtime/README.md) for the container build status.
+Use `--material graphite` with the individual page generator to refresh one material. The generators do not calculate new spectra or thermodynamic properties; they display existing verified characterization and mark unavailable results as pending. `--check` is read-only. Pull request CI verifies regeneration without committing changes. The [documentation workflow](../.github/workflows/update-material-documentation.yml) regenerates both documents after each push to `main`, including merged pull requests, and commits only changed documentation. A manual workflow run on `main` can also refresh the pages. The workflow requires permission to push normal commits to `main`; if branch protection blocks the push, it fails rather than bypassing the rules. Bot commits using the built-in GitHub token do not recursively trigger this workflow. See the [runtime documentation](../.github/runtime/README.md) for the container build status.
 
 ## Public interface preview
 

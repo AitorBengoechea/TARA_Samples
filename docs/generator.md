@@ -25,11 +25,11 @@ live NJOY and NCrystal acceptance checks remain mandatory on the target HPC.
 hpc/
   dispatch_manual.sh
   launcher.sh
+create_dataset.py
+dataset_parameters.py
+sampling_parameters.py
 dataset_generation/
   __init__.py
-  create_dataset.py
-  dataset_parameters.py
-  sampling_parameters.py
   workflow/             # configuration, material inputs, production, streaming
   sampling_engine/      # case construction, selection, duplicate index
   analysis/             # physical thermodynamics and ensemble statistics
@@ -64,18 +64,7 @@ tests/generator_tests/
 See [the architecture guide](generator-architecture.md) for responsibility boundaries.
 The former flat `dataset_generation` module paths have been removed; Python
 callers must use the corresponding responsibility-based implementation paths.
-The entry point and both Python configuration files now live inside
-`dataset_generation/`. Edit those files in place. From the repository root,
-run the generator or its read-only preflight with:
-
-```bash
-python -m dataset_generation.create_dataset
-python -m dataset_generation.create_dataset --check-inputs
-```
-
-All existing CLI options, configuration values, repository-relative data paths
-and the HDF5 schema are unchanged. The former root-level script invocation
-and flat Python configuration imports are no longer supported.
+The CLI, configuration files and HDF5 schema are unchanged.
 
 Move original LEAPR/NCMAT files from `materials/<material>/` to
 `source_materials/<material>/` and add `<material>.toml`. Do not move or delete existing HDF5 files.
@@ -169,7 +158,7 @@ reference defaults to `nuclear_data_library`. No library is inferred from filena
 or missing sources, duplicate or unsafe directory names and unsafe output
 paths are rejected before sampling.
 
-The existing graphite sampling settings in `dataset_generation/sampling_parameters.py` are the
+The existing graphite sampling settings in `sampling_parameters.py` are the
 project's general exploration defaults, not measured physical uncertainties.
 For routine generation, select materials and set `N_SAMPLES`; no material-specific
 sampling settings are required. When scientific knowledge becomes available,
@@ -494,9 +483,8 @@ Liquid metadata retains its sampling temperature and selected LEAPR temperature.
 and VCS revision (when available), Python, NumPy, SciPy, Numba, pandas and
 PyTables versions are recorded. `/tara_source_manifest_json` fingerprints
 Python files in the imported TARA `core` and `input_output` packages. The
-standalone generator's SHA-256 covers all Python modules recursively under
-`dataset_generation/`, including its entry point and both parameter files,
-and the co-versioned shared implementation.
+standalone generator's SHA-256 covers the entry point, both Python parameter
+files and all Python modules recursively under `dataset_generation/`.
 Software provenance is collected once per generation run and included in each
 material dataset; material input hashes and settings are still recorded
 individually. Do not edit the generator, its configuration or TARA during a
@@ -666,7 +654,7 @@ read `source_materials/`, source file hashes on disk, or current material
 configuration and does not import TARA. Refresh it without sampling:
 
 ```bash
-python -m dataset_generation.create_dataset --manifest-only
+python create_dataset.py --manifest-only
 ```
 
 Each entry contains `material_id`, `n_samples`, `has_reference`,
@@ -685,24 +673,6 @@ endpoints and reconstruction group presence. They do not reconstruct every
 spectrum or scan every multiplier or sample-ID value.
 The original inputs may be removed after successful generation without
 invalidating the catalog. The manifest is atomically replaced.
-
-## Validate a new public dataset
-
-Historical schema-6 files remain readable, but new or replaced public materials
-must satisfy the complete current fixed-VDOS solid production contract. Before
-transferring an accepted file to `materials/`, run (in a NumPy, SciPy and PyTables
-environment):
-
-```bash
-python -m dataset_generation.persistence.publication_validation generated_materials/graphite.h5
-```
-
-This read-only gate checks the current schema, all stored sample IDs and
-multipliers, required reference and ensemble characterization (including
-histograms and population counts), and recorded provenance. It fails on an
-incompatible or incomplete candidate without modifying the HDF5 or catalogue.
-It does not run TARA, replay spectra, or replace native generation acceptance.
-Do not relabel or add synthetic characterization to a historical file to pass it.
 
 ## Development and local Git
 

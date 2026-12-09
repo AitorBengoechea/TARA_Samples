@@ -83,6 +83,9 @@ def _generator_sha256() -> str:
     """
     root = Path(__file__).resolve().parents[2]
     paths = [
+        root / "create_dataset.py",
+        root / "dataset_parameters.py",
+        root / "sampling_parameters.py",
         *sorted((root / "dataset_generation").rglob("*.py")),
         root / "tara_samples/__init__.py",
         *sorted((root / "tara_samples/_shared").rglob("*.py")),

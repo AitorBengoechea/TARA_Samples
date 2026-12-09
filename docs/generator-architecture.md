@@ -1,8 +1,7 @@
 # Generator architecture
 
-The command `python -m dataset_generation.create_dataset`, the two parameter files
-in `dataset_generation/`, material TOML files, HPC scripts and schema-6 HDF5 layout
-are the user-facing contract. Run the module from the repository root.
+The command `python create_dataset.py`, the two parameter files, material TOML
+files, cluster scripts and schema-6 HDF5 layout remain the user-facing contract.
 TARA remains an external scientific dependency.
 
 The implementation is grouped by responsibility:
@@ -47,8 +46,8 @@ share property names. `acceptance/scientific.py` verifies the stored results
 before publication. `reporting/` owns external reports and software provenance.
 The temporary property matrix is not a published dataset.
 
-The software version (v0.6.1), storage schema (6) and actual installed TARA
-main revision are independent. Legacy schema-6 files may omit thermodynamic
+The software version (v0.6.1), storage schema (6) and audited TARA version
+(1.1.10) are independent. Legacy schema-6 files may omit thermodynamic
 extensions; new fixed-VDOS solid production requires them. See the
 [Generator guide](generator.md) for the numerical and storage conventions.
 

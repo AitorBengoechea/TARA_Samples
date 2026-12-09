@@ -10,9 +10,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from dataset_generation import create_dataset as entry
-from dataset_generation import dataset_parameters as config
-from dataset_generation import sampling_parameters as sampling
+import create_dataset as entry
+import dataset_parameters as config
+import sampling_parameters as sampling
 from dataset_generation.persistence import manifest
 
 

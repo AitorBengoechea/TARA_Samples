@@ -8,9 +8,9 @@ import unittest
 from unittest.mock import patch
 import sys
 
-from dataset_generation import create_dataset as entry
-from dataset_generation import dataset_parameters as config
-from dataset_generation import sampling_parameters as sampling
+import create_dataset as entry
+import dataset_parameters as config
+import sampling_parameters as sampling
 from dataset_generation.workflow import material_catalog
 
 

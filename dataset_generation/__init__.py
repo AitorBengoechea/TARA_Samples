@@ -11,7 +11,7 @@ SCHEMA_VERSION = 6
 
 @dataclass(frozen=True)
 class RunSettings:
-    """Run options supplied explicitly by dataset_generation.create_dataset.
+    """Run options supplied explicitly by create_dataset.py.
 
     The entry point combines the two user-editable parameter files. Modules
     receive this snapshot instead of importing those files or copying

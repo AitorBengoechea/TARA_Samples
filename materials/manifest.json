@@ -2,7 +2,7 @@
   "materials": [
     {
       "material_id": "graphite",
-      "n_samples": 5000,
+      "n_samples": 1000000,
       "has_reference": true,
       "reference_format": "ncmat",
       "available_engines": [
@@ -38,8 +38,8 @@
         "equality": "symmetric_relative",
         "policy": "keep_first_no_replacement",
         "includes_reference": true,
-        "candidate_samples": 5000,
-        "accepted_samples": 5000,
+        "candidate_samples": 1000000,
+        "accepted_samples": 1000000,
         "rejected_duplicates": 0
       }
     }

@@ -14,8 +14,8 @@ import stat
 import sys
 import tempfile
 
-from dataset_generation import dataset_parameters as dataset
-from dataset_generation import sampling_parameters as sampling
+import dataset_parameters as dataset
+import sampling_parameters as sampling
 
 from dataset_generation import RunSettings
 from dataset_generation.persistence.manifest import write_manifest
