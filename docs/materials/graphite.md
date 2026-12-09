@@ -37,7 +37,7 @@ The sampled reference library is distinct from any auxiliary reconstruction sour
 
 ## 2. Vibrational spectrum variability
 
-The ensemble contains **1,000,000 stochastic spectra** and explores the effects of displacing vibrational features and modifying their relative spectral weight.
+The ensemble contains **5,000 stochastic spectra** and explores the effects of displacing vibrational features and modifying their relative spectral weight.
 
 | Perturbation assumption | Stored configuration |
 | --- | --- |
@@ -58,20 +58,66 @@ The bounds apply to assigned perturbation parameters, not hard pointwise bounds 
 
 Variations of the VDOS change the energy weighting of the vibrational modes. Low-energy spectral weight is particularly relevant to inverse-energy-weighted observables such as mean square displacement. For this fixed-VDOS solid, changing the calculation temperature changes thermal occupation, not the underlying stored spectrum.
 
-### Characterization and temperature dependence
+Stored harmonic characterization per mole of sampled atoms; mass 12.011037 amu (ncmat\_resolved\_atomdata), MSD convention one\_dimensional, TARA 1.1.16.
 
-**Characterization pending.** This dataset does not contain physical reference or ensemble thermodynamic summaries. No physical values are inferred from the duplicate-detection descriptors.
+Population: all 5,000 accepted stochastic spectra, equal weighting, excluding the reference and rejected duplicates. Percentiles use the stored linear convention; standard deviation uses the population convention.
 
-| Physical property | Publication unit | Reference | Ensemble statistics |
-| --- | --- | --- | --- |
-| Heat capacity at constant volume | J/(mol*K) | Pending | Pending |
-| Entropy | J/(mol*K) | Pending | Pending |
-| Internal energy | kJ/mol | Pending | Pending |
-| Zero-point energy | meV/atom | Pending | Pending |
-| Mean square displacement | angstrom² | Pending | Pending |
+![Heat capacity at constant volume distribution](figures/graphite/cv_distribution.svg)
 
-Physical units and the atomic mass must follow the qualified TARA characterization convention. Molar quantities refer to a mole of sampled atoms. Heat capacity and MSD temperature dependence are priorities for characterization; the physical MSD mass and displacement convention must be documented.
+*All accepted samples at 293.6 K; dashed line: reference.*
 
+![Entropy distribution](figures/graphite/entropy_distribution.svg)
+
+*All accepted samples at 293.6 K; dashed line: reference.*
+
+![Internal energy distribution](figures/graphite/internal_energy_distribution.svg)
+
+*All accepted samples at 293.6 K; dashed line: reference.*
+
+![Mean square displacement distribution](figures/graphite/msd_distribution.svg)
+
+*All accepted samples at 293.6 K; dashed line: reference.*
+
+| Physical property | Temperature (K) | Unit | Reference | P5 | Median | P95 | Population SD |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Zero-point energy | — | meV/atom | 171.83409 | 167.46068 | 171.82832 | 175.99644 | 2.5833759 |
+| moment\_-2 | — | meV^-2 | 0.00056790207 | 0.00047252689 | 0.00056827591 | 0.0007272361 | 0.00010025454 |
+| moment\_-1 | — | meV^-1 | 0.013791113 | 0.012914872 | 0.013802857 | 0.014972097 | 0.00069070517 |
+| moment\_1 | — | meV | 114.55606 | 111.64045 | 114.55221 | 117.33096 | 1.7222506 |
+| moment\_2 | — | meV^2 | 16276.094 | 15642.978 | 16271.959 | 16898.908 | 381.97087 |
+| log\_moment | — | meV | 96.713506 | 92.870102 | 96.632315 | 100.25696 | 2.2721671 |
+| Heat capacity at constant volume | 293.6 | J/(mol\*K) | 8.423793 | 8.0408317 | 8.4238269 | 8.8258136 | 0.23649908 |
+| Entropy | 293.6 | J/(mol\*K) | 5.5347479 | 5.0117695 | 5.5413671 | 6.1616437 | 0.36653497 |
+| Internal energy | 293.6 | kJ/mol | 17.595499 | 17.247936 | 17.592333 | 17.933248 | 0.20848493 |
+| Mean square displacement | 293.6 | angstrom^2 | 0.0058858533 | 0.0050402391 | 0.0058898642 | 0.0072935838 | 0.00088547778 |
+| Free energy | 293.6 | kJ/mol | 15.970497 | 15.46367 | 15.967077 | 16.430681 | 0.29448975 |
+| Effective temperature | 293.6 | K | 705.41736 | 691.48329 | 705.29044 | 718.958 | 8.3583247 |
+| Heat capacity at constant volume | 600 | J/(mol\*K) | 16.586425 | 16.318073 | 16.588416 | 16.861858 | 0.16582518 |
+| Entropy | 600 | J/(mol\*K) | 14.437059 | 13.685822 | 14.45467 | 15.296221 | 0.4955734 |
+| Internal energy | 600 | kJ/mol | 21.562052 | 21.318519 | 21.560094 | 21.801116 | 0.14671652 |
+| Mean square displacement | 600 | angstrom^2 | 0.010733848 | 0.0090158669 | 0.010740756 | 0.013603062 | 0.0018045056 |
+| Free energy | 600 | kJ/mol | 12.899816 | 12.168452 | 12.890508 | 13.551273 | 0.42205416 |
+| Effective temperature | 600 | K | 864.43959 | 854.67616 | 864.36109 | 874.02385 | 5.8819805 |
+| Heat capacity at constant volume | 900 | J/(mol\*K) | 20.354036 | 20.192999 | 20.355222 | 20.517948 | 0.099296535 |
+| Entropy | 900 | J/(mol\*K) | 21.974221 | 21.152704 | 21.996093 | 22.914003 | 0.53997261 |
+| Internal energy | 900 | kJ/mol | 27.176797 | 26.998269 | 27.175145 | 27.353391 | 0.10803917 |
+| Mean square displacement | 900 | angstrom^2 | 0.015687612 | 0.013112678 | 0.015697771 | 0.019989112 | 0.0027061859 |
+| Free energy | 900 | kJ/mol | 7.399998 | 6.4078574 | 7.3888382 | 8.2840283 | 0.57643217 |
+| Effective temperature | 900 | K | 1089.5391 | 1082.3818 | 1089.4729 | 1096.6189 | 4.3313751 |
+| Heat capacity at constant volume | 1200 | J/(mol\*K) | 22.133905 | 22.031658 | 22.13469 | 22.238166 | 0.062884756 |
+| Entropy | 1200 | J/(mol\*K) | 28.10291 | 27.24765 | 28.123687 | 29.06955 | 0.5590504 |
+| Internal energy | 1200 | kJ/mol | 33.580646 | 33.441379 | 33.579215 | 33.718213 | 0.084298136 |
+| Mean square displacement | 1200 | angstrom^2 | 0.020712335 | 0.017279627 | 0.020725823 | 0.026446943 | 0.0036081035 |
+| Free energy | 1200 | kJ/mol | -0.14284651 | -1.4208875 | -0.16070943 | 0.99062033 | 0.74101508 |
+| Effective temperature | 1200 | K | 1346.2744 | 1340.6911 | 1346.2171 | 1351.7896 | 3.3795784 |
+
+![Heat capacity at constant volume versus temperature](figures/graphite/cv_temperature.svg)
+
+*Dark line: reference. Blue line: median; shaded area: pointwise 5th–95th percentiles. Stored calculation temperatures only; lines guide the eye.*
+
+![Mean square displacement versus temperature](figures/graphite/msd_temperature.svg)
+
+*Dark line: reference. Blue line: median; shaded area: pointwise 5th–95th percentiles. Stored calculation temperatures only; lines guide the eye.*
 
 The mass and tolerance used for duplicate detection are numerical conventions; they do not establish the physical atomic mass or uncertainty bounds. The recorded verification temperature, if available, is a starting point for physical comparisons, not a source VDOS temperature.
 
@@ -86,14 +132,14 @@ The mass and tolerance used for duplicate detection are numerical conventions; t
 
 | Case | Domains (case index) | Origin fixed | Stochastic spectra |
 | --- | --- | --- | --- |
-| 1 | 9 | Yes | 164,773 |
-| 2 | 2 | Yes | 85,227 |
-| 3 | 3 | Yes | 96,591 |
-| 4 | 4 | Yes | 107,955 |
-| 5 | 5 | Yes | 119,318 |
-| 6 | 6 | Yes | 130,682 |
-| 7 | 7 | Yes | 142,045 |
-| 8 | 8 | Yes | 153,409 |
+| 1 | 9 | Yes | 824 |
+| 2 | 2 | Yes | 426 |
+| 3 | 3 | Yes | 483 |
+| 4 | 4 | Yes | 540 |
+| 5 | 5 | Yes | 597 |
+| 6 | 6 | Yes | 653 |
+| 7 | 7 | Yes | 710 |
+| 8 | 8 | Yes | 767 |
 
 | Effective configuration | Recorded values across retained cases |
 | --- | --- |
@@ -118,8 +164,8 @@ See the [expert generation guide](../generator.md) for numerical methods. Case p
 | Verification temperature (K) | 293.6 |
 | Relative tolerance | 1e-08 |
 | Equality convention | symmetric\_relative |
-| Stochastic candidates | 1000000 |
-| Accepted stochastic spectra | 1000000 |
+| Stochastic candidates | 5000 |
+| Accepted stochastic spectra | 5000 |
 | Rejected duplicates | 0 |
 | Reference included | Yes |
 | MSD descriptor mass (amu) | 1.0 |
@@ -133,22 +179,22 @@ These recorded checks do not establish agreement with experimental thermodynamic
 | Dataset characteristic | Value |
 | --- | --- |
 | File | [graphite.h5](../../materials/graphite.h5) |
-| File size | 98,963,675 bytes |
-| Dataset ID | ff543f26cf224353abf76d9ff4564fde |
+| File size | 1,319,148 bytes |
+| Dataset ID | e44b3f474a1143d3bc50ce28d37e9645 |
 | HDF5 schema | 6 |
-| Dataset generator version | 0.5.1 |
-| TARA generation version | 1.1.8 |
+| Dataset generator version | 0.6.1 |
+| TARA generation version | 1.1.16 |
 | Reference sample ID | 0 |
-| Stochastic sample IDs | 1–1,000,000 |
+| Stochastic sample IDs | 1–5,000 |
 | Reconstruction metadata | NCRYSTAL, NJOY |
 
 <details>
 <summary>Reproducibility identifiers</summary>
 
-- HDF5 SHA-256: `b715696fcc2422932968f14fae72eba021bff02f70e156970f4474284673ec23`
-- Recorded generator commit: 70283d1bbb5fe2c678b586349b406eadbbb35e30; dirty working tree: Yes.
-- Recorded TARA generation commit: Unrecorded; Python-source checksum: f8cefbf63d0e908e16b08068d0c58d11a32d45160fb3f00d6ce2758cab6b38a4.
-- Stored ensemble seed: 698233710.
+- HDF5 SHA-256: `f778b5f09ca62e96543d1d1de07c8ace5a1d8dbf929e131550b3d82e106dec17`
+- Recorded generator commit: 930cb9b201c3ebd6782718b490e331df76c1270d2f3b2b14409258ad93ea511c; dirty working tree: Yes.
+- Recorded TARA generation commit: 9946f6561f85a04e302e58bf131493bfc47a1750; Python-source checksum: 64addacb2ef137e93fcfd7cea63025fe260c7a8972ad0229dc4bd32887fc0753.
+- Stored ensemble seed: 42.
 - Source checksums, case seeds and effective configurations are recorded in HDF5.
 
 </details>
