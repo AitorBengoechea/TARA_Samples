@@ -1,6 +1,6 @@
 """Audited physical units, temperature grid and stable property-column order."""
 from tara_samples._shared.physical_units import (
-    SUPPORTED_TARA_VERSIONS, AREA_ATOL, EV_TO_J_MOL, R,
+    AREA_ATOL, EV_TO_J_MOL, R,
     INDEPENDENT_PROPERTIES, DEPENDENT_PROPERTIES,
 )
 

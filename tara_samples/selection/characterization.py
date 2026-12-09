@@ -10,7 +10,7 @@ from tempfile import SpooledTemporaryFile, TemporaryFile
 from .. import dataset as published
 from .._shared.thermodynamics import checked_native_values
 from .._shared.physical_units import (
-    AREA_ATOL, SUPPORTED_TARA_VERSIONS, INDEPENDENT_PROPERTIES, DEPENDENT_PROPERTIES,
+    AREA_ATOL, INDEPENDENT_PROPERTIES, DEPENDENT_PROPERTIES,
 )
 
 _PREVIEW_COUNT = 12
@@ -152,12 +152,11 @@ def summarize_features(ids, features, result, properties, reference_native):
             "inlier_count": int(mask.sum()), "selected_count": len(positions)}
 
 
-def physical_thermodynamics_supported(data, metadata, x, y, tara_version):
-    """Use the same audited publication gate for report and portable values."""
+def physical_thermodynamics_supported(data, metadata, x, y):
+    """Check physical VDOS prerequisites for report and portable values."""
     import numpy as np
 
-    return (tara_version in SUPPORTED_TARA_VERSIONS
-            and x[0] == 0.0 and metadata.get("auto_normalize_reference") is True
+    return (x[0] == 0.0 and metadata.get("auto_normalize_reference") is True
             and abs(float(np.trapezoid(y, x)) - 1.0) <= AREA_ATOL
             and all(str(case._v_attrs.evaluation_mode) == "stochastic"
                     for case in data.root.samples._f_iter_nodes("Group")))
@@ -198,8 +197,8 @@ def characterize_selection(scan, ids, features, result, policy):
             data, metadata, result.selected_ids, reference=reference), result.selected_ids)
         # P16 conversions assume unit-normalized, zero-origin atomic VDOS.
         # Do not silently publish physical units for positive-origin, preview,
-        # unnormalized or unreviewed inputs; the native selection remains valid.
-        physical = physical_thermodynamics_supported(data, metadata, x, y, policy["tara_version"])
+        # unnormalized inputs; the native selection remains valid.
+        physical = physical_thermodynamics_supported(data, metadata, x, y)
         from analyzer.physics.thermodynamics import ThermodynamicBatchCalculator
 
         calculator = ThermodynamicBatchCalculator(

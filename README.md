@@ -27,13 +27,13 @@ cd TARA_Samples
 
 Ensure the graphite HDF5 dataset is available at `materials/graphite.h5` and obtain a compatible C-12 base neutron ENDF evaluation. The installer does not download these scientific inputs.
 
-Install the isolated scientific runtime once:
+Install or update the isolated scientific runtime:
 
 ```bash
 python -m tara_samples.local.setup_local
 ```
 
-Setup automatically selects a compatible installed scientific Python. This creates `.tara-local/`, installs the pinned TARA revision (1.1.10 for the current prototype), and builds NJOY 2016.78. No manual virtual environment activation is required. Direct scientific Python usage and command-line export still require Python 3.13 or newer. Internet access is required for installation, not for subsequent local calculations once all inputs are available.
+Setup selects a compatible installed scientific Python, resolves the latest official TARA `main` commit, installs its declared dependencies and builds NJOY 2016.78 in `.tara-local/`. Rerun setup to update TARA before a new calculation or job; a verified NJOY build is reused. Close the application and finish all calculations before updating. Setup records the actual installed commit and verifies the runtime. No manual virtual environment activation is required. Direct scientific Python usage and command-line export still require Python 3.13 or newer. Internet access is needed for setup and updates, not for subsequent local calculations once all inputs are available.
 
 ### 2. Launch the application
 

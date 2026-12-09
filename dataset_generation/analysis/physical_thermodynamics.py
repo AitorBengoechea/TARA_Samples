@@ -16,23 +16,18 @@ from scipy.constants import Avogadro, Boltzmann, elementary_charge
 from tara_samples._shared.thermodynamics import checked_native_values
 
 from dataset_generation.analysis.thermodynamic_definitions import (
-    SUPPORTED_TARA_VERSIONS, TEMPERATURES_K, AREA_ATOL, EV_TO_J_MOL, R,
+    TEMPERATURES_K, AREA_ATOL, EV_TO_J_MOL, R,
     INDEPENDENT_PROPERTIES, DEPENDENT_PROPERTIES,
 )
 
 @lru_cache(maxsize=1)
 def _tara_thermodynamics():
-    """Resolve the reviewed TARA implementation only on demand."""
+    """Resolve the installed TARA implementation only on demand."""
     try:
         from analyzer.physics import thermodynamics
         installed = version("tara")
     except ImportError as exc:
         raise RuntimeError("TARA thermodynamic analysis is required.") from exc
-    if installed not in SUPPORTED_TARA_VERSIONS:
-        raise RuntimeError(
-            f"TARA {installed} has not been audited for physical thermodynamic "
-            f"unit conversions (supported: {', '.join(SUPPORTED_TARA_VERSIONS)})."
-        )
     if not callable(getattr(thermodynamics, "ThermodynamicBatchCalculator", None)):
         raise RuntimeError("TARA native batch thermodynamics is required.")
     return thermodynamics, installed

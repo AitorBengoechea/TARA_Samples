@@ -100,7 +100,7 @@ if they are not available in your distribution. Depending on the platform and
 package wheels, additional development libraries may be needed. The setup script itself does
 not use administrator privileges or change system packages.
 
-From the repository root, run once with your existing Python (3.11 or newer):
+From the repository root, install or update with your existing Python (3.11 or newer):
 
 ```bash
 python -m tara_samples.local.setup_local
@@ -112,14 +112,14 @@ executables, then `python3` and `python`. It checks the actual interpreter versi
 and availability of `venv` and `ensurepip` before creating the runtime. If the
 compatible interpreter is not on `PATH`, run the same setup command using its
 full executable path. Setup does not install Python itself or change the default
-Python interpreter. An existing compatible managed runtime is reused.
+Python interpreter. An existing verified, current managed runtime is reused.
 
-The setup downloads and installs the TARA source revision specified by
-`.github/workflows/generate-endf.yml` and its declared scientific dependencies in
+Setup resolves the latest official TARA `main` commit once per invocation and
+installs that exact revision and its declared scientific dependencies in
 `.tara-local/venv`. It builds NJOY 2016.78 from source in `.tara-local/njoy-build`,
-matching the reference TARA CI build procedure. Network access is needed during
-installation, not during subsequent calculations. No sibling TARA checkout or
-existing Python environment is modified. The installed TARA revision and NJOY
+matching the reference TARA CI build procedure. Network access is needed for
+setup and updates, not during subsequent calculations. No sibling TARA checkout or
+external Python environment is modified. The installed TARA revision and NJOY
 source commit are recorded in `.tara-local/installed.json`, and the resolved
 Python dependencies in `.tara-local/requirements-installed.txt`. The Python
 dependencies are resolved at installation time rather than locked to the exact
@@ -133,8 +133,11 @@ cache before imports for both command-line and graphical workflows. An explicit
 Numba configuration takes precedence. TARA kernels outside its disk cache
 still compile when first reached in each process.
 
-Run the same setup command to add or refresh the cache on an existing verified
-installation. Setup reuses the Python environment and NJOY build. A missing or
+Run the same setup command before starting new calculations to update TARA and
+refresh the cache. Finish all existing calculations, close the application and
+avoid concurrent setup calls before modifying a managed environment. Setup
+reuses the Python environment and a verified NJOY build, and invalidates the
+cache receipt before updating TARA. A missing or
 incompatible cache falls back to normal Numba behavior. Keep the cache with its
 original computer and runtime. Cache preparation uses synthetic inputs and adds
 installation time. Scientific qualification uses separate production evidence.
@@ -143,10 +146,14 @@ the distribution's installation records. New setups also record and check the
 NJOY executable SHA-256. For older setups, compare the actual NJOY SHA-256
 against the external validation receipt when qualifying the runtime. Compare
 the current dependency freeze with `requirements-installed.txt` as part of the
-same qualification. If runtime installation fails, the runtime checks fail, or the reference
-pins change, move `.tara-local` aside and run setup again. If cache preparation
-fails after runtime verification, rerun setup in place. The script
-never deletes an existing runtime. The directory is ignored by Git and should
+same qualification. Runtime verification uses the recorded installed commit
+without contacting GitHub. If a TARA update fails, its receipt remains incomplete;
+rerun setup in place before using the managed Python for any calculation. A failed
+initial installation or missing/changed NJOY requires moving `.tara-local` aside
+before setup. An older installation without a recorded NJOY checksum may be reused
+unchanged but must be rebuilt before an update. If cache preparation fails after
+runtime verification, rerun setup in place. The script never deletes an existing
+runtime. The directory is ignored by Git and should
 not be shared or moved to another machine as an installed environment.
 
 ### Input lifetime
@@ -177,7 +184,7 @@ Python environment. These two alternatives require Python 3.13 or newer. The aut
 Windows or macOS; existing compatible environments can still use the launcher.
 
 After selecting the scientific runtime, the launcher checks its Python version
-(3.13 or newer for the hosted reference revision),
+(3.13 or newer),
 NumPy, PyTables, the installed TARA distribution and the specific APIs required
 by the NJOY export, the NJOY executable, the readable graphite HDF5 file and the
 base neutron ENDF file before opening the browser. To check the environment
@@ -187,9 +194,8 @@ without starting the server or a calculation:
 python -m tara_samples.local.launch --check --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
 ```
 
-Missing prerequisites produce actionable errors and a nonzero exit code. Use a
-compatible TARA installation (the hosted reference revision is pinned in
-`.github/workflows/generate-endf.yml`). The check does not install dependencies,
+Missing prerequisites produce actionable errors and a nonzero exit code. Prepare
+or update TARA from official `main` before launching. The check does not install dependencies,
 run NJOY, qualify the dataset, or establish native numerical compatibility.
 
 The launcher binds to `127.0.0.1` on a free port, prints its URL and attempts
@@ -390,7 +396,7 @@ or temperature.
 
 ## Thermodynamic replay qualification
 
-Run the opt-in test from the repository root with the pinned TARA runtime and
+Run the opt-in test from the repository root with the current verified TARA runtime and
 the published development dataset at `materials/graphite.h5`. Use
 `.tara-local/venv/bin/python` for a managed runtime or the Python interpreter
 from an active scientific environment on the compute node. The same test runs

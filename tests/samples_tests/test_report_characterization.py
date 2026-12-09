@@ -191,7 +191,7 @@ class NativeReportTests(unittest.TestCase):
         """Use actual TARA/graphite selection once; no expensive ENDF generation."""
         from tara_samples.execution import performance
         from tara_samples import dataset
-        from tara_samples._shared.physical_units import SUPPORTED_TARA_VERSIONS
+        from importlib.metadata import version
 
         profile = performance.Report(workers=-1, request={'count': 1000, 'seed': 42})
         start = perf_counter()
@@ -199,7 +199,7 @@ class NativeReportTests(unittest.TestCase):
             plan = selection_plan.build_statistical_plan('graphite', 293.6, 1000, 42, backend='njoy', n_jobs=-1)
             summary = selection_plan.report_data(plan)
             self.assertIsNotNone(summary)
-            self.assertIn(summary['tara_version'], SUPPORTED_TARA_VERSIONS)
+            self.assertEqual(summary['tara_version'], version('tara'))
             self.assertIsNotNone(summary['thermodynamics'])
             self.assertEqual(summary['spectra']['selected_count'], 1000)
             self.assertEqual(len(summary['spectra']['previews']), 12)

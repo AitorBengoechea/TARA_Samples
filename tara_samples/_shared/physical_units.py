@@ -1,9 +1,8 @@
 """Audited TARA physical-unit definitions shared by production and utilization."""
 from scipy.constants import Avogadro, Boltzmann, elementary_charge
 
-# Explicitly reviewed native unit convention. Re-audit before accepting new
-# TARA versions: e.g. a change to native Cv units must not be converted twice.
-SUPPORTED_TARA_VERSIONS = ("1.1.10",)
+# Native unit convention maintained by TARA main under the coordinated
+# dependency policy. Native physical-identity tests guard these conversions.
 AREA_ATOL = 1e-12
 EV_TO_J_MOL = elementary_charge * Avogadro
 R = Boltzmann * Avogadro

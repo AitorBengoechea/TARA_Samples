@@ -153,16 +153,34 @@ class PortableEnsembleTests(unittest.TestCase):
                     characterization=_characterization(manifest, self.values))
                 self.assertEqual(descriptor["reconstruction_records"], expected)
 
-    def test_unqualified_units_keep_native_values_only(self):
+    def test_ineligible_vdos_keeps_native_values_only(self):
         import tables
 
-        manifest = _manifest(self.source, self.ids, version="unreviewed")
+        with tables.open_file(self.source, "a") as f:
+            metadata = json.loads(f.root._v_attrs.metadata_json)
+            metadata["auto_normalize_reference"] = False
+            f.root._v_attrs.metadata_json = json.dumps(metadata)
+        manifest = _manifest(self.source, self.ids, version="1.1.16")
         descriptor = portable.write_ensemble(self.source, self.target, manifest,
             characterization=_characterization(manifest, self.values))
         self.assertFalse(descriptor["physical_units_available"])
         with tables.open_file(self.target) as f:
             self.assertNotIn("physical_values", f.root.thermodynamics._v_children)
             self.assertEqual(f.root.thermodynamics.native_values.shape, (5, 4))
+
+    def test_new_tara_version_preserves_physical_values(self):
+        import numpy as np
+        import tables
+        from tara_samples._shared.physical_units import INDEPENDENT_PROPERTIES, DEPENDENT_PROPERTIES
+
+        manifest = _manifest(self.source, self.ids, version="1.1.16")
+        descriptor = portable.write_ensemble(self.source, self.target, manifest,
+            characterization=_characterization(manifest, self.values))
+        self.assertTrue(descriptor["physical_units_available"])
+        factors = {name: factor for name, _, factor in INDEPENDENT_PROPERTIES + DEPENDENT_PROPERTIES}
+        with tables.open_file(self.target) as f:
+            np.testing.assert_array_equal(f.root.thermodynamics.physical_values[:],
+                                          self.values * [factors[name] for name in portable.PROPERTIES])
 
     def test_rejects_mismatched_ids_temperature_runtime_and_source(self):
         for path, replacement in (("source_sample_ids", [0, 2, 4, 7, 10]),
@@ -268,9 +286,10 @@ class NativePortableEnsembleTests(unittest.TestCase):
         tara = distribution("tara")
         installed = json.loads(tara.read_text("direct_url.json") or "{}")
         revision = installed.get("vcs_info", {}).get("commit_id") or os.environ.get("TARA_SAMPLES_TARA_COMMIT")
-        self.assertEqual(tara.version, "1.1.10", "Use the currently qualified TARA version")
-        self.assertEqual(revision, "42bae4168597cb7be3f504256512cb0fe73ceb92",
-                         "Use the pinned TARA revision")
+        self.assertTrue(tara.version)
+        self.assertRegex(revision or "", r"^[0-9a-f]{40}$",
+                         "Prepare TARA main and record its actual revision")
+        print(f"Native ensemble qualification: TARA {tara.version} ({revision})", flush=True)
         return {"tara_version": tara.version, "tara_commit": revision}
 
     def test_statistical_scan_values_are_retained(self):

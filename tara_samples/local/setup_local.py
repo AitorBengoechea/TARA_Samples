@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import numerical_cache
+
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / ".tara-local"
@@ -21,12 +23,15 @@ TOOLS = ("git", "cmake", "gcc", "g++", "gfortran", "make")
 
 
 def tara_revision(root=ROOT):
-    """Use the scientific source pin already maintained by the hosted workflow."""
-    workflow = (root / ".github/workflows/generate-endf.yml").read_text(encoding="utf-8")
-    pins = re.findall(r"^\s*TARA_REVISION:\s*([0-9a-f]{40})\s*$", workflow, re.MULTILINE)
-    if len(pins) != 1:
-        raise ValueError("Cannot identify exactly one TARA source pin in generate-endf.yml.")
-    return pins[0]
+    """Resolve official TARA main once, before changing the environment."""
+    result = subprocess.run(
+        ["git", "ls-remote", "--exit-code", TARA_URL, "refs/heads/main"],
+        cwd=root, check=True, stdout=subprocess.PIPE, text=True, timeout=60,
+    )
+    match = re.fullmatch(r"([0-9a-f]{40})\s+refs/heads/main", result.stdout.strip())
+    if match is None or match[1] == "0" * 40:
+        raise ValueError("Cannot resolve exactly one TARA main revision.")
+    return match[1]
 
 
 def runtime_paths(runtime=RUNTIME):
@@ -45,7 +50,7 @@ def runtime_environment(runtime=RUNTIME):
 
 
 def _verify_installed_tara(python, pin, runtime):
-    """Check managed TARA's pinned VCS receipt and installed Python source bytes.
+    """Check managed TARA's VCS receipt and installed Python source bytes.
 
     Parameters
     ----------
@@ -67,11 +72,17 @@ import hashlib
 from importlib.metadata import distribution
 import json
 import sys
+from pathlib import Path
 
+if Path(sys.prefix).resolve() != Path(sys.argv[3]).resolve():
+    sys.exit("Installed TARA is not in the managed virtual environment")
 dist = distribution("tara")
 install = json.loads(dist.read_text("direct_url.json") or "{}")
-if install.get("vcs_info", {}).get("commit_id") != sys.argv[1]:
-    sys.exit("Installed TARA commit does not match the reference pin")
+vcs = install.get("vcs_info", {})
+if install.get("url") != sys.argv[2] or vcs.get("vcs") != "git":
+    sys.exit("Installed TARA does not come from the official Git repository")
+if vcs.get("commit_id") != sys.argv[1]:
+    sys.exit("Installed TARA commit does not match the expected revision")
 sources = [file for file in dist.files or () if file.suffix == ".py"]
 if not sources:
     sys.exit("Installed TARA source hashes are unavailable")
@@ -85,7 +96,7 @@ for file in sources:
         sys.exit(f"Installed TARA source changed: {file}")
 """
     result = subprocess.run(
-        [str(python), "-I", "-B", "-c", probe, pin],
+        [str(python), "-I", "-B", "-c", probe, pin, TARA_URL, str(runtime / "venv")],
         env=runtime_environment(runtime), capture_output=True, text=True,
     )
     if result.returncode:
@@ -100,27 +111,47 @@ def _njoy_sha256(njoy):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _runtime_record(runtime):
+    """Check reusable executables and NJOY provenance, even during a TARA update."""
+    record = json.loads((runtime / "installed.json").read_text(encoding="utf-8"))
+    if record["njoy_release"] != NJOY_RELEASE:
+        raise ValueError("Managed NJOY release has changed.")
+    if not re.fullmatch(r"[0-9a-f]{40}", record["njoy_commit"]):
+        raise ValueError("Invalid managed NJOY source revision.")
+    for path in runtime_paths(runtime):
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise ValueError(f"Missing executable: {path}")
+    if "njoy_sha256" in record and _njoy_sha256(runtime_paths(runtime)[1]) != record["njoy_sha256"]:
+        raise ValueError("Managed NJOY executable changed.")
+    return record
+
+
+def _incomplete_runtime(error):
+    return RuntimeError(f"Managed runtime is incomplete or incompatible: {error}. "
+                        "Run python -m tara_samples.local.setup_local to update or repair TARA. "
+                        "If the runtime or NJOY is incomplete, move .tara-local aside before setup. "
+                        "Or launch with --active-env to use your own installation.")
+
+
 def installed_runtime(root=ROOT, runtime=RUNTIME):
-    """Return managed executables, or None if no installation has been attempted."""
+    """Verify the installed snapshot offline, never resolve or update main at launch."""
     if not runtime.exists() and not runtime.is_symlink():
         return None
     try:
-        record = json.loads((runtime / "installed.json").read_text(encoding="utf-8"))
-        pin = tara_revision(root)
-        if record["tara_commit"] != pin or record["njoy_release"] != NJOY_RELEASE:
-            raise ValueError("Runtime pins have changed.")
+        record = _runtime_record(runtime)
+        pin = record["tara_commit"]
+        if not isinstance(pin, str) or not re.fullmatch(r"[0-9a-f]{40}", pin):
+            raise ValueError("TARA installation or update is incomplete.")
         python, njoy = runtime_paths(runtime)
-        for path in (python, njoy):
-            if not path.is_file() or not os.access(path, os.X_OK):
-                raise ValueError(f"Missing executable: {path}")
         _verify_installed_tara(python, pin, runtime)
-        if "njoy_sha256" in record and _njoy_sha256(njoy) != record["njoy_sha256"]:
-            raise ValueError("Managed NJOY executable changed.")
     except (OSError, ValueError, KeyError, TypeError) as error:
-        raise RuntimeError(f"Managed runtime is incomplete or incompatible: {error}. "
-                           "Move .tara-local aside and run python -m tara_samples.local.setup_local again, "
-                           "or launch with --active-env to use your own installation.") from error
+        raise _incomplete_runtime(error) from error
     return python, njoy
+
+
+def _write_record(runtime, record):
+    """Publish the runtime receipt only as a complete atomic file."""
+    numerical_cache._atomic_write(runtime / "installed.json", (json.dumps(record, indent=2) + "\n").encode())
 
 
 def _prepare_numerical_cache(python, root, runtime, pin):
@@ -183,45 +214,83 @@ def _scientific_python():
 
 
 def setup(root=ROOT, runtime=RUNTIME):
-    """Build the pinned runtime or prepare the cache for a verified installation."""
+    """Install or update to the current TARA main; reuse an unchanged runtime."""
     if sys.platform != "linux":
         raise RuntimeError("Automated installation currently supports Linux and WSL only.")
     if sys.version_info < (3, 11):
         raise RuntimeError("Run setup with Python 3.11 or newer.")
     pin = tara_revision(root)
-    managed = installed_runtime(root, runtime)
-    if managed is not None:
-        print("Managed runtime already installed. Checking the numerical cache.", flush=True)
-        _prepare_numerical_cache(managed[0], root, runtime, pin)
-        return
-    missing = [tool for tool in TOOLS if shutil.which(tool) is None]
-    if missing:
-        raise RuntimeError("Install the missing system tools first: " + ", ".join(missing))
-    scientific_python = _scientific_python()
-    # Never overwrite an existing runtime or touch a sibling TARA checkout.
-    runtime.mkdir(exist_ok=False)
+    print(f"TARA main revision: {pin}", flush=True)
     python, njoy = runtime_paths(runtime)
     env = runtime_environment(runtime)
+    existing = runtime.exists() or runtime.is_symlink()
 
     def run(*args, capture=False):
         result = subprocess.run([str(arg) for arg in args], cwd=root, env=env,
                                 check=True, text=True, capture_output=capture)
         return result.stdout.strip() if capture else None
 
-    print(f"[1/4] Create isolated Python environment using {scientific_python}", flush=True)
-    run(scientific_python, "-I", "-m", "venv", runtime / "venv")
-    print("[2/4] Install pinned TARA and scientific dependencies", flush=True)
-    run(python, "-I", "-m", "pip", "--isolated", "--require-virtualenv", "install",
-        f"tara[plot] @ git+{TARA_URL}@{pin}")
+    if existing:
+        try:
+            record = _runtime_record(runtime)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise _incomplete_runtime(error) from error
+        if record.get("tara_commit") == pin:
+            try:
+                _verify_installed_tara(python, pin, runtime)
+            except ValueError:
+                # Explicit setup can repair a changed or manually replaced TARA.
+                pass
+            else:
+                print("Managed runtime already current. Checking the numerical cache.", flush=True)
+                _prepare_numerical_cache(python, root, runtime, pin)
+                return
+        if runtime.is_symlink() or (runtime / "venv").is_symlink():
+            raise _incomplete_runtime("Refusing to update a linked managed runtime")
+        if "njoy_sha256" not in record:
+            raise _incomplete_runtime("Cannot preserve an older NJOY build without its recorded checksum")
+        njoy_commit = record["njoy_commit"]
+        print("Updating TARA in the managed runtime; retaining verified NJOY.", flush=True)
+        # Invalidate the old startup cache (including hooks from older setups) and
+        # mark the runtime incomplete before any in-place Python package changes.
+        (runtime / numerical_cache.RECEIPT).unlink(missing_ok=True)
+        _write_record(runtime, {**record, "tara_commit": None})
+    else:
+        missing = [tool for tool in TOOLS if shutil.which(tool) is None]
+        if missing:
+            raise RuntimeError("Install the missing system tools first: " + ", ".join(missing))
+        scientific_python = _scientific_python()
+        # Never overwrite an existing runtime or touch a sibling TARA checkout.
+        runtime.mkdir(exist_ok=False)
+        print(f"[1/4] Create isolated Python environment using {scientific_python}", flush=True)
+        run(scientific_python, "-I", "-m", "venv", runtime / "venv")
+
+    print("[2/4] Install current TARA and scientific dependencies", flush=True)
+    install = (python, "-I", "-m", "pip", "--isolated", "--require-virtualenv", "install")
+    requirement = f"tara[plot] @ git+{TARA_URL}@{pin}"
+    run(*install, "--upgrade", requirement)
+    try:
+        _verify_installed_tara(python, pin, runtime)
+    except ValueError:
+        if not existing:
+            raise
+        # Pip may keep an installed VCS distribution with the same version even
+        # when its commit differs. Replace TARA only; dependencies were resolved above.
+        run(*install, "--force-reinstall", "--no-deps", requirement)
+        _verify_installed_tara(python, pin, runtime)
+        run(*install, "--upgrade", requirement)
     run(python, "-I", "-m", "pip", "--isolated", "check")
-    print("[3/4] Build NJOY " + NJOY_RELEASE, flush=True)
-    source, build = runtime / "njoy-source", runtime / "njoy-build"
-    run("git", "clone", "--depth", "1", "--branch", NJOY_RELEASE, NJOY_URL, source)
-    njoy_commit = run("git", "-C", source, "rev-parse", "HEAD", capture=True)
-    run("cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release")
-    run("cmake", "--build", build, "--parallel", "2")
-    if not njoy.is_file() or not os.access(njoy, os.X_OK):
-        raise RuntimeError(f"NJOY build did not produce the expected executable: {njoy}")
+    if not existing:
+        print("[3/4] Build NJOY " + NJOY_RELEASE, flush=True)
+        source, build = runtime / "njoy-source", runtime / "njoy-build"
+        run("git", "clone", "--depth", "1", "--branch", NJOY_RELEASE, NJOY_URL, source)
+        njoy_commit = run("git", "-C", source, "rev-parse", "HEAD", capture=True)
+        run("cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release")
+        run("cmake", "--build", build, "--parallel", "2")
+        if not njoy.is_file() or not os.access(njoy, os.X_OK):
+            raise RuntimeError(f"NJOY build did not produce the expected executable: {njoy}")
+    elif _njoy_sha256(njoy) != record["njoy_sha256"]:
+        raise RuntimeError("Managed NJOY executable changed during TARA update.")
     print("[4/4] Verify runtime imports and record installed versions", flush=True)
     # The same entry points that launch.py checks, without needing the dataset or base ENDF yet.
     probe = '''import json, sys
@@ -236,7 +305,7 @@ from processing.backends.njoy_executable import resolve_njoy_executable
 resolve_njoy_executable(sys.argv[2])
 record = json.loads(distribution("tara").read_text("direct_url.json") or "{}")
 if record.get("vcs_info", {}).get("commit_id") != sys.argv[1]:
-    raise RuntimeError("Installed TARA commit does not match the reference pin")
+    raise RuntimeError("Installed TARA commit does not match the expected revision")
 '''
     run(python, "-E", "-s", "-c", probe, pin, njoy)
     _verify_installed_tara(python, pin, runtime)
@@ -245,10 +314,10 @@ if record.get("vcs_info", {}).get("commit_id") != sys.argv[1]:
     record = {"tara_commit": pin, "njoy_release": NJOY_RELEASE, "njoy_commit": njoy_commit,
               "njoy_sha256": _njoy_sha256(njoy)}
     # Keep the verified runtime available for retry if optional cache preparation fails.
-    (runtime / "installed.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    _write_record(runtime, record)
     print("Preparing the managed numerical cache", flush=True)
     _prepare_numerical_cache(python, root, runtime, pin)
-    print("Local runtime installed. Launch with python -m tara_samples.local.launch --base-endf /path/to/C12.endf")
+    print("Local runtime ready. Launch with python -m tara_samples.local.launch --base-endf /path/to/C12.endf")
 
 
 def main():
