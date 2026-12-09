@@ -674,6 +674,24 @@ spectrum or scan every multiplier or sample-ID value.
 The original inputs may be removed after successful generation without
 invalidating the catalog. The manifest is atomically replaced.
 
+## Validate a new public dataset
+
+Historical schema-6 files remain readable, but new or replaced public materials
+must satisfy the complete current fixed-VDOS solid production contract. Before
+transferring an accepted file to `materials/`, run (in a NumPy, SciPy and PyTables
+environment):
+
+```bash
+python -m dataset_generation.persistence.publication_validation generated_materials/graphite.h5
+```
+
+This read-only gate checks the current schema, all stored sample IDs and
+multipliers, required reference and ensemble characterization (including
+histograms and population counts), and recorded provenance. It fails on an
+incompatible or incomplete candidate without modifying the HDF5 or catalogue.
+It does not run TARA, replay spectra, or replace native generation acceptance.
+Do not relabel or add synthetic characterization to a historical file to pass it.
+
 ## Development and local Git
 
 Run `python -m unittest discover -s tests/generator_tests -t . -v` in the updated TARA environment.
