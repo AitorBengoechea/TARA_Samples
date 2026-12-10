@@ -249,7 +249,11 @@ def write_ensemble(source_path, destination, manifest, *, characterization=None)
     if published._sha256(source_path) != source_hash:
         raise ValueError("Source dataset changed before portable ensemble creation.")
     provenance = {key: manifest[key] for key in ("material", "dataset_id", "dataset_sha256",
-                  "dataset_sample_count", "temperature_k", "selection_seed", "runtime")}
+                  "dataset_sample_count", "temperature_k", "selection_seed")}
+    # Subset reconstruction/thermodynamics use TARA, not the ENDF or ACE engine.
+    provenance["runtime"] = {key: manifest["runtime"][key]
+                             for key in ("tara_version", "tara_commit")
+                             if key in manifest["runtime"]}
     provenance["selection"] = manifest.get("selection")
     identity = hashlib.sha256(_json_bytes({"source": provenance, "source_sample_ids": ids,
                                            "portable_schema_version": PORTABLE_SCHEMA_VERSION})).hexdigest()

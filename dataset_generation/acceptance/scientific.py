@@ -218,6 +218,9 @@ def _validate_material(root, material, seed, expected, backend, emit, validation
                                     energy_ev=energy, density_per_ev=density,
                                     original_starts_at_zero=origin,
                                     temperature_k=temperature, workdir=workdir,
+                                    runtime_report=lambda identity: emit(
+                                        f"{material} | {engine} | sample_id={sample_id} | "
+                                        "validation runtime=" + json.dumps(identity, sort_keys=True)),
                                 ))
                             if not output.is_absolute():
                                 output = workdir / output

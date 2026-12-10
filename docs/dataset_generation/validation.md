@@ -42,7 +42,12 @@ Each selected material’s report is overwritten during acceptance; reports for
 unselected materials are retained. The reports record the execution date, generator
 provenance, integrity counts, numerical replay, engine results and individual
 material acceptance status. They are ignored by Git and do not certify subsequent
-publication, which requires all selected materials to pass. Preflight or sampling
+publication, which requires all selected materials to pass. Successful native
+ENDF checks report the identity of the engine actually executed (NJOY executable
+SHA-256 and verified build receipt fields when available, or the imported
+NCrystal version). These are acceptance-report records, not HDF5 generation
+provenance. Input library releases and formats do not identify processing software.
+Preflight or sampling
 failures before acceptance do not refresh the reports. Temporary calculation products are removed. Native engine acceptance results remain in the external reports; the HDF5 and manifest
 retain numerical duplicate-verification metadata; HDF5 also retains acceptance sample identities. Reference physical
 thermodynamic values (not validation results) are persisted as described in [physical thermodynamics](thermodynamics.md).

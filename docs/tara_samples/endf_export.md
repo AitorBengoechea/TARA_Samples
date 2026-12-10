@@ -4,6 +4,20 @@
 
 NJOY is the default backend for local and hosted export. The [command-line guide](command_line.md) gives the NJOY command, input immutability and ZIP contract. Both routes require successful file validation and the mandatory first-stochastic-sample NJOY ACE check; the check is not a full physics validation of every tape.
 
+## Execution provenance
+
+The ZIP manifest identifies the engines that actually ran in `engine_roles`:
+`endf_generation` selects the executed NJOY or NCrystal backend, while
+`ace_validation` identifies NJOY in both routes. The existing `runtime` records
+TARA and the observed NJOY executable SHA-256. A matching managed installation
+receipt additionally supplies `njoy_release` and `njoy_commit`; an external or
+hosted binary without a verified build receipt has no inferred release or
+source revision. NCrystal and endf-parserpy versions are recorded by the
+NCrystal export route only. Native runtime identity is checked before and after
+processing. Nuclear data library releases remain separate from software versions.
+The portable selected HDF5 dataset records TARA replay provenance without the
+ENDF/ACE engine identity. Historical datasets and bundles remain readable.
+
 ## NCrystal MF7 export
 
 The command-line workflow also accepts `--backend ncrystal` for solid monoatomic datasets with stored NCrystal reconstruction parameters. It uses TARA to reconstruct the published sample IDs and prepare their VDOS for NCrystal. The command continues to use native NJOY by default. The hosted pilot uses NJOY.

@@ -307,8 +307,9 @@ def _accept_ace_receipt(receipt, sample_id, path, base_endf):
 
 
 def _runtime_provenance(njoy_exec):
-    """Identify the installed TARA distribution and the NJOY binary used."""
+    """Identify TARA and the NJOY binary used by the mandatory ACE check."""
     from processing.backends.njoy_executable import resolve_njoy_executable
+    from .._shared.runtime_provenance import njoy_identity
 
     tara = distribution("tara")
     install = json.loads(tara.read_text("direct_url.json") or "{}")
@@ -317,7 +318,7 @@ def _runtime_provenance(njoy_exec):
         "tara_commit": (
             install.get("vcs_info", {}).get("commit_id") or os.environ.get("TARA_SAMPLES_TARA_COMMIT")
         ),
-        "njoy_sha256": _sha256(resolve_njoy_executable(njoy_exec)),
+        **njoy_identity(resolve_njoy_executable(njoy_exec)),
     }
     if image := os.environ.get("TARA_SAMPLES_RUNTIME_IMAGE"):
         runtime["runtime_image"] = image
@@ -395,6 +396,7 @@ def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature
         ),
         "temperature_k": temperature,
         "engine": backend,
+        "engine_roles": {"endf_generation": backend, "ace_validation": "njoy"},
         "runtime": runtime,
         "selection_seed": seed,
         "reference": {"sample_id": 0, "export_index": 0, "file": _export_filename(0),
@@ -470,6 +472,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
             with performance.measure("neutron_input_acquisition"):
                 resolved = source_stack.enter_context(neutron_input.resolve(metadata, base_endf, parent=work))
                 base_endf = resolved.path
+            with performance.measure("runtime_and_base_checksum"):
+                runtime = _runtime_provenance(njoy_exec)
             if backend == "njoy":
                 # Preserve the first stochastic ID for early ACE. The reference
                 # joins the same bounded generation/validation worker pool.
@@ -501,7 +505,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
             if _sha256(dataset) != dataset_sha256:
                 raise ValueError("The dataset changed during export.")
         with performance.measure("runtime_and_base_checksum"):
-            runtime = _runtime_provenance(njoy_exec)
+            if _runtime_provenance(njoy_exec) != runtime:
+                raise ValueError("Export and ACE runtimes changed during execution.")
         with performance.measure("ace_receipt_verification"):
             ace_hash = _accept_ace_receipt(ace_receipt, ace_id, files[ace_id][0], base_endf)
         manifest = _bundle_manifest(

@@ -168,7 +168,7 @@ def _validate_endf_temperature(path, temperature_k):
 
 
 def generate_endf(*, engine, parameters, metadata, energy_ev, density_per_ev,
-                  original_starts_at_zero, temperature_k, workdir):
+                  original_starts_at_zero, temperature_k, workdir, runtime_report=None):
     """Reconstruct one input and generate a temporary ENDF MF7 evaluation.
 
     Parameters
@@ -185,6 +185,8 @@ def generate_endf(*, engine, parameters, metadata, energy_ev, density_per_ev,
         Requested calculation temperature in kelvin; liquids retain their sampling temperature.
     workdir : pathlib.Path
         Private acceptance workspace.
+    runtime_report : callable or None
+        Optional callback for the successfully exercised validation engine identity.
 
     Returns
     -------
@@ -201,7 +203,10 @@ def generate_endf(*, engine, parameters, metadata, energy_ev, density_per_ev,
             and parameters.get("temperature_model") != "fixed_vdos"):
         raise ValueError("Missing fixed-VDOS LEAPR reconstruction parameters.")
     from processing.validators.endf_validator import EndfValidator
+    from tara_samples._shared import runtime_provenance
 
+    identity = None
+    identify = None
     spectrum = _spectrum(energy_ev, density_per_ev, original_starts_at_zero)
     target = workdir / "sample.endf"
     if engine == "njoy":
@@ -211,7 +216,11 @@ def generate_endf(*, engine, parameters, metadata, energy_ev, density_per_ev,
         module = _leapr_module(parameters, spectrum, temperature_k, workdir)
         deck = build_leapr_deck_from_module(leapr_module_text=module)
         (workdir / "sample.leapr").write_text(deck, encoding="utf-8")
-        NjoyProcessor(temp_dir=str(workdir)).execute_leapr(deck, str(target))
+        processor = NjoyProcessor(temp_dir=str(workdir))
+        if runtime_report is not None:
+            identify = lambda: runtime_provenance.njoy_identity(processor.njoy_exec)
+            identity = identify()
+        processor.execute_leapr(deck, str(target))
     elif engine == "ncrystal":
         from processing.backends.ncrystal_processor import prepare_ncrystal_vdos
         from processing.orchestrators.ncrystal_batch import NcrystalBatchOrchestrator
@@ -224,6 +233,9 @@ def generate_endf(*, engine, parameters, metadata, energy_ev, density_per_ev,
         source.write_text(_ncmat_text(parameters, grid, density), encoding="utf-8")
         # Reuse TARA's own solid and liquid export dispatch; the reconstructed
         # file is sample-specific and no original source is accessible here.
+        if runtime_report is not None:
+            identify = runtime_provenance.ncrystal_identity
+            identity = identify()
         result = NcrystalBatchOrchestrator(n_jobs=1).generate_ensemble_sab_tapes(
             ensemble=[spectrum], output_dir=str(workdir), base_ncmat_file=str(source),
             temperature=temperature_k, atom_label=atom, include_reference=False,
@@ -234,4 +246,8 @@ def generate_endf(*, engine, parameters, metadata, energy_ev, density_per_ev,
     if not EndfValidator().validate_sab_tape(str(target)):
         raise ValueError(f"{engine} generated no readable MF7/MT4 ENDF evaluation.")
     _validate_endf_temperature(target, temperature_k)
+    if runtime_report is not None:
+        if identify() != identity:
+            raise ValueError(f"{engine} validation runtime changed during execution.")
+        runtime_report(identity)
     return target
