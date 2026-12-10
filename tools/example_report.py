@@ -51,7 +51,8 @@ def _synthetic_property(name, unit, reference, step):
         counts[bisect_right(edges, value) - 1] += 1
     p = quantiles(values, n=20, method='inclusive')
     return {'name': name, 'unit': unit, 'reference': reference,
-            'mean': mean(values), 'std': pstdev(values), 'p5': p[0], 'p95': p[-1],
+            'mean': mean(values), 'median': median(values), 'std': pstdev(values),
+            'p5': p[0], 'p95': p[-1],
             'edges': edges, 'counts': {'candidates': [400, 1100, 2000, 1100, 400],
                                       'inliers': [150, 900, 1900, 900, 150],
                                       'selected': counts}}

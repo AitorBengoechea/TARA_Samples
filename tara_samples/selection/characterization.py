@@ -143,11 +143,11 @@ def summarize_features(ids, features, result, properties, reference_native):
             if int(counts.sum()) != len(population):
                 raise ValueError("Thermodynamic histogram lost population members.")
             populations[label] = counts.tolist()
-        p5, p95 = np.percentile(chosen, (5, 95), method="linear")
+        p5, median, p95 = np.percentile(chosen, (5, 50, 95), method="linear")
         columns.append({"name": name, "unit": unit, "reference": reference,
                         "mean": float(chosen.mean()), "std": float(chosen.std(ddof=0)),
-                        "p5": float(p5), "p95": float(p95), "edges": edges.tolist(),
-                        "counts": populations})
+                        "median": float(median), "p5": float(p5), "p95": float(p95),
+                        "edges": edges.tolist(), "counts": populations})
     return {"properties": columns, "candidate_count": len(ids),
             "inlier_count": int(mask.sum()), "selected_count": len(positions)}
 

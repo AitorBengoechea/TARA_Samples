@@ -11,6 +11,8 @@ on:
       - 'tara_samples/export/__init__.py'
       - 'tara_samples/export/report_template.html'
       - 'tara_samples/export/report_science.py'
+      - 'tara_samples/_shared/__init__.py'
+      - 'tara_samples/_shared/relative_statistics.py'
       - 'docs/preview/request-backend.mjs'
       - 'tests/__init__.py'
       - 'tests/samples_tests/__init__.py'
@@ -33,6 +35,8 @@ on:
       - 'tara_samples/export/__init__.py'
       - 'tara_samples/export/report_template.html'
       - 'tara_samples/export/report_science.py'
+      - 'tara_samples/_shared/__init__.py'
+      - 'tara_samples/_shared/relative_statistics.py'
       - 'docs/preview/request-backend.mjs'
       - 'tests/__init__.py'
       - 'tests/samples_tests/__init__.py'
@@ -68,6 +72,8 @@ jobs:
             /tara_samples/export/__init__.py
             /tara_samples/export/report_template.html
             /tara_samples/export/report_science.py
+            /tara_samples/_shared/__init__.py
+            /tara_samples/_shared/relative_statistics.py
             /docs/preview/request-backend.mjs
             /tests/__init__.py
             /tests/samples_tests/__init__.py

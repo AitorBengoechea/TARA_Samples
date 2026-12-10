@@ -3,6 +3,8 @@
 import math
 from html import escape
 
+from .._shared.relative_statistics import format_relative_statistics
+
 
 _NAMES = {"cv": "Heat capacity", "teff": "Effective temperature",
           "entropy": "Entropy", "zero_point_energy": "Zero-point energy"}
@@ -192,20 +194,36 @@ def _thermodynamics_section(manifest, thermo):
     if [column["name"] for column in thermo["properties"]] != policy["properties"]:
         raise ValueError("Report thermodynamic property order differs from selection.")
     figures, rows = [], []
+    near_zero = False
     for column in thermo["properties"]:
         figures.append(_histogram(column, counts))
-        ref, mean, std, p5, p95 = [_number(column[key]) for key in ("reference", "mean", "std", "p5", "p95")]
-        if std < 0 or p5 > p95:
+        ref, _, std, p5, p95 = [_number(column[key]) for key in ("reference", "mean", "std", "p5", "p95")]
+        # Older transient characterization plans lack the median; never substitute the mean.
+        median = _number(column["median"]) if "median" in column else None
+        if std < 0 or p5 > p95 or (median is not None and not p5 <= median <= p95):
             raise ValueError("Invalid report thermodynamic summary.")
-        rows.append(f'<tr><td>{_NAMES[column["name"]]}<span class="units">{escape(str(column["unit"]))}</span></td>'
-                    f'<td>{ref:.6g}</td><td>{mean:.6g}</td><td>{std:.6g}</td><td>{p5:.6g} – {p95:.6g}</td></tr>')
+        low, middle, high, sd = format_relative_statistics(ref, p5, median, p95, std)
+        interval = 'N/A' if low == high == 'N/A' else f'{low} – {high}'
+        caution = ref != 0 and abs(ref) <= std
+        near_zero = near_zero or caution
+        label = _NAMES[column["name"]] + (' †' if caution else '')
+        rows.append(f'<tr><td>{label}<span class="units">{escape(str(column["unit"]))}</span></td>'
+                    f'<td>{ref:.8g}</td><td>{middle}</td><td>{sd}</td><td>{interval}</td></tr>')
+    caution_note = ('<p class="checknote">† Reference magnitude is no greater than the population SD; percentages require care.</p>'
+                    if near_zero else '')
     legend = ''.join(f'<span><i style="background:{color}"></i>{label.capitalize()}</span>'
                      for label, color in zip(_POPULATIONS, _POPULATION_COLORS, strict=True))
     return (title + '<p>Compare the complete candidate population, statistical inliers and the selected ensemble. The reference is evaluated separately.</p>'
             '<div class="legend">' + legend + '<span><i class="ref-line"></i>Reference</span></div>'
             '<div class="property-grid">' + ''.join(figures) + '</div>'
-            '<div class="table-scroll"><table class="numerical"><thead><tr><th>Property</th><th>Reference</th><th>Selected mean</th>'
-            '<th>Std. dev.</th><th>P5–P95</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
+            '<div class="table-scroll"><table class="numerical"><thead><tr><th>Property</th><th>Reference</th><th>Median [%]</th>'
+            '<th>Std. dev. [%]</th><th>P5–P95 [%]</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
+            '<p class="checknote">Reference values and histogram axes are absolute, in the indicated units. '
+            'Selected-ensemble percentile deviations = 100 × (percentile − reference) / |reference|; '
+            'relative standard deviation = 100 × population SD / |reference|. '
+            'Positive and negative deviations indicate values above and below the reference. '
+            'Zero references yield N/A; a median absent from an older characterization is also N/A. '
+            'Near-zero references may produce very large percentages.</p>' + caution_note +
             '<p class="checknote">Harmonic fixed-VDOS model; molar quantities refer to a mole of sampled atoms. '
             'Zero-point energy is temperature independent. Histograms use common bin edges and fractions within each population. '
             'Selected standard deviations use the population convention. The selected representatives do not necessarily preserve the probability weights of candidates or inliers. '

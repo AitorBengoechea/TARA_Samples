@@ -7,8 +7,9 @@ No thermodynamic calculation or backend invocation is performed here.
 from base64 import b64encode
 from html import escape, unescape
 import json
-import math
 import re
+
+from tara_samples._shared.relative_statistics import format_relative_statistics
 
 
 def applies(metadata):
@@ -52,20 +53,12 @@ UNITS = {'J/(mol*K)': 'J/(mol·K)', 'angstrom^2': 'Å²', 'meV^-2': 'meV⁻²',
 
 
 def relative_statistics(reference, physical):
-    """Signed percentile deviations and SD/reference magnitude (presentation only)."""
+    """Adapt stored material statistics to the shared HTML percentage format."""
     if reference == 0:
         return ('N/A',) * 4
     p = dict(zip(physical['percentile_levels'], physical['percentiles']))
-    scale = abs(reference)
-    deviations = [100 * ((x - reference) / scale) for x in (p[5.], physical['median'], p[95.])]
-    sd = 100 * (physical['standard_deviation'] / scale)
-    def fmt(x, signed=False):
-        if not math.isfinite(x):
-            return 'N/A'
-        if abs(x) < .005:
-            return '0.00'
-        return format(x, '+.2f' if signed else '.2f').replace('-', '−')
-    return (*[fmt(x, True) for x in deviations], fmt(sd))
+    return format_relative_statistics(reference, p[5.], physical['median'], p[95.],
+                                      physical['standard_deviation'])
 
 
 def thermodynamic_content(ref, stats, values, columns, count):
@@ -178,27 +171,36 @@ def standalone_html(marker, name, fragment, identifier, figures):
     return marker + '\n<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + escape(name) + '''</title>
 <style>
 body{font:16px/1.5 system-ui,sans-serif;color:#202b36;background:#fff;margin:0 auto;padding:24px;max-width:980px}h1,h2,h3{line-height:1.25}h2{border-bottom:1px solid #d5dbe0;padding-bottom:8px;margin-top:32px}h3{margin-top:24px}table{width:100%;border-collapse:collapse;font-size:.88rem;margin:14px 0;table-layout:auto}th,td{text-align:left;padding:8px;border:1px solid #d5dbe0;overflow-wrap:anywhere}th{background:#edf1f4}td:not(:first-child){font-variant-numeric:tabular-nums}details{border:1px solid #d5dbe0;border-radius:6px;padding:10px 12px;margin:10px 0}summary{cursor:pointer;font-weight:600}figure{margin:16px 0}img{max-width:100%;height:auto}figcaption{font-size:.85rem;color:#526171}button{font:inherit;padding:8px 14px;background:white;border:1px solid #718192;border-radius:5px;cursor:pointer;margin:4px}button[aria-pressed=true]{background:#263e55;color:white}button:focus-visible{outline:2px solid #3979a9;outline-offset:2px}[hidden]{display:none!important}.enhanced .temperature-panel{padding:0;border:0}.enhanced .temperature-panel>summary{display:none}a{color:#174f83}@media(max-width:600px){body{padding:12px}th,td{padding:4px;font-size:.7rem}button{padding:6px 9px}}
+.temperature-controls{display:flex;flex-flow:row nowrap;gap:8px;overflow-x:auto;padding:4px 2px 6px;margin:8px 0}.temperature-controls button{flex:0 0 auto;white-space:nowrap;margin:0}
 </style></head><body>''' + fragment + '''
 <script>
 'use strict';
 const container = document.getElementById('temperature-tables');
 if (container) {
   const panels = Array.from(container.querySelectorAll('details.temperature-panel'));
-  const controls = document.createElement('div');
-  controls.setAttribute('role','group'); controls.setAttribute('aria-label','Calculation temperature');
-  const active = document.createElement('div'); active.id = 'active-temperature-table';
-  active.setAttribute('aria-live', 'polite');
-  const buttons = panels.map((panel, i) => {
-    const button = document.createElement('button'); button.type = 'button';
-    button.textContent = panel.querySelector('summary').textContent;
-    button.setAttribute('aria-controls', active.id);
-    button.addEventListener('click', () => select(i)); controls.append(button); return button;
-  });
-  function select(index) {
-    const content = Array.from(panels[index].children).filter(el => el.tagName !== 'SUMMARY');
-    active.replaceChildren(...content.map(el => el.cloneNode(true)));
-    buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(i === index)));
+  if (panels.length) {
+    const controls = document.createElement('div'); controls.className = 'temperature-controls';
+    controls.setAttribute('role','group'); controls.setAttribute('aria-label','Calculation temperature');
+    const active = document.createElement('div'); active.id = 'active-temperature-table';
+    active.setAttribute('aria-live', 'polite');
+    const table = panels[0].querySelector('table').cloneNode(true);
+    const note = document.createElement('p'); note.hidden = true;
+    active.append(table, note);
+    const buttons = panels.map((panel, i) => {
+      const button = document.createElement('button'); button.type = 'button';
+      button.textContent = panel.querySelector('summary').textContent;
+      button.setAttribute('aria-controls', active.id);
+      button.addEventListener('click', () => select(i)); controls.append(button); return button;
+    });
+    function select(index) {
+      // Preserve the table and column headers; change only its data and caution.
+      const panel = panels[index];
+      table.tBodies[0].replaceWith(panel.querySelector('tbody').cloneNode(true));
+      note.textContent = panel.querySelector('p')?.textContent || '';
+      note.hidden = !note.textContent;
+      buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(i === index)));
+    }
+    container.replaceChildren(controls, active); select(0);
   }
-  if (panels.length) { container.replaceChildren(controls, active); select(0); }
 }
 </script></body></html>\n'''
