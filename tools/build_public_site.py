@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 LOGOS = ("logo_mod.png", "logo_2.jpg", "aprende_logo.png")
 
 
-def build_site(destination):
+def build_site(destination, *, root=ROOT):
     """Publish the preview, request adapter and original logos."""
-    html = (ROOT / "docs/public-interface-preview.html").read_text(encoding="utf-8")
+    html = (root / "docs/public-interface-preview.html").read_text(encoding="utf-8")
     for name in LOGOS:
         if f"../logo/{name}" not in html:
             raise ValueError(f"Missing preview logo reference: {name}")
@@ -20,8 +20,8 @@ def build_site(destination):
     destination.mkdir(parents=True, exist_ok=False)
     (destination / "logo").mkdir()
     for name in LOGOS:
-        shutil.copyfile(ROOT / "logo" / name, destination / "logo" / name)
-    shutil.copyfile(ROOT / "docs/request-backend.mjs", destination / "request-backend.mjs")
+        shutil.copyfile(root / "logo" / name, destination / "logo" / name)
+    shutil.copyfile(root / "docs/request-backend.mjs", destination / "request-backend.mjs")
     (destination / "index.html").write_text(html, encoding="utf-8")
 
 

@@ -1,4 +1,4 @@
-name: Publish public interface
+name: Check public interface
 
 on:
   push:
@@ -67,27 +67,3 @@ jobs:
         run: python3 -m tests.samples_tests.run_js_tests --cache "$RUNNER_TEMP/tara-test-runtime"
       - name: Assemble public interface
         run: python3 tools/build_public_site.py "$RUNNER_TEMP/public-site"
-      - name: Upload Pages artifact
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: ${{ runner.temp }}/public-site
-  deploy:
-    name: Publish interface preview
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    concurrency:
-      group: github-pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4

@@ -371,7 +371,7 @@ These recorded checks do not establish agreement with experimental thermodynamic
 
 These are historical generation identifiers. Actual export processing provenance is recorded in each generated archive.
 
-See the [material catalogue](../materials.md) for common conventions and the [export guide](../project.md#command-line-export) for utilization.
+See the [material catalogue](../materials.md) for common conventions and the [export guide](../tara_samples/command_line.md) for utilization.
 '''
     return page, figures
 

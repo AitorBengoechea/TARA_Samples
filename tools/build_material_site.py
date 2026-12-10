@@ -37,7 +37,8 @@ def build(root, destination, revision):
                                 f'href="{REPOSITORY}/raw/{revision}/materials/{encoded}.h5"')
             html = html.replace('href="../../README.md#', f'href="{REPOSITORY}/blob/{revision}/README.md#')
             html = html.replace('href="../generator.md"', f'href="{REPOSITORY}/blob/{revision}/docs/generator.md"')
-            html = html.replace('href="../project.md#', f'href="{REPOSITORY}/blob/{revision}/docs/project.md#')
+            html = html.replace('href="../tara_samples/command_line.md"',
+                                f'href="{REPOSITORY}/blob/{revision}/docs/tara_samples/command_line.md"')
             pages[identifier] = html
             link = f'materials/{encoded}.html'
         else:

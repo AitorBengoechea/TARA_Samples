@@ -1,0 +1,120 @@
+# Graphical interface and public preview
+
+[← Utilization](../utilization.md)
+
+Obtain the published graphite development dataset at `materials/graphite.h5`
+and a compatible C-12 base neutron ENDF file. Neither input is downloaded by
+setup. The base file remains an explicit launch argument:
+
+```bash
+python -m tara_samples.local.launch --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+```
+
+The launcher automatically uses the managed Python interpreter and built NJOY
+when available. No activation is needed. If you prefer your own compatible
+TARA installation, activate it and use `--active-env` (and `--njoy /path/to/njoy`
+if needed). Without a managed installation, the launcher uses the current
+Python environment. These two alternatives require Python 3.13 or newer. The automated installation is not yet qualified on native
+Windows or macOS; existing compatible environments can still use the launcher.
+
+After selecting the scientific runtime, the launcher checks its Python version
+(3.13 or newer),
+NumPy, PyTables, the installed TARA distribution and the specific APIs required
+by the NJOY export, the NJOY executable, the readable graphite HDF5 file and the
+base neutron ENDF file before opening the browser. To check the environment
+without starting the server or a calculation:
+
+```bash
+python -m tara_samples.local.launch --check --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+```
+
+Missing prerequisites produce actionable errors and a nonzero exit code. Prepare
+or update TARA from official `main` before launching. The check does not install dependencies,
+run NJOY, qualify the dataset, or establish native numerical compatibility.
+
+The launcher binds to `127.0.0.1` on a free port, prints its URL and attempts
+to open Chrome, Edge or Chromium in a dedicated application window with a
+disposable profile (Windows Chrome or Edge under WSL). If no dedicated
+window is available, the launcher attempts to open the default browser.
+If browser opening is unavailable, the server remains running; paste its
+printed URL into a browser. Use `--no-browser` on a headless machine,
+`--port 8000` for a fixed port, or `--njoy /path/to/njoy` for a custom NJOY
+executable. Top-level links to the local interface are accepted, but
+cross-origin API access is rejected and requests require the local session token.
+It accepts one active calculation at a time; it does not dispatch GitHub
+workflows. The browser receives actual stage updates and percentages of
+completed ENDF files. With multiple workers the ACE check can run during
+generation; the validation stage verifies all results before publishing. A failed
+request does not expose a downloadable archive. Only the latest request is
+available through that launcher's API. Completed validated ZIPs remain under
+`output/local-requests/<request-id>/endf-samples.zip`; the browser can also save
+a copy. Generated intermediate files are cleaned up. The browser loads the
+ZIP as a blob for download. The saved ZIP is also directly accessible on disk.
+The interface displays elapsed time measured by the browser and the progress
+reported by the execution backend; no completion-time estimate is calculated.
+After successful publication, **Download evaluation ZIP** saves the validated
+archive, and **Open scientific report** opens its existing `report.html` in a
+new browser tab without extracting the ZIP. The browser view provides a download
+link to the archived manifest while the local interface remains open. Allow
+pop-ups if needed, or extract the ZIP and open `report.html` directly.
+The interface is a prototype under development. Click **Close application**
+when idle to stop the local server and close its dedicated application window.
+Report tabs in its disposable browser session may close with that window.
+Normal browser tabs opened as a fallback or manually must be closed manually.
+Other browser sessions are not affected. The button does not cancel active
+calculations. Press Ctrl+C in the terminal if needed; active work is allowed
+to finish.
+No external network access or GitHub authentication is needed for execution
+once the required local inputs and dependencies are installed. The public
+Pages website remains in simulation mode.
+
+## Public interface preview
+
+The [public preview](https://aitorbengoechea.github.io/TARA_Samples/) simulates requests; it does not dispatch workflows, authenticate users, or generate ENDF files. The local launcher runs real calculations. The preview can be built independently for development:
+
+```bash
+mkdir -p output
+python tools/build_public_site.py output/public-interface
+python -m http.server 8000 --bind 127.0.0.1 --directory output/public-interface
+```
+
+Open <http://localhost:8000/>. Choose a new output directory for each build. The complete production Pages site also includes the material catalogue and pages; see [publication](../validation.md#documentation-and-publication).
+
+## Request adapter contract
+
+The browser uses `docs/request-backend.mjs` as an asynchronous adapter. The
+public Pages implementation is simulated and does not submit real requests.
+The local launcher uses the same adapter contract for real execution on the
+user’s computer. No GitHub credentials are required.
+
+| Method | Result |
+| --- | --- |
+| `submit({material, temperature_k, count})` | `{id}` identifying the request |
+| `getStatus(id)` | Request identity, input snapshot, `mode`, `state`, `stage`, `progress_percent`, `phase`, `error`, `download_available` |
+| `getDownload(id)` | Authorized download URL when available; otherwise `null` |
+| `getReport(id)` | Authorized report HTML and manifest blob from the validated ZIP; otherwise `null` |
+
+States are `queued`, `running`, `succeeded` and `failed`. Stage identifiers,
+in order, are `validate_request`, `filter_dataset`, `generate_endf`,
+`validate_endf` and `publish_results`; `stage` is null when no stage is active.
+Progress is a percentage of completed work for generation or per-file
+validation, or null when unavailable. The `ace` phase is distinct from
+per-file validation: 100% file validation does not indicate ACE success.
+`mode` is `simulation` or `execution`. The simulation never advertises a
+scientific download; its success means only that the demonstration finished.
+Real adapters must validate inputs server-side, protect request status and
+download access, and publish only after all required validation succeeds.
+The public Pages frontend simulates graphite requests of 1–10 samples. The
+local launcher checks sample availability through the shared selector.
+
+For development only, run the adapter tests from the managed Python environment:
+
+```bash
+.tara-local/venv/bin/python -m tests.samples_tests.run_js_tests
+```
+
+The runner downloads the pinned official Node.js Linux binary on first use,
+checks its SHA-256 and caches the archive under `.tara-local/test-runtime/`.
+Subsequent runs reuse the verified archive without internet access. This does
+not install Node.js globally or change the scientific Python environment.
+Ordinary dataset generation and utilization do not require Node.js.

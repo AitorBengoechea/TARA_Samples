@@ -56,7 +56,7 @@ The material pages identify the reference evaluation, effective perturbation ass
 
 ## Use and further information
 
-- [Local graphical application](../README.md#quick-start--local-graphical-application) and [command-line export](project.md#command-line-export).
-- [ENDF processing and verification](mf7-export.md) and [statistical sample selection](statistical-selection.md).
+- [Local graphical application](../README.md#quick-start--local-graphical-application) and [command-line export](tara_samples/command_line.md).
+- [ENDF processing and verification](tara_samples/endf_export.md) and [statistical sample selection](tara_samples/selection.md).
 - [Expert dataset generation](generator.md) and the [material configuration template](../source_materials/material.toml), for the sampling methods and scientifically justified material-specific settings.
 - [Machine-readable catalogue](../materials/manifest.json).

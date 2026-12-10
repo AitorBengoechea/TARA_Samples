@@ -6,7 +6,7 @@
 
 TARA_Samples provides stochastic thermal scattering law evaluations in ENDF-6 format (MF 7 / MT 4) at a requested temperature. It reconstructs previously generated stochastic vibrational spectra from compact HDF5 datasets using [TARA](https://github.com/AitorBengoechea/TARA), processes them with NJOY, validates the results and packages them in a downloadable ZIP.
 
-Expert dataset generation has a separate [generator guide](docs/generator.md).
+The integrated repository contains two packages: [`tara_samples`](docs/utilization.md) for utilization and [`dataset_generation`](docs/generator.md) for expert dataset generation. Both use the external TARA scientific engine.
 
 > **Prototype under development.** The local application and command-line exporter use statistical selection at the requested temperature. The graphite dataset is for development. Full-ensemble statistical selection is pending qualification.
 
@@ -16,7 +16,7 @@ Expert dataset generation has a separate [generator guide](docs/generator.md).
 
 ### 1. Prepare the inputs and runtime
 
-The automated installation currently supports Linux and Windows Subsystem for Linux (WSL). Use Python 3.11 or newer to set up and launch the graphical application. Install Python 3.13 or newer with `venv` support for the isolated scientific runtime; it does not need to be your default Python. Git, CMake and the required compiler tools are also needed for installation. See the [installation prerequisites](docs/project.md#local-installation).
+The automated installation currently supports Linux and Windows Subsystem for Linux (WSL). Use Python 3.11 or newer to set up and launch the graphical application. Install Python 3.13 or newer with `venv` support for the isolated scientific runtime; it does not need to be your default Python. Git, CMake and the required compiler tools are also needed for installation. See the [installation prerequisites](docs/tara_samples/installation.md).
 
 Clone the repository and enter its root directory:
 
@@ -47,15 +47,20 @@ The launcher automatically opens a dedicated application window using a supporte
 
 The local interface supports graphite and uses the same sample availability checks as the export CLI. It displays actual stage progress and elapsed time. After successful publication, click **Download evaluation ZIP** to save the validated archive or **Open scientific report** to view its report directly in a new browser tab. Click **Close application** when idle to stop the server and close the dedicated window; ordinary fallback tabs must be closed manually.
 
-Each successful ENDF export includes the unperturbed reference (`samples/sample_0.endf`) and the requested N stochastic samples (`samples/sample_1.endf` through `samples/sample_N.endf`). Extract the ZIP and open `report.html` for the offline scientific evaluation report. The root `manifest.json` maps these sequential paths to their original dataset sample IDs and records reproducibility information.
+Each successful ENDF export includes the unperturbed reference (`samples/sample_0.endf`) and the requested N stochastic samples (`samples/sample_1.endf` through `samples/sample_N.endf`). Extract the ZIP and open `report.html` for the offline scientific evaluation report. The root `manifest.json` maps these sequential paths to their original dataset sample IDs and records reproducibility information. The archive also contains a portable selected `ensemble.h5` and `export_ensemble` for subsequent VDOS, thermodynamic and backend-input export without the full source dataset; see [portable ensemble utilization](docs/tara_samples/command_line.md#portable-selected-ensemble).
 
 No GitHub authentication is needed for local execution. The public GitHub Pages interface is a simulation, not a remote computation service.
 
-[Full project documentation](docs/project.md) — command-line export, computational workflow, performance and maintenance.
+## Documentation
+
+- [Utilization](docs/utilization.md) — installation, interface, CLI, selection and ENDF processing.
+- [Expert generation](docs/generator.md) — inputs, sampling, characterization and production.
+- [Architecture](docs/architecture.md) — package responsibilities and shared scientific contracts.
+- [Validation](docs/validation.md) — regression, native qualification and publication.
 
 ## Material datasets
 
-[Browse the material catalogue and sampling notes](docs/materials.md).
+[Browse the material catalogue and sampling notes](docs/materials.md) or open the [interactive material catalogue](https://aitorbengoechea.github.io/TARA_Samples/catalogue.html).
 
 ## Acknowledgments and funding
 

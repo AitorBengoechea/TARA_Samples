@@ -261,3 +261,31 @@ class MaterialDocumentationTests(unittest.TestCase):
         build(self.root, dest, 'a'*64)
         self.assertIn('/docs/materials/testium.md', (dest/'index.html').read_text())
         self.assertFalse((dest/'materials/testium.html').exists())
+
+    def test_combined_site_preserves_preview_and_material_urls(self):
+        from tools.build_publication_site import build
+        doc.generate(self.root)
+        (self.root/'logo').mkdir()
+        for name in ('logo_mod.png', 'logo_2.jpg', 'aprende_logo.png'):
+            (self.root/'logo'/name).write_bytes(name.encode())
+        preview = '<html>' + ''.join(f'<img src="../logo/{name}">' for name in
+                                     ('logo_mod.png', 'logo_2.jpg', 'aprende_logo.png')) + '</html>'
+        (self.root/'docs/public-interface-preview.html').write_text(preview)
+        (self.root/'docs/request-backend.mjs').write_text('export const simulated = true;')
+        (self.root/'docs/materials/private.html').write_text('not published')
+        before = self.path.read_bytes(), self.manifest.read_bytes()
+        destination = self.root/'combined-site'
+        revision = 'a' * 64
+        build(self.root, destination, revision)
+        self.assertEqual({p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()},
+                         {'index.html', 'catalogue.html', 'request-backend.mjs', 'materials/testium.html',
+                          'logo/logo_mod.png', 'logo/logo_2.jpg', 'logo/aprende_logo.png'})
+        self.assertEqual((destination/'index.html').read_text(), preview.replace('../logo/', './logo/'))
+        self.assertIn('materials/testium.html', (destination/'catalogue.html').read_text())
+        self.assertIn(f'/raw/{revision}/materials/testium.h5', (destination/'materials/testium.html').read_text())
+        self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+        with self.assertRaisesRegex(ValueError, 'new directory'):
+            build(self.root, destination, revision)
+        with self.assertRaisesRegex(ValueError, 'exact nonzero'):
+            build(self.root, self.root/'bad-site', 'main')
+        self.assertFalse((self.root/'bad-site').exists())

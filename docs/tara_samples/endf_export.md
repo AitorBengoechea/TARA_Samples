@@ -1,0 +1,30 @@
+# Thermal scattering law and ENDF export
+
+[← Utilization](../utilization.md)
+
+NJOY is the default backend for local and hosted export. The [command-line guide](command_line.md) gives the NJOY command, input immutability and ZIP contract. Both routes require successful file validation and the mandatory first-stochastic-sample NJOY ACE check; the check is not a full physics validation of every tape.
+
+## NCrystal MF7 export
+
+The command-line workflow also accepts `--backend ncrystal` for solid monoatomic datasets with stored NCrystal reconstruction parameters. It uses TARA to reconstruct the published sample IDs and prepare their VDOS for NCrystal. The command continues to use native NJOY by default. The hosted pilot uses NJOY.
+
+## Export graphite
+
+```bash
+mkdir -p output
+.tara-local/venv/bin/python -m tara_samples.export.generate_sample_endf graphite 293.6 10 output/graphite-ncrystal.zip \
+  --backend ncrystal --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff \
+  --njoy "$PWD/.tara-local/njoy-build/njoy"
+```
+
+By default NCrystal writes the ENDF files with its native writer. The archive contains eleven ENDF files under `samples/`: the native reference `sample_0.endf` and ten stochastic files `sample_1.endf` through `sample_10.endf`. At the archive root, `report.html` provides the offline evaluation report and `manifest.json` maps export indices to original dataset sample IDs. As in the NJOY route, one stochastic file must pass TARA’s NJOY ACE conversion before the ZIP is published.
+
+## Experimental one-pass writer
+
+The optional one-pass writer requires **NCrystal 4.4.6** and **endf-parserpy 0.19.0**. Use a separate qualified environment and a new ZIP filename; add `--sample-writer one_pass` to the NCrystal command. This writer is qualified for the graphite development fixture. The default elastic mode is `mixed`. Use `--elastic-mode` to request `greater` or `scaled`.
+
+The first stochastic sample goes through both writers using the same prepared NCMAT path and converter options. The files must match byte for byte before the remaining samples are written. A separate process installs the private writer hook. NCrystal still calculates the evaluation for each sample. The experimental writer reuses the already formatted MF7 records and replaces the MF1 directory span with the corrected records.
+
+The manifest records the requested and encoded temperatures, selected IDs, reference and sample roles, runtime versions, elastic mode, NCMAT and ENDF digests, and the two control digests. A runtime mismatch, failed comparison, invalid tape, or failed ACE conversion stops the job before the ZIP becomes available. The comparison and extra process startup add overhead, especially for small requests.
+
+See [native qualification](validation.md#ncrystal-writer-comparison).
