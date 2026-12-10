@@ -347,14 +347,24 @@ class PublicationValidationTests(unittest.TestCase):
         outputs = documentation.generate(root)
         self.assertEqual(documentation.generate(root, check=True), outputs)
         updated = page.read_text()
-        self.assertIn("Stored harmonic characterization", updated)
-        self.assertIn("Population: all 4 accepted stochastic spectra", updated)
-        self.assertIn("Population SD", updated)
-        self.assertIn(hashlib.sha256(before[0]).hexdigest(), updated)
+        self.assertIn("Harmonic characterization", updated)
+        self.assertIn("All 4 accepted stochastic spectra", updated)
+        self.assertIn("SD [%]", updated)
         self.assertNotIn("does not contain physical reference or ensemble thermodynamic summaries", updated)
+        self.assertNotIn("No stored physical thermodynamic summaries are available", updated)
+        self.assertTrue((root / "docs/materials/graphite.html").is_file())
         figures = root / "docs/materials/figures/graphite"
-        for name in ("cv_temperature.svg", "msd_temperature.svg", "cv_distribution.svg", "msd_distribution.svg"):
+        for name in ("cv_distribution.svg", "msd_distribution.svg"):
             ElementTree.parse(figures / name)
+        for name in ("cv_temperature.svg", "msd_temperature.svg"):
+            self.assertFalse((figures / name).exists())
+            (figures / name).write_text(documentation.MARKER + "\nobsolete figure")
+        with self.assertRaisesRegex(ValueError, "documentation is stale"):
+            documentation.generate(root, check=True)
+        documentation.generate(root)
+        self.assertFalse((figures / "cv_temperature.svg").exists())
+        self.assertFalse((figures / "msd_temperature.svg").exists())
+        documentation.generate(root, check=True)
         catalogue = render_readme(CATALOGUE_TEMPLATE, json.loads(before[1])["materials"])
         self.assertIn("[Graphite](materials/graphite.md)", catalogue)
         self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)

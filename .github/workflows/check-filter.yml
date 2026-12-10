@@ -58,6 +58,7 @@ jobs:
           python tools/update_materials_readme.py
           python tools/update_material_documentation.py --check
           python tools/update_materials_readme.py --check
+          python -m tools.build_material_site --output "$RUNNER_TEMP/material-site" --revision "$(git rev-parse HEAD)"
           git diff --check
           git diff --exit-code -- materials/ source_materials/
           protected_changes="$(git status --porcelain --untracked-files=all -- materials/ source_materials/)"
