@@ -1,8 +1,8 @@
 """Acquire exact scientific input bytes without owning scientific processing.
 
-Use only trusted source declarations. A remote source is a public HTTPS file,
-not an archive, a private service or an arbitrary request supplied by a user of
-an online service. No network access occurs during declaration validation.
+Use only trusted source declarations. A remote source is a public HTTPS file
+or an exact member of a verified public archive, not a private service or an
+arbitrary request supplied by an online user. Declaration validation is offline.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -10,6 +10,8 @@ import hashlib
 from pathlib import Path
 import re
 import stat
+import tarfile
+import zipfile
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
@@ -20,6 +22,8 @@ _SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 _CHUNK = 1024 * 1024
 DEFAULT_MAX_BYTES = 1024 ** 3
 DEFAULT_TIMEOUT = 30
+ARCHIVE_FIELDS = frozenset({"archive_member", "archive_sha256"})
+REGISTRY_FIELDS = frozenset({"registry_library", "registry_version"})
 
 
 def _string(value, field):
@@ -51,6 +55,51 @@ def _filename(value):
     return value
 
 
+def _archive_member(value):
+    """Use an exact safe POSIX member name, never an extraction path."""
+    value = _string(value, "archive member")
+    # Some tar producers include a literal ./ prefix. Preserve it for lookup.
+    relative = value[2:] if value.startswith("./") else value
+    if (any(char in relative for char in "\\:")
+            or any(part in ("", ".", "..") for part in relative.split("/"))):
+        raise ValueError("Archive member must be a safe relative POSIX file name.")
+    return value
+
+
+def _archive_identity(member, digest):
+    if (member is None) != (digest is None):
+        raise ValueError("Specify archive_member and archive_sha256 together.")
+    if member is not None:
+        _archive_member(member)
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            raise ValueError("Archive SHA-256 must contain exactly 64 hexadecimal digits.")
+
+
+def registry_identity(source):
+    """Optional explicit release identity, independent of acquisition mode."""
+    if source.registry_library is None:
+        return {}
+    return {key: getattr(source, key) for key in REGISTRY_FIELDS}
+
+
+def _validate_registry_identity(library, version):
+    if (library is None) != (version is None):
+        raise ValueError("Specify both registry library and version.")
+    if library is not None:
+        _string(library, "registry library")
+        _string(version, "registry version")
+
+
+def remote_location(source):
+    """Public acquisition locator shared by declared and acquired sources."""
+    if source.url is None:
+        return {}
+    result = {"url": source.url}
+    if source.archive_member is not None:
+        result.update(archive_member=source.archive_member, archive_sha256=source.archive_sha256)
+    return result
+
+
 @dataclass(frozen=True)
 class SourceSpec:
     """Validated input declaration; local paths are never public provenance."""
@@ -59,17 +108,31 @@ class SourceSpec:
     sha256: str | None = None
     url: str | None = None
     path: Path | None = None
+    archive_member: str | None = None
+    archive_sha256: str | None = None
+    registry_library: str | None = None
+    registry_version: str | None = None
 
     def __post_init__(self):
         _string(self.library, "library")
         _filename(self.filename)
-        if (self.url is None) == (self.path is None):
-            raise ValueError("Specify exactly one source url or path.")
+        _validate_registry_identity(self.registry_library, self.registry_version)
+        if self.url is None and self.path is None:
+            raise ValueError("Specify a source url or path.")
+        if self.url is not None and self.path is not None and self.registry_library is None:
+            raise ValueError("Specify exactly one source url or path unless using a registered local copy.")
+        if self.registry_library is not None and self.sha256 is None:
+            raise ValueError("Registered sources require an expected SHA-256.")
+        _archive_identity(self.archive_member, self.archive_sha256)
+        if self.archive_member is not None:
+            if self.url is None:
+                raise ValueError("Archive acquisition requires a remote URL; use the extracted local file offline.")
+            object.__setattr__(self, "archive_sha256", self.archive_sha256.lower())
         if self.url is not None:
             _public_url(self.url)
             if self.sha256 is None:
                 raise ValueError("Remote sources require an expected SHA-256.")
-        elif not isinstance(self.path, Path) or not self.path.is_absolute():
+        if self.path is not None and (not isinstance(self.path, Path) or not self.path.is_absolute()):
             raise ValueError("Source path must be an absolute Path after configuration resolution.")
         if self.sha256 is not None:
             if not isinstance(self.sha256, str) or not _SHA256.fullmatch(self.sha256):
@@ -79,20 +142,24 @@ class SourceSpec:
 
 def parse_source(table, *, base_dir):
     """Resolve a TOML source table, without opening the file or URL."""
-    if not isinstance(table, dict) or set(table) - {"library", "filename", "sha256", "url", "path"}:
+    if not isinstance(table, dict) or set(table) - ({"library", "filename", "sha256", "url", "path"} | ARCHIVE_FIELDS):
         raise ValueError("Unknown source declaration key or invalid source table.")
     if ("url" in table) == ("path" in table):
         raise ValueError("Specify exactly one source url or path.")
+    member, archive_digest = table.get("archive_member"), table.get("archive_sha256")
+    _archive_identity(member, archive_digest)
     url, path = None, None
     if "url" in table:
         url = _public_url(table["url"])
-        default_name = unquote(urlsplit(url).path.rsplit("/", 1)[-1])
+        default_name = (member.rsplit("/", 1)[-1] if member is not None else
+                        unquote(urlsplit(url).path.rsplit("/", 1)[-1]))
     else:
         local = Path(_string(table["path"], "path")).expanduser()
         path = (Path(base_dir).absolute() / local).absolute()
         default_name = path.name
     return SourceSpec(library=table.get("library"), filename=table.get("filename", default_name),
-                      sha256=table.get("sha256"), url=url, path=path)
+                      sha256=table.get("sha256"), url=url, path=path,
+                      archive_member=member, archive_sha256=archive_digest)
 
 
 class _HTTPSRedirect(HTTPRedirectHandler):
@@ -137,6 +204,75 @@ def _local_snapshot(path, target, max_bytes):
     return digest
 
 
+def _download(url, target, timeout, max_bytes):
+    with _open_remote(url, timeout) as response:
+        _public_url(response.geturl())
+        return _copy_stream(response, target, max_bytes)
+
+
+def _extract_zip(archive, member, target, max_bytes):
+    with zipfile.ZipFile(archive) as source:
+        matches = [item for item in source.infolist() if item.filename == member]
+        if len(matches) != 1:
+            raise ValueError("Archive member must occur exactly once.")
+        item, = matches
+        # ZIP Unix modes can encode symlinks or special files; some producers
+        # omit a file type entirely. Also reject the DOS directory attribute.
+        kind = stat.S_IFMT(item.external_attr >> 16)
+        if (item.orig_filename != member or item.is_dir() or item.external_attr & 0x10
+                or kind not in (0, stat.S_IFREG)):
+            raise ValueError("Archive member must be a regular file.")
+        if item.file_size > max_bytes:
+            raise ValueError("Archive member exceeds configured acquisition byte limit.")
+        with source.open(item) as stream:
+            return _copy_stream(stream, target, max_bytes)
+
+
+def _extract_tar(archive, member, target, max_bytes):
+    # Stream across the tar once, including after the matching member, to
+    # reject duplicate names. Limit the declared expanded payload traversed
+    # as well as the bytes actually copied. No archive paths are written.
+    found = None
+    traversed = 0
+    with tarfile.open(archive, mode="r|*") as source:
+        for item in source:
+            if item.size < 0:
+                raise ValueError("Invalid negative TAR member size.")
+            traversed += item.size
+            if traversed > 8 * max_bytes:
+                raise ValueError("TAR expanded payload exceeds acquisition scan limit.")
+            if item.name != member:
+                continue
+            if found is not None:
+                raise ValueError("Archive member must occur exactly once.")
+            if item.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or item.issparse():
+                raise ValueError("Archive member must be a regular file.")
+            if item.size > max_bytes:
+                raise ValueError("Archive member exceeds configured acquisition byte limit.")
+            with source.extractfile(item) as stream:
+                found = _copy_stream(stream, target, max_bytes)
+    if found is None:
+        raise ValueError("Archive member must occur exactly once.")
+    return found
+
+
+def _acquire_archive(spec, target, timeout, max_bytes):
+    # Keep the distribution archive separate from the caller-visible snapshot.
+    # Only the selected, independently verified member survives acquisition.
+    with TemporaryDirectory(prefix="archive-", dir=target.parent) as directory:
+        archive = Path(directory) / "download"
+        actual = _download(spec.url, archive, timeout, max_bytes)
+        if actual != spec.archive_sha256:
+            raise ValueError("Archive SHA-256 mismatch.")
+        try:
+            if zipfile.is_zipfile(archive):
+                return _extract_zip(archive, spec.archive_member, target, max_bytes)
+            return _extract_tar(archive, spec.archive_member, target, max_bytes)
+        except (tarfile.TarError, zipfile.BadZipFile, EOFError, NotImplementedError,
+                RuntimeError) as error:
+            raise ValueError("Cannot read the declared ZIP or TAR archive member.") from error
+
+
 @dataclass(frozen=True)
 class AcquiredSource:
     path: Path
@@ -144,13 +280,18 @@ class AcquiredSource:
     library: str
     sha256: str
     url: str | None
+    archive_member: str | None = None
+    archive_sha256: str | None = None
+    registry_library: str | None = None
+    registry_version: str | None = None
+    acquired_locally: bool = False
 
     def provenance(self):
         """Return the observed identity, never the temporary or local path."""
         result = {"filename": self.filename, "nuclear_data_library": self.library,
-                  "sha256": self.sha256, "acquisition": "remote" if self.url else "local"}
-        if self.url is not None:
-            result["url"] = self.url
+                  "sha256": self.sha256, "acquisition": "local" if self.acquired_locally or self.url is None else "remote"}
+        result.update(remote_location(self))
+        result.update(registry_identity(self))
         return result
 
 
@@ -178,15 +319,18 @@ def acquire_sources(sources, *, parent=None, timeout=DEFAULT_TIMEOUT, max_bytes=
             role_dir = Path(directory) / role
             role_dir.mkdir()
             target = role_dir / spec.filename
-            if spec.url is not None:
-                with _open_remote(spec.url, timeout) as response:
-                    _public_url(response.geturl())
-                    digest = _copy_stream(response, target, max_bytes)
-            else:
+            if spec.path is not None:
                 digest = _local_snapshot(spec.path, target, max_bytes)
+            else:
+                if spec.archive_member is not None:
+                    digest = _acquire_archive(spec, target, timeout, max_bytes)
+                else:
+                    digest = _download(spec.url, target, timeout, max_bytes)
             if spec.sha256 is not None and digest != spec.sha256:
                 raise ValueError(f"SHA-256 mismatch for {role} ({spec.filename}).")
-            staged[role] = AcquiredSource(target, spec.filename, spec.library, digest, spec.url)
+            staged[role] = AcquiredSource(target, spec.filename, spec.library, digest, spec.url,
+                                          spec.archive_member, spec.archive_sha256,
+                                          spec.registry_library, spec.registry_version, spec.path is not None)
         yield staged
 
 
@@ -218,14 +362,31 @@ def validate_external_sources(metadata):
             raise ValueError("Invalid external source record.")
         required = {"filename", "nuclear_data_library", "sha256", "acquisition"}
         mode = record.get("acquisition")
-        if mode not in ("remote", "local") or set(record) != required | ({"url"} if mode == "remote" else set()):
+        archive_fields = set(record) & ARCHIVE_FIELDS
+        registry_fields = set(record) & REGISTRY_FIELDS
+        locator = {"url"} if "url" in record else set()
+        if (mode not in ("remote", "local") or archive_fields not in (set(), ARCHIVE_FIELDS)
+                or registry_fields not in (set(), REGISTRY_FIELDS)
+                or ((mode == "remote" or registry_fields) and not locator)
+                or (mode == "local" and locator and not registry_fields)
+                or (archive_fields and not locator)
+                or set(record) != required | registry_fields | locator | archive_fields):
             raise ValueError("Invalid external source record fields.")
+        if registry_fields:
+            _validate_registry_identity(record["registry_library"], record["registry_version"])
+            if record["registry_library"] is None:
+                raise ValueError("Invalid registered release identity.")
+        if archive_fields:
+            _archive_identity(record["archive_member"], record["archive_sha256"])
+            if (not isinstance(record["archive_sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", record["archive_sha256"])):
+                raise ValueError("Invalid external archive SHA-256.")
         _filename(record["filename"])
         _string(record["nuclear_data_library"], "library")
         digest = record["sha256"]
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("Invalid external source SHA-256.")
-        if mode == "remote":
+        if locator:
             _public_url(record["url"])
         if role != "neutron_endf":
             old = legacy["." + role]

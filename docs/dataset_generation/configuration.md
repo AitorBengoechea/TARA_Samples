@@ -13,8 +13,58 @@ Native generation requires the qualified scientific runtime described in
 Copy the [configuration template](../../source_materials/material.toml) to
 `source_materials/<material_id>.toml`. The identifier comes from the filename
 stem. The root `material.toml` is reserved for documentation. Supply at least
-one NCMAT/LEAPR source and a separate neutron ENDF source. The declarations can
-mix remote and local inputs, for example:
+one NCMAT/LEAPR source and a separate neutron ENDF source.
+
+### Registered libraries (preferred for public evaluations)
+
+The common [library registry](../../tara_samples/_shared/nuclear_data_libraries.toml)
+separates provider websites from explicitly selected releases and verified file
+records. It is shared by all material definitions and is not a hardcoded list of
+supported scientific models. A registered file is selected by library ID, exact
+version, source role and file name. For example:
+
+```toml
+[sources.ncmat]
+library = "ncrystal"
+version = "4.2.10"
+file = "C_sg194_pyrolytic_graphite.ncmat"
+# local_path = "/path/to/C_sg194_pyrolytic_graphite.ncmat"  # Optional
+```
+
+The registry supplies the exact acquisition URL and expected SHA-256; a release
+page is not itself a download URL. `local_path` is resolved relative to the
+material definition directory (or may be absolute). A supplied local copy takes
+priority, is verified against the registered member digest, and never triggers
+network fallback on failure. Its original path is not stored in the HDF5. The
+resolved public locator and explicit release identity remain available for future
+utilization, regardless of the generation acquisition mode.
+
+To add a release, add its own release table with a version-specific `label` and
+provider reference, then one `files.<role>.<filename>` record for each verified
+file. Example of the registry schema for an archive (illustrative only):
+
+```toml
+[libraries.endf.releases."VIII.0".files.leapr."tsl_graphite.leapr"]
+url = "https://example.invalid/thermal.zip"
+archive_member = "exact/member/name.leapr"
+archive_sha256 = "REPLACE_WITH_VERIFIED_ARCHIVE_SHA256"
+sha256 = "REPLACE_WITH_VERIFIED_MEMBER_SHA256"
+```
+
+The `file` key identifies the registry record; `archive_member` gives its exact
+path in the distribution, which may have a different basename. Do not select
+`latest`, infer member names, guess checksums, or replace a registered release
+with a different release. Unknown files/releases fail before acquisition.
+The initial registry contains the pinned NCrystal graphite file and the ENDF/B-VIII.0
+and JEFF-4.0 release pages; the latter's graphite LEAPR and carbon neutron file
+records are pending verification from the official distributions. Until those
+records are qualified, use an explicit source declaration if working with your
+own files. The approved [graphite definition draft](graphite.toml) is not active
+or ready to run until those records are completed.
+
+### Explicit declarations for unregistered files
+
+The declarations can mix registered, remote and local inputs, for example:
 
 ```toml
 [material]
@@ -37,16 +87,47 @@ path = "/path/to/carbon.endf"
 ```
 
 This is an illustrative declaration, not a verified graphite configuration.
-Use exactly one `url` or `path` per source. A remote source must be a direct,
-public HTTPS file with an expected SHA-256. A local file may have an expected
+For an explicit declaration, use exactly one `url` or `path` per source. A remote source must identify a
+public HTTPS file or archive with expected SHA-256 values. A local file may have an expected
 SHA-256; relative paths resolve against the material TOML directory. An optional
-`filename` overrides the URL or path basename (LEAPR and NCMAT require matching
+`filename` overrides the URL, archive member or path basename (LEAPR and NCMAT require matching
 suffixes). Original local files are never modified or erased. Acquired snapshots
 are verified and temporary; ordinary failures also release them. Remote sources
 are not inferred from material names or downloaded from unspecified providers.
 Keep local files outside the flat definition directory; configurations remain
 ignored by Git by default. Publish reviewed URL-only definitions only after
 explicit authorization, not private paths or source files.
+
+### Sources distributed inside archives
+
+For an official ZIP or TAR distribution (including gzip, bzip2 or xz compressed
+TAR), use the exact member name and independently verified archive and member
+SHA-256 values. For example, replace the direct or local LEAPR source with:
+
+```toml
+[sources.leapr]
+library = "Actual library and release"
+url = "https://example.invalid/thermal.zip"
+archive_member = "library/graphite.leapr"
+archive_sha256 = "REPLACE_WITH_VERIFIED_ARCHIVE_SHA256"
+sha256 = "REPLACE_WITH_VERIFIED_MEMBER_SHA256"
+```
+
+These are illustrative declarations, not production URLs or checksums. The
+complete archive is downloaded into temporary storage and verified before
+opening it. Only the exactly named regular file is copied and verified; missing,
+duplicate or non-regular members are rejected. The archive is removed immediately
+after acquisition, leaving only the member snapshot for scientific processing.
+The default acquisition byte limit (1 GiB) applies independently to the archive
+and extracted member; TAR scans also reject declared expanded payloads exceeding
+eight times that limit. Archive mode does not support local archive paths; for
+offline operation provide the extracted file as registered `local_path` or
+explicit `path` with its member checksum.
+HPC stages only verified members and preserves their original acquisition
+provenance. Prefer direct file URLs where available, especially for routine
+neutron ENDF acquisition, to avoid repeated full-library downloads. HTTP range
+retrieval is not yet implemented or provider-qualified; the fallback downloads
+the entire declared archive (not the whole library if a sublibrary suffices).
 
 During migration, the existing `source_materials/<material>/<material>.toml`
 (or `material.toml` inside the directory), local LEAPR/NCMAT files, and explicit

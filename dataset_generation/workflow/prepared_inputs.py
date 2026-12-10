@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 
 from tara_samples._shared.source_inputs import (
-    EXTERNAL_SOURCES_VERSION, acquire_sources, validate_external_sources,
+    EXTERNAL_SOURCES_VERSION, acquire_sources, remote_location, registry_identity, validate_external_sources,
 )
 
 
@@ -24,13 +24,13 @@ class PreparedTemplates(dict):
         self.definition = definition
         self.acquired = acquired
         self.records = {role: dict(source.provenance(),
-                                  acquisition="remote" if definition.sources[role].url else "local")
+                                  acquisition="local" if definition.sources[role].path is not None else "remote")
                         for role, source in acquired.items()}
         # Staged sources are copied locally on the compute node. Preserve the
         # declared original URL and acquisition mode, not the staging path.
         for role, spec in definition.sources.items():
-            if spec.url is not None:
-                self.records[role]["url"] = spec.url
+            self.records[role].update(remote_location(spec))
+            self.records[role].update(registry_identity(spec))
 
     def verify(self):
         for role, source in self.acquired.items():
@@ -85,7 +85,8 @@ def prepare_templates(definition, stack, stage=None):
             if not isinstance(digest, str) or (spec.sha256 is not None and digest != spec.sha256):
                 raise ValueError(f"Staged source checksum does not match declared SHA-256: {role}.")
             role_dir = _regular_directory(material_dir / role)
-            local[role] = replace(spec, url=None, path=(role_dir / spec.filename).absolute(), sha256=digest)
+            local[role] = replace(spec, url=None, path=(role_dir / spec.filename).absolute(), sha256=digest,
+                                  archive_member=None, archive_sha256=None)
         specs = local
     acquired = stack.enter_context(acquire_sources(specs))
     return PreparedTemplates(definition, acquired)

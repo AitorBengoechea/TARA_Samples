@@ -91,13 +91,22 @@ For flat-definition production, the additive `external_sources` extension has
 `version: 1` and a `sources` object keyed by `ncmat`, `leapr` (whichever are
 supplied), and `neutron_endf`. Each record contains `filename`,
 `nuclear_data_library`, the observed `sha256` and `acquisition` (`remote` or
-`local`); remote records also contain the declared public `url`. Local and
-temporary paths are excluded. The existing extension-keyed `sources` field
+`local`); remote records also contain the declared public `url`. Registered
+records retain `registry_library`, `registry_version`, and the resolved public
+locator even if generation uses a local copy. An archive locator
+additionally contains `archive_member` (exact member name) and
+`archive_sha256` (distribution archive identity); `sha256` continues to identify
+the extracted evaluation bytes. Both archive fields are present together or absent.
+The full archive digest is checked when downloading the archive; an offline
+copy checks the evaluation digest, not a distribution that was never downloaded.
+Local and temporary paths are excluded. The existing extension-keyed `sources` field
 remains unchanged and must agree with the corresponding thermal source records.
 Historical datasets and legacy generation may omit the extension. Publication
 storage validation checks a present extension offline; it does not validate
-remote availability or neutron/thermal physics compatibility. Automatic neutron
-ENDF acquisition during utilization is a subsequent integration step.
+remote availability or neutron/thermal physics compatibility. Utilization resolves
+the declared neutron ENDF, including archive members, or verifies an explicit local
+copy against its recorded member checksum. No current library registry lookup is
+needed to utilize a previously generated dataset.
 New solid metadata records `temperature_model="fixed_vdos"` and the reference
 VDOS block label when applicable, without a sampling temperature. The ENDF
 acceptance temperature is reported in the external validation report only.

@@ -1,12 +1,14 @@
 """Flat material declarations for GEN-01; no source acquisition or scientific I/O."""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import hashlib
+import json
 from pathlib import Path
 import tomllib
 
 from dataset_generation.common.identifiers import MATERIAL_COMPONENT
 from dataset_generation.dataset_parameters import material_parameters
-from tara_samples._shared.source_inputs import ROLES, SourceSpec, parse_source
+from tara_samples._shared.source_inputs import ROLES, SourceSpec
+from tara_samples._shared.library_registry import load_registry, resolve_source
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,11 @@ def load_definition(path):
         raise ValueError("Unknown sampling_provenance key.")
     if set(tables) - ROLES or "neutron_endf" not in tables or not set(tables) & {"leapr", "ncmat"}:
         raise ValueError("Declare neutron_endf and at least one LEAPR or NCMAT source.")
-    sources = {role: parse_source(table, base_dir=path.parent) for role, table in tables.items()}
+    # One registry snapshot per definition, loaded only for registered sources.
+    registry = load_registry() if any(isinstance(table, dict) and set(table) & {"version", "file", "local_path"}
+                                      for table in tables.values()) else None
+    sources = {role: resolve_source(table, role=role, base_dir=path.parent, registry=registry)
+               for role, table in tables.items()}
     formats = set(sources) & {"leapr", "ncmat"}
     # Existing backend adapters require these suffixes on their input paths.
     for role in formats:
@@ -88,4 +94,10 @@ def load_definition(path):
             scientific_justification=provenance.get("scientific_justification"))
     except TypeError as error:
         raise ValueError(f"Incomplete material declaration: {error}") from error
-    return MaterialDefinition(identifier, parameters, sources, hashlib.sha256(contents).hexdigest())
+    # Bind resolved identities (including registry entries) to the private HPC
+    # receipt; unrelated registry edits do not invalidate a queued run.
+    identity = hashlib.sha256(contents)
+    if registry is not None:
+        resolved = {role: asdict(spec) for role, spec in sources.items()}
+        identity.update(json.dumps(resolved, sort_keys=True, default=str).encode("utf-8"))
+    return MaterialDefinition(identifier, parameters, sources, identity.hexdigest())

@@ -5,7 +5,14 @@
 # not need a permanent copy of the input evaluations. Relative paths resolve
 # against the definition directory; local files remain outside version control.
 # Remote sources require their expected SHA-256; local checksums are optional.
-# Declare exactly one url or path per source. Never publish private paths.
+# For a file distributed inside a ZIP or TAR archive, use the public archive URL
+# and declare both archive_member and archive_sha256. sha256 identifies the
+# extracted file, NOT the archive; filename defaults to the member basename.
+# Prefer registered public files: library + version + file. The shared registry
+# contains the exact verified URL, SHA-256 and archive member (when applicable).
+# Add local_path to use a verified local copy instead of downloading.
+# For unregistered sources declare exactly one url or path instead.
+# Never publish private paths.
 # Omitted sampling options inherit dataset_generation/sampling_parameters.py.
 # TOML uses true/false (lowercase); omit optional values rather than using None.
 
@@ -19,6 +26,14 @@
 
 # Declare at least one thermal source. Each has its actual library and release;
 # the reference library is derived from the chosen reference_format.
+# Registered source example (activate the relevant table and fields):
+# [sources.ncmat]
+# library = "ncrystal"
+# version = "4.2.10"
+# file = "C_sg194_pyrolytic_graphite.ncmat"
+# local_path = "/path/to/C_sg194_pyrolytic_graphite.ncmat"  # Optional
+#
+# OR use an explicit declaration for an unregistered source.
 # The URL and checksums below are placeholders, not actual evaluated data.
 # [sources.ncmat]
 # library = "Actual library and release"
@@ -30,6 +45,11 @@
 # library = "Actual library and release"
 # path = "/path/to/reference.leapr"
 # sha256 = "OPTIONAL_EXPECTED_SHA256"
+# Alternatively, replace path with a remote archive declaration:
+# url = "https://example.invalid/thermal.zip"
+# archive_member = "library/graphite.leapr"
+# archive_sha256 = "REPLACE_WITH_VERIFIED_ARCHIVE_SHA256"
+# sha256 = "REPLACE_WITH_VERIFIED_MEMBER_SHA256"
 
 # Required independent neutron evaluation for future ACE processing.
 # Acquisition verifies the bytes; it does not establish physical compatibility.

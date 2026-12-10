@@ -1,0 +1,39 @@
+# Shared, maintainer-controlled release registry. Never replace a release with
+# "latest". File records require independently verified exact bytes and locator.
+# Provider landing pages are informational, not acquisition URLs.
+[libraries.endf]
+name = "ENDF"
+provider = "NNDC"
+website = "https://www.nndc.bnl.gov/endf-releases/"
+
+[libraries.endf.releases."VIII.0"]
+label = "ENDF/B-VIII.0"
+url = "https://www.nndc.bnl.gov/endf-b8.0/"
+# Pending: exact LEAPR archive member and archive/member SHA-256 verification.
+# Official distribution: https://www.nndc.bnl.gov/endf-b8.0/download.html
+
+[libraries.jeff]
+name = "JEFF"
+provider = "OECD-NEA"
+website = "https://databank.io.oecd-nea.org/data/jeff/jeff_official/"
+
+[libraries.jeff.releases."4.0"]
+label = "JEFF-4.0"
+url = "https://databank.io.oecd-nea.org/data/jeff/40/"
+# Pending: exact C-12 file and SHA-256 from the official 593-file distribution.
+# Official record: https://data.oecd-nea.org/records/e9ajn-a3p20
+
+[libraries.ncrystal]
+name = "NCrystal"
+provider = "NCrystal project"
+website = "https://github.com/mctools/ncrystal/wiki/Data-library"
+
+[libraries.ncrystal.releases."4.2.10"]
+label = "NCrystal 4.2.10"
+revision = "f6e4f0f07dd60d8436f04d94b4858eff5ff849f6"
+
+# Upstream file header attributes its VDOS to ENDF/B-VIII; the source itself
+# is the NCrystal data-library release, not a JEFF evaluation.
+[libraries.ncrystal.releases."4.2.10".files.ncmat."C_sg194_pyrolytic_graphite.ncmat"]
+url = "https://raw.githubusercontent.com/mctools/ncrystal/f6e4f0f07dd60d8436f04d94b4858eff5ff849f6/data/C_sg194_pyrolytic_graphite.ncmat"
+sha256 = "2b3c6ea311fe386e0db744453cf57e1a2f9919425724a8702a7f418859706f07"

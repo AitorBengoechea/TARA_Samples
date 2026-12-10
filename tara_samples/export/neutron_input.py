@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .. import dataset
-from .._shared.source_inputs import SourceSpec, acquire_sources, validate_external_sources
+from .._shared.source_inputs import ARCHIVE_FIELDS, REGISTRY_FIELDS, SourceSpec, acquire_sources, validate_external_sources
 
 
 @dataclass(frozen=True)
@@ -33,11 +33,12 @@ def source_spec(metadata, base_endf=None):
         if base_endf is None:
             raise ValueError("Historical dataset has no neutron ENDF source declaration; supply --base-endf.")
         return None
-    if base_endf is None and record["acquisition"] != "remote":
+    if base_endf is None and "url" not in record:
         raise ValueError("Dataset requires the recorded local neutron ENDF; supply --base-endf.")
     return SourceSpec(library=record["nuclear_data_library"], filename=record["filename"],
                       sha256=record["sha256"],
-                      **({"url": record["url"]} if base_endf is None else
+                      **{key: record[key] for key in REGISTRY_FIELDS if key in record},
+                      **({key: record[key] for key in {"url"} | ARCHIVE_FIELDS if key in record} if base_endf is None else
                          {"path": Path(base_endf).expanduser().absolute()}))
 
 
@@ -104,12 +105,15 @@ def validate_ace_source(metadata, provenance, digest):
     if not isinstance(provenance, dict):
         raise ValueError("Missing neutron ENDF acquisition provenance.")
     mode = provenance.get("acquisition")
-    fields = {"filename", "nuclear_data_library", "sha256", "acquisition"}
+    fields = {"filename", "nuclear_data_library", "sha256", "acquisition"} | (set(record) & REGISTRY_FIELDS)
     if mode == "remote":
-        fields.add("url")
-        if record["acquisition"] != "remote" or provenance.get("url") != record["url"]:
-            raise ValueError("Neutron ENDF source URL differs from dataset provenance.")
+        locator = {"url"} | (set(record) & ARCHIVE_FIELDS)
+        fields.update(locator)
+        if ("url" not in record
+                or any(provenance.get(key) != record[key] for key in locator)):
+            raise ValueError("Neutron ENDF source URL or archive locator differs from dataset provenance.")
     if (mode not in ("remote", "local") or set(provenance) != fields
-            or any(provenance.get(key) != record[key] for key in ("filename", "nuclear_data_library", "sha256"))
+            or any(provenance.get(key) != record[key] for key in
+                   {"filename", "nuclear_data_library", "sha256"} | (set(record) & REGISTRY_FIELDS))
             or digest != record["sha256"]):
         raise ValueError("Neutron ENDF source or ACE digest differs from dataset provenance.")

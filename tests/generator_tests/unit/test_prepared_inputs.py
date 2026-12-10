@@ -125,6 +125,75 @@ sha256 = "''' + digest(NEUTRON) + '"\n')
         with ExitStack() as stack, self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
             prepare_templates(self.definition, stack, read_stage(self.stage, ("graphite",)))
 
+    def test_archive_members_preserve_origin_through_offline_staging(self):
+        import zipfile
+
+        stream = BytesIO()
+        member = "neutrons/C12.endf"
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr(member, NEUTRON)
+            archive.writestr("neutrons/other.endf", b"not selected")
+        payload = stream.getvalue()
+        self.definition_path.write_text(self.definition_path.read_text() +
+                                        f'archive_member = "{member}"\narchive_sha256 = "{digest(payload)}"\n')
+        definition = load_definition(self.definition_path)
+        with ExitStack() as stack, patch.object(source_inputs, "_open_remote", return_value=Response(payload)) as fetch:
+            templates = prepare_templates(definition, stack)
+            records = deepcopy(templates.records)
+            self.assertEqual(records["neutron_endf"]["archive_member"], member)
+            self.assertEqual(records["neutron_endf"]["archive_sha256"], digest(payload))
+            self.assertEqual(templates.acquired["neutron_endf"].path.read_bytes(), NEUTRON)
+            self.assertEqual(set(templates), {".ncmat"})
+            write_stage(self.stage, ("graphite",), [("graphite", None, templates, None)])
+            fetch.assert_called_once()
+        self.assertEqual(sorted(p.name for p in (self.stage / "graphite/neutron_endf").iterdir()), ["C12.endf"])
+        self.local.unlink()
+        with ExitStack() as stack, patch.object(source_inputs, "_open_remote", side_effect=AssertionError("offline")):
+            templates = prepare_templates(definition, stack, read_stage(self.stage, ("graphite",)))
+            self.assertEqual(templates.records, records)
+            metadata = {"sources": {".ncmat": {"filename": "graphite.ncmat", "sha256": digest(NCMAT),
+                                                  "nuclear_data_library": "fixture-reference"}}}
+            templates.extend_metadata(metadata)
+            self.assertEqual(source_inputs.validate_external_sources(metadata), records)
+            templates.verify()
+            for change in (lambda record: record.pop("archive_sha256"),
+                           lambda record: record.update(archive_member="../wrong"),
+                           lambda record: record.update(archive_sha256="bad"),
+                           lambda record: record.update(acquisition="local")):
+                invalid = deepcopy(metadata)
+                change(invalid["external_sources"]["sources"]["neutron_endf"])
+                with self.assertRaises(ValueError):
+                    source_inputs.validate_external_sources(invalid)
+
+    def test_archive_thermal_member_is_the_only_reconstruction_input(self):
+        import zipfile
+
+        stream = BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr("thermal/graphite.ncmat", NCMAT)
+            archive.writestr("thermal/other.ncmat", b"not selected")
+        payload = stream.getvalue()
+        self.definition_path.write_text(self.definition_path.read_text().replace(
+            'path = "../graphite.ncmat"',
+            'url = "https://example.invalid/thermal.zip"\n'
+            'archive_member = "thermal/graphite.ncmat"\n'
+            f'archive_sha256 = "{digest(payload)}"\nsha256 = "{digest(NCMAT)}"'))
+        definition = load_definition(self.definition_path)
+        with ExitStack() as stack, patch.object(source_inputs, "_open_remote", side_effect=[Response(payload), Response(NEUTRON)]) as fetch:
+            templates = prepare_templates(definition, stack)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(set(templates), {".ncmat"})
+            self.assertEqual(templates[".ncmat"].read_bytes(), self.local.read_bytes())
+            self.assertEqual(templates[".ncmat"].name, "graphite.ncmat")
+            self.assertEqual(list(templates[".ncmat"].parent.iterdir()), [templates[".ncmat"]])
+            metadata = {"sources": {".ncmat": {"filename": "graphite.ncmat", "sha256": digest(NCMAT),
+                                                  "nuclear_data_library": "fixture-reference"}}}
+            templates.extend_metadata(metadata)
+            self.assertEqual(metadata["external_sources"]["sources"]["ncmat"]["archive_sha256"], digest(payload))
+            self.assertEqual(metadata["sources"][".ncmat"]["sha256"], digest(NCMAT))
+            path = templates[".ncmat"]
+        self.assertFalse(path.exists())
+
     def test_stage_rejects_changed_definition_and_existing_destination(self):
         with ExitStack() as stack:
             templates = self.acquire(stack)
