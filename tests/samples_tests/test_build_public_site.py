@@ -41,7 +41,7 @@ class BuildPublicSiteTests(unittest.TestCase):
             for path in assets.paths:
                 self.assertTrue((site / path).is_file())
             self.assertEqual((site / "request-backend.mjs").read_bytes(),
-                             (ROOT / "docs/request-backend.mjs").read_bytes())
+                             (ROOT / "docs/preview/request-backend.mjs").read_bytes())
             self.assertIn("from './request-backend.mjs'", html)
             self.assertIn("simulation only", html)
             self.assertNotIn("github.com/AitorBengoechea/TARA_Samples/actions", html)

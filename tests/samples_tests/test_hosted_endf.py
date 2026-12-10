@@ -365,6 +365,21 @@ class HostedEndfTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "runtimes differ"):
                 hosted.validate(self.plan, self.work, self.base)
 
+    def test_runtime_changes_during_validation_are_rejected(self):
+        self.generate_fixture()
+        with patch.object(export, "_runtime_provenance", side_effect=[self.runtime, {"tara_version": "changed"}]):
+            with self.assertRaisesRegex(ValueError, "Validation runtime changed"):
+                self.receipt()
+
+    def test_changed_engine_roles_prevent_publication(self):
+        self.generate_fixture()
+        receipt, _ = self.receipt()
+        receipt["manifest"]["engine_roles"]["ace_validation"] = "ncrystal"
+        output = self.root / "not-published.zip"
+        with self.assertRaisesRegex(ValueError, "executed engine roles"):
+            hosted.publish(self.plan, self.work, receipt, output)
+        self.assertFalse(output.exists())
+
     def test_changed_bytes_after_validation_prevent_publication(self):
         self.generate_fixture()
         receipt, _ = self.receipt()

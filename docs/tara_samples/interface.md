@@ -82,7 +82,7 @@ simulation mode.
 
 The [public preview](https://aitorbengoechea.github.io/TARA_Samples/) simulates requests; it does not dispatch workflows, authenticate users, or generate ENDF files. The local launcher runs real calculations. The online preview displays one view at a time: request configuration, simulated execution, then illustrative results. No scientific ZIP can be downloaded from the preview. The final view links to a fixed synthetic example report (graphite, 293.6 K, ten stochastic samples), not the result of the simulated request. It uses the production report template and chart renderer but contains invented values and no completed scientific checks.
 
-The public-only page is `docs/public-interface.html`; the existing `docs/public-interface-preview.html` remains the local launcher frontend. Both use the same request adapter. The preview can be built independently for development:
+The public-only page is `docs/preview/public-interface.html`; `docs/preview/public-interface-preview.html` remains the local launcher frontend. Both use the same request adapter. The preview can be built independently for development:
 
 ```bash
 mkdir -p output
@@ -94,7 +94,7 @@ Open <http://localhost:8000/>. Choose a new output directory for each build. The
 
 ## Request adapter contract
 
-The browser uses `docs/request-backend.mjs` as an asynchronous adapter. The
+The browser uses `docs/preview/request-backend.mjs` as an asynchronous adapter. The
 public Pages implementation is simulated and does not submit real requests.
 The local launcher uses the same adapter contract for real execution on the
 user’s computer. No GitHub credentials are required.

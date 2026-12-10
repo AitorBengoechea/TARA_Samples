@@ -4,6 +4,7 @@ These tests exercise format reconstruction, not NJOY/NCrystal calculations.
 The small input fixtures are synthetic and are not evaluated nuclear data.
 """
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -134,12 +135,15 @@ class EndfTemperatureTests(unittest.TestCase):
             njoy_target = workdir / "sample.endf"
             ncrystal_target = workdir / "ncrystal.endf"
             njoy = Mock()
+            njoy.njoy_exec = workdir / "njoy"
+            njoy.njoy_exec.write_bytes(b"validation executable")
             ncrystal = Mock()
             ncrystal.generate_ensemble_sab_tapes.return_value = {"sample_001": str(ncrystal_target)}
             validator = Mock()
             validator.validate_sab_tape.return_value = True
             reader = Mock()
             modules = {
+                "NCrystal": SimpleNamespace(__version__="fixture-version"),
                 "processing.validators.endf_validator": SimpleNamespace(EndfValidator=lambda: validator),
                 "processing.validators.tsl_temperature": SimpleNamespace(read_tsl_temperatures=reader),
                 "processing.backends.njoy_processor": SimpleNamespace(NjoyProcessor=lambda **kw: njoy),
@@ -161,11 +165,16 @@ class EndfTemperatureTests(unittest.TestCase):
                                      temperature_k=293.6, workdir=workdir)
                     with self.subTest(engine=engine):
                         reader.return_value = (293.6,)
-                        self.assertEqual(backend.generate_endf(**arguments), target)
+                        identities = []
+                        self.assertEqual(backend.generate_endf(**arguments, runtime_report=identities.append), target)
+                        expected = ({"njoy_sha256": hashlib.sha256(b"validation executable").hexdigest()}
+                                    if engine == "njoy" else {"ncrystal_version": "fixture-version"})
+                        self.assertEqual(identities, [expected])
                         validator.validate_sab_tape.assert_called_with(str(target))
                         reader.assert_called_with(str(target))
                         reader.return_value = (300.0,)
                         with self.assertRaisesRegex(ValueError, "temperature mismatch"):
-                            backend.generate_endf(**arguments)
+                            backend.generate_endf(**arguments, runtime_report=identities.append)
+                        self.assertEqual(identities, [expected])
                 njoy.execute_leapr.assert_called_with("fixture deck", str(njoy_target))
                 self.assertEqual(ncrystal.generate_ensemble_sab_tapes.call_args.kwargs["temperature"], 293.6)

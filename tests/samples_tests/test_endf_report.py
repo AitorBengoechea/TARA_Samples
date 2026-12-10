@@ -73,6 +73,15 @@ class EndfReportTests(unittest.TestCase):
         self.assertNotIn('Encoded: ', html)
         self.assertIn('not an independent physics qualification', html)
 
+    def test_njoy_release_is_displayed_only_when_established(self):
+        self.manifest['runtime']['njoy_sha256'] = 'digest'
+        self.assertIn('Release unrecorded; executable SHA-256 in manifest.',
+                      report.render_report(self.manifest))
+        self.manifest['runtime']['njoy_release'] = '2016.78'
+        html = report.render_report(self.manifest)
+        self.assertIn('ENDF generation and ACE processing. Version 2016.78.', html)
+        self.assertNotIn('Release unrecorded', html)
+
     def test_statistical_report_uses_actual_policy_and_escapes_values(self):
         self.manifest['selection'] = {'policy': {'method': 'ensemble_statistical',
             'candidate_count': 12345, 'inlier_count': 9876,

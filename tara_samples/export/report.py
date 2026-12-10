@@ -87,6 +87,10 @@ def render_report(manifest, *, characterization=None):
                             f'{_text(control_file)}</code></td><td class="passed">Passed</td></tr>')
     else:
         raise ValueError("Unsupported evaluation backend.")
+    if release := manifest["runtime"].get("njoy_release"):
+        njoy_role += f" Version {_text(release)}."
+    elif manifest["runtime"].get("njoy_sha256"):
+        njoy_role += " Release unrecorded; executable SHA-256 in manifest."
     version = manifest["runtime"].get("tara_version")
     tara_version = f" Version {_text(version)}." if version else ""
     template = Template(Path(__file__).with_name("report_template.html").read_text(encoding="utf-8"))

@@ -105,6 +105,8 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                     self.assertEqual(archive.read(record["file"]), f"fixture-{record['sample_id']}".encode())
                 self.assertTrue(all(record["writer"] == "one_pass" for record in manifest["samples"]))
                 self.assertTrue(manifest["ncrystal"]["complete"])
+                self.assertEqual(manifest["engine_roles"],
+                                 {"endf_generation": "ncrystal", "ace_validation": "njoy"})
 
     def test_ace_spot_check_gates_zip_publication(self):
         metadata = {
@@ -163,9 +165,13 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 self.assertFalse(output.exists())
                 base.write_bytes(b"test base evaluation")
 
+                snapshots = []
+
                 def change_after_ace(_):
-                    """Change the base at the final gate, after conversion succeeded."""
-                    base.write_bytes(b"changed after ACE")
+                    """Change the base only at the final gate, after conversion."""
+                    snapshots.append(None)
+                    if len(snapshots) == 2:
+                        base.write_bytes(b"changed after ACE")
                     return {}
 
                 validate.side_effect = None
@@ -176,6 +182,10 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 self.assertFalse(output.exists())
                 base.write_bytes(b"test base evaluation")
 
+                with patch.object(pipeline, "_runtime_provenance", side_effect=[{}, {"njoy_sha256": "changed"}]):
+                    with self.assertRaisesRegex(ValueError, "runtimes changed"):
+                        pipeline.generate_bundle(*request, **options)
+                self.assertFalse(output.exists())
                 portable_writer.assert_not_called()
                 validate.reset_mock(side_effect=True)
                 validate.return_value = "ace-digest"
@@ -196,6 +206,8 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                     self.assertEqual(item["export_index"], index)
                     self.assertEqual(item["file"], f"samples/sample_{index}.endf")
                     self.assertEqual(archive.read(item["file"]), f"test tape {item['sample_id']}".encode())
+                self.assertEqual(manifest["engine_roles"],
+                                 {"endf_generation": "njoy", "ace_validation": "njoy"})
                 self.assertEqual(manifest["ace_validation"]["export_index"], 1)
                 self.assertEqual(manifest["ace_validation"]["sample_id"], sample_ids[0])
                 self.assertEqual(manifest["ace_validation"]["ace_sha256"], "ace-digest")

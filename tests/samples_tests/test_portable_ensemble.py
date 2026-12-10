@@ -138,6 +138,20 @@ class PortableEnsembleTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.write()
 
+    def test_subset_identity_does_not_depend_on_export_engine_runtime(self):
+        import tables
+
+        first = self.write()
+        other = self.root / "other.h5"
+        self.manifest["runtime"].update(njoy_sha256="different", njoy_release="2016.78")
+        self.manifest["ncrystal"] = {"ncrystal_version": "4.4.6"}
+        second = portable.write_ensemble(self.source, other, self.manifest,
+                                         characterization=self.characterization)
+        self.assertEqual(first["dataset_id"], second["dataset_id"])
+        with tables.open_file(other) as f:
+            provenance = dataset._read_json(f.root.provenance.source_json)
+            self.assertEqual(provenance["runtime"], {"tara_version": "1.1.10", "tara_commit": "test"})
+
     def test_backend_availability_is_independent(self):
         import tables
 

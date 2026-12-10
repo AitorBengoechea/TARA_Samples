@@ -222,6 +222,8 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
         records[sample_id] = record
         if comparison is not None:
             native_control = comparison
+    if writer_runtime(writer) != runtime:
+        raise ValueError("NCrystal writer runtime changed during execution.")
     return files, (ref_path, ref_record), records, {
         **runtime,
         "elastic_mode": elastic_mode,

@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STAGES = ("validate_request", "filter_dataset", "generate_endf", "validate_endf", "publish_results")
 TOKEN_MARKER = '<meta name="tara-local-token" content="">'
 ASSETS = {
-    "/request-backend.mjs": (ROOT / "docs/request-backend.mjs", "text/javascript; charset=utf-8"),
+    "/request-backend.mjs": (ROOT / "docs/preview/request-backend.mjs", "text/javascript; charset=utf-8"),
     "/logo/logo_mod.png": (ROOT / "logo/logo_mod.png", "image/png"),
     "/logo/logo_2.jpg": (ROOT / "logo/logo_2.jpg", "image/jpeg"),
     "/logo/aprende_logo.png": (ROOT / "logo/aprende_logo.png", "image/png"),
@@ -378,7 +378,7 @@ class LocalHandler(BaseHTTPRequestHandler):
         if not self._allowed(api=self.path.startswith("/api/"), entry_page=entry_page):
             return
         if entry_page:
-            html = (ROOT / "docs/public-interface-preview.html").read_text(encoding="utf-8")
+            html = (ROOT / "docs/preview/public-interface-preview.html").read_text(encoding="utf-8")
             if html.count(TOKEN_MARKER) != 1:
                 self._json(500, {"error": "Local interface configuration missing."})
                 return
