@@ -1,6 +1,5 @@
-# Approved graphite declaration structure for GEN-01d qualification.
-# DRAFT: the ENDF and JEFF file records are not yet qualified in the registry.
-# Do not activate until both official file locators and checksums are verified.
+# Graphite source identities verified in GEN-01e. Native equivalence pending.
+# Copy to source_materials/graphite.toml only after relocating the legacy directory.
 [material]
 material_state = "solid"
 atom_label = "C"
