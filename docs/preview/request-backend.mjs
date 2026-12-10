@@ -1,7 +1,13 @@
 // Public request contract. The simulation adapter never performs scientific work.
-export const STAGES = Object.freeze([
-  'validate_request', 'filter_dataset', 'generate_endf', 'validate_endf', 'publish_results',
-]);
+// Presentation only: describe the existing local NJOY workflow.
+export const STAGE_DETAILS = Object.freeze([
+  ['validate_request', 'Request validation', 'Check material, temperature and runtime requirements.'],
+  ['filter_dataset', 'Statistical sample selection', 'Evaluate thermodynamic properties and select representative inliers.'],
+  ['generate_endf', 'ENDF evaluation', 'Calculate thermal scattering laws using TARA and NJOY.'],
+  ['validate_endf', 'Scientific verification', 'Check ENDF structure and encoded temperature for all evaluations; perform an NJOY ACE spot check on the first stochastic evaluation.'],
+  ['publish_results', 'Report and archive publication', 'Package the verified evaluations, scientific report and portable ensemble.'],
+].map(Object.freeze));
+export const STAGES = Object.freeze(STAGE_DETAILS.map(([id]) => id));
 
 export function validateRequest({material, temperature_k, count}) {
   if (material !== 'graphite' || !Number.isFinite(temperature_k) || temperature_k <= 0 ||
@@ -27,6 +33,29 @@ export function formatArchiveSize(bytes) {
 export function archiveFilename(input) {
   const request = validateRequest(input);
   return `${request.material}_${request.temperature_k}K_${request.count}_samples.zip`;
+}
+
+// Bounded display of the production ZIP contract, never a ZIP generator.
+export function archiveTreeEntries(count) {
+  if (!Number.isSafeInteger(count) || count < 1) throw new Error('Invalid sample count.');
+  const root = ['report.html', 'manifest.json', 'ensemble.h5', 'export_ensemble', 'samples/'];
+  const samples = ['sample_0.endf (reference)', 'sample_1.endf'];
+  if (count > 2) samples.push('…');
+  if (count > 1) samples.push(`sample_${count}.endf`);
+  return [...root.map(name => ({name, indent: false})),
+    ...samples.map(name => ({name, indent: true}))];
+}
+
+export function renderArchiveTree(container, count) {
+  const rows = archiveTreeEntries(count).map(({name, indent}) => {
+    const row = container.ownerDocument.createElement('div');
+    if (indent) row.className = 'indent';
+    const code = container.ownerDocument.createElement('code');
+    code.textContent = name;
+    row.append(code);
+    return row;
+  });
+  container.replaceChildren(...rows);
 }
 
 // Presentation only: a summary is supplied after all scientific checks pass.

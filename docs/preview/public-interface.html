@@ -9,6 +9,7 @@
 :root{color-scheme:light;--ink:#172a38;--muted:#536879;--navy:#12364c;--rule:#d7e0e5;--accent:#226b68;--paper:#fff;--bg:#edf1f3;--green:#22654e;--error:#9a3434}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:880px;margin:36px auto;padding:32px 38px 23px;background:var(--paper);border:1px solid var(--rule);border-top:5px solid var(--navy);box-shadow:0 10px 32px #12364c0b}h1,h2,p{margin:0}h1{font-size:clamp(23px,3.8vw,32px);line-height:1.16;letter-spacing:-.025em;font-weight:650;color:var(--navy);text-wrap:balance}h2{font-size:21px;font-weight:650;color:var(--navy);line-height:1.3}a{color:#185875;text-underline-offset:3px}a:hover{color:#0a3449}.header{display:flex;align-items:center;gap:22px;justify-content:space-between}.header img{width:128px;max-width:24%;height:auto}.eyebrow{font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.085em;color:var(--accent);margin-bottom:7px}.notice{margin:21px 0 23px;border-left:3px solid #a87b36;background:#faf7f0;color:#665331;padding:9px 12px;font-size:12px}.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:0;list-style:none;margin:0 0 23px}.steps li{border-top:3px solid var(--rule);padding-top:7px;color:var(--muted);font-size:12px;font-weight:550}.steps li[aria-current=step]{border-color:var(--accent);color:var(--accent);font-weight:700}.steps li.complete{border-color:var(--accent)}.view{border-top:1px solid var(--rule);padding:22px 0}.hint{font-size:13px;color:var(--muted);margin:8px 0 16px}.fields{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:14px;margin:20px 0 17px}label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;min-width:0}input,select{width:100%;min-width:0;font:inherit;color:var(--ink);padding:11px 9px;border:1px solid #b9c9d1;border-radius:4px;background:white}button,.action{font:inherit;font-weight:600;border:1px solid #b9c9d1;border-radius:4px;background:#fff;color:var(--navy);padding:11px 16px;cursor:pointer;text-align:center;text-decoration:none;display:inline-block}.primary{background:var(--navy);color:white;border-color:var(--navy)}button:not(:disabled):hover,.action:hover{background:#e2ebef;color:var(--navy)}button.primary:not(:disabled):hover,.action.primary:hover{background:#19526d;color:white}button:disabled{background:#eef1f3;color:#6b7980;border-color:var(--rule);cursor:not-allowed}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #197a81;outline-offset:3px}h2:focus{outline:none}.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px}.error{color:var(--error);font-size:13px;margin-top:10px}.execution-head{display:flex;align-items:baseline;gap:16px;justify-content:space-between}.clock{font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}.stage-list{list-style:none;padding:0;margin:20px 0 0}.stage-list li{padding:12px 0;border-bottom:1px solid var(--rule);display:grid;grid-template-columns:25px minmax(0,1fr) auto;column-gap:9px;align-items:center}.stage-list li:last-child{border-bottom:0}.stage-symbol{border:1px solid #9cadb6;border-radius:50%;width:21px;height:21px;display:grid;place-items:center;font-size:12px;color:var(--muted)}.stage-list li[data-stage-state=done] .stage-symbol{background:var(--green);border-color:var(--green);color:white}.stage-list li[data-stage-state=active] .stage-symbol{background:#e3f0ef;border:2px solid var(--accent);color:var(--accent)}.stage-list li[data-stage-state=active] .stage-name{font-weight:650}.stage-list li[data-stage-state=failed] .stage-symbol{border-color:var(--error);color:var(--error)}.stage-status{font-size:12px;color:var(--muted);text-align:right}.stage-progress{grid-column:2/-1;margin:7px 0 0;width:100%;height:7px;accent-color:var(--accent)}.result-heading{display:flex;align-items:center;gap:10px}.result-symbol{display:grid;place-items:center;width:29px;height:29px;background:#e2f0e9;border-radius:50%;color:var(--green);font-size:18px;font-weight:650}.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 24px;margin:20px 0}.facts dt{font-size:11px;text-transform:uppercase;letter-spacing:.045em;font-weight:650;color:var(--muted)}.facts dd{font-weight:600;margin:2px 0 0;overflow-wrap:anywhere}.archive{padding:15px 17px;background:#f5f8f9;border:1px solid var(--rule);border-radius:5px}.archive strong{overflow-wrap:anywhere}.archive .hint{margin:4px 0 12px}.file-tree{font-size:13px;line-height:1.6;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.file-tree p{overflow-wrap:anywhere}.indent{padding-left:16px}.foot{border-top:1px solid var(--rule);padding-top:18px}.foot-links{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;margin:0 0 19px}.logos{display:flex;align-items:center;justify-content:space-between;gap:20px}.logos img{display:block;max-height:48px;width:auto;max-width:100%;object-fit:contain}.logos a:first-child{max-width:30%}.logos a:nth-child(2){max-width:30%}.logos img.aprende{max-height:48px;max-width:17%}.footer-note{text-align:center;color:var(--muted);font-size:11px;margin:10px 0 0}[hidden]{display:none!important}
 @media(max-width:600px){main{margin:0;border-left:0;border-right:0;box-shadow:none;padding:24px 17px 18px}.header{gap:10px}.header img{max-width:20%}.steps{gap:6px}.steps li{font-size:11px}.fields{grid-template-columns:1fr;gap:12px;margin:17px 0}.actions>*{width:100%}.stage-list li{column-gap:6px}.stage-status{max-width:108px}.facts{gap:10px 16px}.logos{gap:12px}}
+.stage-description{display:block;font-size:12px;font-weight:400;color:var(--muted);margin-top:3px}.file-tree div{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -36,6 +37,7 @@
 <p id="execution-request" class="hint"></p>
 <ol id="stages" class="stage-list" aria-label="Simulated execution stages"></ol>
 <p id="execution-status" class="hint" role="status" aria-live="polite"></p>
+<p class="hint">Stages are illustrated sequentially; local parallel execution may overlap generation and validation. Demo timing is not a performance estimate.</p>
 <p id="execution-error" class="error" role="alert" hidden></p>
 <button type="button" id="restart-error" hidden>Configure a new evaluation</button>
 </section>
@@ -49,7 +51,7 @@
 <div><dt>Reference evaluation</dt><dd>Included (sample 0)</dd></div>
 </dl>
 <div class="archive"><strong id="archive-name"></strong><p class="hint">Illustrative ZIP contents — no archive has been generated.</p>
-<div class="file-tree"><p>report.html</p><p>manifest.json</p><p>ensemble.h5</p><p>export_ensemble</p><p>samples/</p><p class="indent">sample_0.endf (reference)</p><p class="indent">sample_1.endf</p><p class="indent" id="archive-ellipsis" hidden>…</p><p class="indent" id="archive-last" hidden></p></div></div>
+<div class="file-tree" id="archive-tree" aria-label="Illustrative ZIP contents"></div></div>
 <div class="actions"><button class="primary" disabled>Download evaluation ZIP</button><a class="action" href="example-report.html" target="_blank" rel="noopener">Open example scientific report ↗</a></div>
 <p class="hint">The example report is fixed at graphite, 293.6 K and 10 stochastic samples, with invented figures. It is not the result of your request.</p>
 <button type="button" id="restart">Configure a new evaluation</button>
@@ -61,18 +63,21 @@
 </footer>
 </main>
 <script type="module">
-import {STAGES, createSimulationBackend, archiveFilename, stageState, formatElapsed} from './request-backend.mjs';
+import {STAGES, STAGE_DETAILS, createSimulationBackend, archiveFilename, renderArchiveTree,
+  stageState, formatElapsed} from './request-backend.mjs';
 
 // Only the existing simulation adapter is used. No local API, token, or scientific execution.
 const backend = createSimulationBackend();
 const $ = id => document.getElementById(id);
 const views = ['configuration', 'execution', 'results'];
 const steps = [...document.querySelectorAll('.steps li')];
-const labels = ['Validate request', 'Select stochastic samples', 'Generate ENDF evaluations', 'Validate evaluations', 'Package results'];
-const rowElements = STAGES.map((stage, index) => {
+const labels = STAGE_DETAILS.map(([, title]) => title);
+const rowElements = STAGE_DETAILS.map(([, title, description], index) => {
   const row = document.createElement('li');
   const symbol = document.createElement('span'); symbol.className = 'stage-symbol'; symbol.setAttribute('aria-hidden', 'true');
-  const name = document.createElement('span'); name.className = 'stage-name'; name.textContent = labels[index];
+  const name = document.createElement('span'); name.className = 'stage-name'; name.textContent = title;
+  const detail = document.createElement('span'); detail.className = 'stage-description'; detail.textContent = description;
+  name.append(detail);
   const status = document.createElement('span'); status.className = 'stage-status';
   const progress = document.createElement('progress'); progress.className = 'stage-progress'; progress.max = 100;
   progress.setAttribute('aria-label', `${labels[index]} simulated progress`); progress.hidden = true;
@@ -111,9 +116,7 @@ function showResults(request) {
   $('result-temperature').textContent = `${request.temperature_k} K`;
   $('result-count').textContent = `${request.count + 1} (${request.count} stochastic + 1 reference)`;
   $('archive-name').textContent = archiveFilename(request);
-  $('archive-ellipsis').hidden = request.count <= 2;
-  $('archive-last').hidden = request.count <= 1;
-  $('archive-last').textContent = `sample_${request.count}.endf`;
+  renderArchiveTree($('archive-tree'), request.count);
   showView('results');
 }
 let busy = false;

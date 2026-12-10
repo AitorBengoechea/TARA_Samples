@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {STAGES, createSimulationBackend, validateRequest, thermalScatteringRows, formatArchiveSize, archiveFilename, stageState, formatElapsed, reportViewHTML} from '../../docs/preview/request-backend.mjs';
+import {STAGES, STAGE_DETAILS, createSimulationBackend, validateRequest, thermalScatteringRows,
+  formatArchiveSize, archiveFilename, archiveTreeEntries, renderArchiveTree, stageState,
+  formatElapsed, reportViewHTML} from '../../docs/preview/request-backend.mjs';
 
 const input = {material: 'graphite', temperature_k: 293.6, count: 10};
 
@@ -139,6 +141,33 @@ test('download filename reflects the validated scientific request', () => {
   assert.throws(() => archiveFilename({...input, material: '../graphite'}));
 });
 
+
+test('shared scientific stage descriptions follow the production request contract', () => {
+  assert.deepEqual(STAGE_DETAILS.map(([id]) => id), [
+    'validate_request', 'filter_dataset', 'generate_endf', 'validate_endf', 'publish_results',
+  ]);
+  assert.deepEqual(STAGE_DETAILS.map(([id]) => id), STAGES);
+  assert.match(STAGE_DETAILS[1][2], /thermodynamic properties.*inliers/);
+  assert.match(STAGE_DETAILS[2][2], /TARA and NJOY/);
+  assert.match(STAGE_DETAILS[3][2], /ACE spot check on the first stochastic/);
+});
+
+test('both archive trees describe the production ZIP with bounded sample previews', () => {
+  const root = ['report.html', 'manifest.json', 'ensemble.h5', 'export_ensemble', 'samples/'];
+  for (const [count, tail] of [[1, []], [2, ['sample_2.endf']], [10, ['…', 'sample_10.endf']],
+      [5000, ['…', 'sample_5000.endf']]]) {
+    const expected = [...root, 'sample_0.endf (reference)', 'sample_1.endf', ...tail];
+    const entries = archiveTreeEntries(count);
+    assert.deepEqual(entries.map(row => row.name), expected);
+    assert.deepEqual(entries.map(row => row.indent), expected.map((_, i) => i >= root.length));
+    const document = {createElement: tag => ({tag, className: '', append(child) { this.child = child; }})};
+    const tree = {ownerDocument: document, replaceChildren(...rows) { this.rows = rows; }};
+    renderArchiveTree(tree, count);
+    assert.deepEqual(tree.rows.map(row => row.child.textContent), expected);
+    assert.deepEqual(tree.rows.map(row => row.className), entries.map(row => row.indent ? 'indent' : ''));
+  }
+  for (const count of [0, -1, 1.5, Infinity, '10']) assert.throws(() => archiveTreeEntries(count));
+});
 
 test('stage view shows only measured running progress and a distinct ACE phase', () => {
   const status = {state:'running', stage:'generate_endf', progress_percent:64, phase:'file_validation'};
