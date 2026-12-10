@@ -1,12 +1,13 @@
 """Generate and validate self-contained TARA phonon-spectrum datasets.
 
-Original inputs live under source_materials/. Published compact HDF5 files live
+Material definitions live under source_materials/. Compact HDF5 files live
 under generated_materials/. All selected materials are sampled and tested before any
 new dataset is published. No original file is needed to read the catalog.
 """
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import hashlib
 from pathlib import Path
 import secrets
@@ -28,7 +29,9 @@ from dataset_generation.persistence.reconstruction import require_backend, extra
 from dataset_generation.acceptance.scientific import validate_all, validate_reference
 from dataset_generation.workflow.settings import _resolve_random_seed, _settings, _validate_run_options
 from dataset_generation.workflow.material_inputs import (_prune_missing_material_parameters, _selected_materials,
-                                                         _material_templates, _check_template)
+                                                         _material_templates, _check_template, flat_definition_path)
+from dataset_generation.workflow.material_definition import load_definition
+from dataset_generation.workflow.prepared_inputs import (PreparedTemplates, prepare_templates, read_stage, write_stage)
 
 
 def _load_validated_reference(settings: RunSettings, source_path: Path):
@@ -123,6 +126,8 @@ def _generate_dataset(settings: RunSettings, material: str, templates: dict[str,
               "nuclear_data_library": settings.source_libraries[key[1:]]}
         for key, (filename, contents) in template_bytes.items()
     }
+    if isinstance(templates, PreparedTemplates):
+        templates.extend_metadata(run_metadata)
     expected = write_dataset(settings, destination, reference, cases, reconstruction, run_metadata,
                              reference_characterization=characterization)
     print(f"Staged reference and accepted compact samples in {destination}", flush=True)
@@ -157,7 +162,7 @@ def _check_output_root(output_root: Path, public_root: Path) -> None:
 
 
 def _prepare_run(performance: RunPerformance, output_root: Path, public_root: Path,
-                 *, check_inputs: bool):
+                 *, check_inputs: bool, stack: ExitStack, staged_inputs=None):
     """Resolve the ordered material runs and check every prerequisite before sampling.
 
     Input-only mode never creates output directories. Production mode checks
@@ -168,6 +173,9 @@ def _prepare_run(performance: RunPerformance, output_root: Path, public_root: Pa
     replacements = []
     _check_output_root(output_root, public_root)
     selected = _selected_materials()
+    stage = None if staged_inputs is None else read_stage(staged_inputs, selected)
+    if stage is not None and set(stage[1]) != {name for name in selected if flat_definition_path(name) is not None}:
+        raise ValueError("Staged inputs do not match the current flat material definitions.")
     check_output_paths(public_root, output_root,
                        *(output_root / f"{material}.h5" for material in selected))
     if not check_inputs:
@@ -182,8 +190,14 @@ def _prepare_run(performance: RunPerformance, output_root: Path, public_root: Pa
         performance.materials.setdefault(material, MaterialPerformance())
     for material in selected:
         with material_scope(material) as metrics, measure("configuration"):
-            templates = _material_templates(material)
-            settings = _settings(material, templates)
+            definition_path = flat_definition_path(material)
+            if definition_path is None:
+                templates = _material_templates(material)
+                settings = _settings(material, templates)
+            else:
+                definition = load_definition(definition_path)
+                templates = prepare_templates(definition, stack, stage)
+                settings = _settings(material, templates, definition=definition)
             metrics.requested_candidates = settings.n_samples
             metrics.sampling_method = settings.sampling_method
             metrics.batch_size = settings.batch_size
@@ -259,6 +273,9 @@ def _generate_and_publish(performance: RunPerformance, output_root: Path,
                          validation_temperature_k=validation_temperature_k,
                          require_reference_thermodynamics=True,
                          require_ensemble_thermodynamics=True)
+        for _, _, templates, _ in runs:
+            if isinstance(templates, PreparedTemplates):
+                templates.verify()
         with measure("publication"):
             publish_all(runs, staging, lambda: write_manifest(
                 output_root, required_materials=selected))
@@ -273,7 +290,14 @@ def _main(performance: RunPerformance) -> None:
     mode.add_argument("--manifest-only", action="store_true", help="refresh the material catalog without sampling")
     parser.add_argument("--validation-temperature-k", type=float, default=293.6,
                         help="ENDF acceptance calculation temperature for solids (default: 293.6 K)")
+    acquisition = parser.add_mutually_exclusive_group()
+    acquisition.add_argument("--stage-inputs", type=Path, help="write verified flat inputs after --check-inputs to a new private directory")
+    acquisition.add_argument("--staged-inputs", type=Path, help="use a verified private staging receipt without remote acquisition")
     args = parser.parse_args()
+    if args.stage_inputs is not None and not args.check_inputs:
+        parser.error("--stage-inputs requires --check-inputs.")
+    if args.staged_inputs is not None and args.manifest_only:
+        parser.error("--staged-inputs cannot be used with --manifest-only.")
     if not dataset.is_positive_temperature(args.validation_temperature_k):
         parser.error("--validation-temperature-k must be finite and positive.")
     output_root = dataset.MATERIALS_ROOT
@@ -283,17 +307,24 @@ def _main(performance: RunPerformance) -> None:
         output_root.mkdir(parents=True, exist_ok=True)
         print(f"Updated {write_manifest(output_root)}", flush=True)
         return
-    try:
-        selected, runs, replacements = _prepare_run(
-            performance, output_root, public_root, check_inputs=args.check_inputs)
-    except (OSError, RuntimeError, ValueError, OverflowError, MemoryError) as error:
-        performance.error = f"{type(error).__name__}: {error}"
-        parser.error(str(error))
+    with ExitStack() as stack:
+        try:
+            if args.stage_inputs is not None:
+                check_output_paths(public_root, args.stage_inputs)
+                check_output_paths(dataset.SOURCE_MATERIALS_ROOT, args.stage_inputs)
+            selected, runs, replacements = _prepare_run(
+                performance, output_root, public_root, check_inputs=args.check_inputs,
+                stack=stack, staged_inputs=args.staged_inputs)
+            if args.stage_inputs is not None:
+                write_stage(args.stage_inputs, selected, runs)
+        except (OSError, RuntimeError, ValueError, OverflowError, MemoryError) as error:
+            performance.error = f"{type(error).__name__}: {error}"
+            parser.error(str(error))
 
-    if args.check_inputs:
-        for material, _, templates, _ in runs:
-            print(f"Checked {material}: {', '.join(path.name for path in templates.values())}")
-        return
+        if args.check_inputs:
+            for material, _, templates, _ in runs:
+                print(f"Checked {material}: {', '.join(path.name for path in templates.values())}")
+            return
 
-    _generate_and_publish(performance, output_root, selected, runs, replacements,
-                          validation_temperature_k=args.validation_temperature_k)
+        _generate_and_publish(performance, output_root, selected, runs, replacements,
+                              validation_temperature_k=args.validation_temperature_k)

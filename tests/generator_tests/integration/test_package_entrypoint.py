@@ -35,7 +35,8 @@ class GeneratorEntrypointTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-E", "-s", "-B", "-m", MODULE, "--help"],
                                 cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
-        for option in ("--check-inputs", "--manifest-only", "--validation-temperature-k"):
+        for option in ("--check-inputs", "--manifest-only", "--validation-temperature-k",
+                       "--stage-inputs", "--staged-inputs"):
             self.assertIn(option, result.stdout)
 
     def test_catalogue_entrypoint_uses_shared_configuration(self):
@@ -141,10 +142,20 @@ class HPCInvocationTests(unittest.TestCase):
     def test_dispatcher_resolves_root_and_submits_module(self):
         result = self.invoke(self.dispatcher)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.python_log.read_text().splitlines(),
-                         [str(self.root), "", "-m", MODULE, "--check-inputs"])
-        self.assertEqual(self.sbatch_log.read_text().splitlines()[-4:],
-                         [str(self.launcher), str(self.root), "-m", MODULE])
+        command = self.python_log.read_text().splitlines()
+        self.assertEqual(command[:-1], [str(self.root), "", "-m", MODULE, "--check-inputs", "--stage-inputs"])
+        stage = Path(command[-1])
+        self.assertEqual(stage.name, "sources")
+        self.assertEqual(stage.parent.parent, self.root / "hpc")
+        self.assertTrue(stage.parent.name.startswith(".tara-inputs."))
+        self.assertTrue((stage.parent / ".dispatch-owned").is_file())
+        self.assertEqual(self.sbatch_log.read_text().splitlines()[-6:],
+                         [str(self.launcher), str(self.root), "-m", MODULE, "--staged-inputs", str(stage)])
+        stage.mkdir()
+        (stage / "fixture").write_bytes(b"source")
+        launched = self.invoke(self.launcher, self.root, "-m", MODULE, "--staged-inputs", stage)
+        self.assertEqual(launched.returncode, 0, launched.stderr)
+        self.assertFalse(stage.parent.exists())
         self.assertIn("--job-name=create_dataset", self.sbatch_log.read_text().splitlines())
         self.assertIn("job 123", result.stdout)
 
@@ -154,6 +165,22 @@ class HPCInvocationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertFalse(self.sbatch_log.exists())
         self.assertFalse((self.root / "hpc/slurm_logs").exists())
+        self.assertFalse(list((self.root / "hpc").glob(".tara-inputs.*")))
+
+    def test_launcher_failure_cleans_owned_stage_but_preserves_user_stage(self):
+        owned = self.root / "hpc/.tara-inputs.abc123"
+        owned.mkdir()
+        (owned / ".dispatch-owned").write_text("TARA_Samples dispatcher\n")
+        (owned / "sources").mkdir()
+        self.env["PYTHON_STATUS"] = "7"
+        result = self.invoke(self.launcher, self.root, "-m", MODULE, "--staged-inputs", owned / "sources")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertFalse(owned.exists())
+        user = self.root / "user-stage"
+        user.mkdir()
+        result = self.invoke(self.launcher, self.root, "-m", MODULE, "--staged-inputs", user)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertTrue(user.exists())
 
     def test_launcher_module_and_historical_script_modes(self):
         result = self.invoke(self.launcher, self.root, "-m", MODULE, "--manifest-only")

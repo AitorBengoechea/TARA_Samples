@@ -1,0 +1,30 @@
+# Qualified public graphite sources (GEN-01e; native laptop equivalence GEN-01f).
+# Source files are acquired temporarily; no permanent local copies are required.
+[material]
+material_state = "solid"
+atom_label = "C"
+reference_format = "ncmat"
+
+[sources.ncmat]
+library = "ncrystal"
+version = "4.2.10"
+file = "C_sg194_pyrolytic_graphite.ncmat"
+
+[sources.leapr]
+library = "endf"
+version = "VIII.0"
+file = "tsl_graphite.leapr"
+
+[sources.neutron_endf]
+library = "jeff"
+version = "4.0"
+file = "n_6-C-012g.jeff"
+
+[sampling]
+n_samples = 5000
+max_energy_shift_mev = 5.0
+max_amplitude_shift_pct = 5.0
+grid_partition_method = "automatic"
+automatic_partition_prominence_pct = 1.0
+domain_splitting_strategy = "systematic"
+freeze_origin = true

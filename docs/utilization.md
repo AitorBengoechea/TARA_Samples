@@ -4,7 +4,7 @@
 
 ## Quick start
 
-The [root README](../README.md#quick-start--local-graphical-application) gives the managed local setup and graphical launch commands. Use the [material catalogue](materials.md) to obtain the published dataset and inspect its scientific characterization. Supply an authorized compatible base neutron ENDF file for the mandatory NJOY ACE check.
+The [root README](../README.md#quick-start--local-graphical-application) gives the managed local setup and graphical launch commands. Use the [material catalogue](materials.md) to obtain the published dataset and inspect its scientific characterization. The mandatory NJOY ACE check uses the dataset's declared neutron evaluation, acquired temporarily with checksum verification. Historical datasets and local-only declarations require an explicit local file; matching local copies also support offline use. See [base neutron evaluation](tara_samples/command_line.md#base-neutron-evaluation).
 
 The local GUI and CLI perform real calculations. The [public interface preview](https://aitorbengoechea.github.io/TARA_Samples/) is simulation only. The hosted workflow is a separate testing facility. Local and HPC command-line utilization do not depend on Slurm or GitHub Actions.
 

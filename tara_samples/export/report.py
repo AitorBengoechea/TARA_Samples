@@ -63,6 +63,12 @@ def render_report(manifest, *, characterization=None):
     ace = manifest["ace_validation"]
     ace_file = next(record["file"] for record in samples
                     if record["sample_id"] == ace["sample_id"])
+    base_evaluation = ""
+    if source := ace.get("base_endf_source"):
+        base_evaluation = ('<p class="checknote">Base neutron evaluation: '
+                           f'{_text(source["nuclear_data_library"])} · <code>{_text(source["filename"])}</code>'
+                           f' · {_text(source["acquisition"])} acquisition. '
+                           'Exact SHA-256 and source provenance are recorded in the manifest.</p>')
     writer_check = ""
     if backend == "njoy":
         njoy_role = "ENDF generation and ACE processing."
@@ -93,7 +99,7 @@ def render_report(manifest, *, characterization=None):
         verification_number="03" if not science else "05",
         provenance_number="04" if not science else "06",
         report_script=report_science.SCRIPT if science else "",
-        ace_file=_text(ace_file), writer_check=writer_check,
+        ace_file=_text(ace_file), writer_check=writer_check, base_evaluation=base_evaluation,
         tara_version=tara_version, njoy_role=njoy_role, ncrystal_role=ncrystal_role,
         samples_logo=_logo("logo_mod.png", "image/png"), tara_logo=_logo("logo_2.jpg", "image/jpeg"),
         aprende_logo=_logo("aprende_logo.png", "image/png"),

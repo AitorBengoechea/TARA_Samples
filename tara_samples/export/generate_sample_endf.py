@@ -31,7 +31,8 @@ def main() -> None:
     parser.add_argument("temperature", type=float, help="ENDF calculation temperature in kelvin")
     parser.add_argument("count", type=int, help="Number of stochastic samples")
     parser.add_argument("output", type=Path, help="Path to a new ZIP file")
-    parser.add_argument("--base-endf", type=Path, required=True, help="Base neutron ENDF for ACE")
+    parser.add_argument("--base-endf", type=Path,
+                        help="Local neutron ENDF override (otherwise use dataset source provenance)")
     parser.add_argument("--njoy", default="njoy", help="NJOY executable name or path")
     parser.add_argument("--seed", type=int, help="Seed for sample selection")
     parser.add_argument("--n-jobs", type=int,

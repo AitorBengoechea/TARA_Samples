@@ -440,12 +440,35 @@ class ManagedLauncherTests(unittest.TestCase):
                 self.assertNotIn("TARA_SAMPLES_RUNTIME_IMAGE", os.environ)
             self.assertEqual(check.call_args.args[1], expected)
 
-    def test_explicit_base_file_required(self):
-        with (patch.object(launch.sys, "argv", ["launch.py", "--check"]),
-              redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit) as failure):
+    def test_base_file_optional_in_managed_runtime(self):
+        python = Path("/managed/venv/bin/python")
+        njoy = Path("/managed/njoy-build/njoy")
+        with (patch.object(launch.sys, "argv", ["launch.py", "--check", "--n-jobs", "1"]),
+              patch.object(launch.sys, "prefix", str(python.parent.parent)),
+              patch.object(setup, "installed_runtime", return_value=(python, njoy)),
+              patch.object(launch, "check_environment", return_value=[]) as check,
+              patch.object(launch, "version", return_value="1.1.10"),
+              patch.object(launch, "LocalServer") as server,
+              patch.dict(os.environ, {}), redirect_stdout(StringIO())):
             launch.main()
-        self.assertEqual(failure.exception.code, 2)
-        self.assertIn("--base-endf", stderr.getvalue())
+        check.assert_called_once_with(None, str(njoy))
+        server.assert_not_called()
+
+    def test_omitted_base_file_resolution_failure_is_reported(self):
+        error = "Cannot resolve base neutron ENDF: supply a local file with --base-endf"
+        with (patch.object(launch.sys, "argv",
+                           ["launch.py", "--check", "--active-env", "--n-jobs", "1"]),
+              patch.object(setup, "installed_runtime") as managed,
+              patch.object(launch, "check_environment", return_value=[error]) as check,
+              patch.object(launch, "LocalServer") as server,
+              redirect_stdout(StringIO()), redirect_stderr(StringIO()) as stderr,
+              self.assertRaises(SystemExit) as failure):
+            launch.main()
+        managed.assert_not_called()
+        check.assert_called_once_with(None, "njoy")
+        server.assert_not_called()
+        self.assertEqual(failure.exception.code, 1)
+        self.assertIn(error, stderr.getvalue())
 
     def test_active_environment_bypasses_managed_installation(self):
         with (patch.object(launch.sys, "argv", ["launch.py", "--base-endf", "base.endf", "--check", "--active-env", "--n-jobs", "1"]),

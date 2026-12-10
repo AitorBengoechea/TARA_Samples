@@ -112,33 +112,46 @@ def check_environment(base_endf, njoy_exec):
     except Exception as error:
         errors.append(f"NJOY is unavailable: {error}. Set --njoy to the installed executable.")
 
+    metadata = None
     try:
         dataset = dataset_access._dataset_path("graphite")
         with dataset.open("rb") as source:
             if not source.read(1):
                 raise ValueError("File is empty")
         if "tables" in dependencies:
-            with dependencies["tables"].open_file(dataset, mode="r"):
-                pass
+            with dependencies["tables"].open_file(dataset, mode="r") as data:
+                if base_endf is None:
+                    metadata = json.loads(data.root._v_attrs.metadata_json)
     except Exception as error:
         errors.append(f"Cannot open the graphite HDF5 dataset: {error}. "
                       "Obtain the published development dataset at materials/graphite.h5.")
 
-    try:
-        with base_endf.open("rb") as source:
-            if not source.read(1):
-                raise ValueError("File is empty")
-    except Exception as error:
-        errors.append(f"Cannot read base neutron ENDF file {base_endf}: {error}. "
-                      "Set --base-endf to the C-12 neutron ENDF file.")
+    if base_endf is None and metadata is not None:
+        try:
+            from ..export.neutron_input import source_spec
+
+            # Declaration-only preflight: download occurs per request.
+            source_spec(metadata)
+        except ValueError as error:
+            errors.append(f"Cannot resolve base neutron ENDF: {error}")
+    if base_endf is not None:
+        try:
+            with base_endf.open("rb") as source:
+                if not source.read(1):
+                    raise ValueError("File is empty")
+        except Exception as error:
+            errors.append(f"Cannot read base neutron ENDF file {base_endf}: {error}. "
+                          "Supply a compatible local file with --base-endf.")
     return errors
 
 
-def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=-1, seed=None):
+def run_pipeline(request, directory, update, *, base_endf=None, njoy_exec, n_jobs=-1, seed=None):
     """Run the existing staged NJOY pipeline in a single local workspace."""
+    from ..export import neutron_input
+
     update(STAGES[0])
     request = validate_request(request)
-    if not base_endf.is_file():
+    if base_endf is not None and not base_endf.is_file():
         raise ValueError(f"Base neutron ENDF file not found: {base_endf}. Launch with --base-endf.")
     dataset = dataset_access._dataset_path(request["material"])
     if not dataset.is_file():
@@ -147,22 +160,25 @@ def run_pipeline(request, directory, update, *, base_endf, njoy_exec, n_jobs=-1,
     seed = secrets.randbits(64) if seed is None else seed
     plan = pipeline.select(request["material"], request["temperature_k"], request["count"], seed,
                            statistical=True, n_jobs=n_jobs)
-    with TemporaryDirectory(dir=directory) as temporary:
+    with (neutron_input.resolve_for_plan(plan, base_endf, parent=directory) as resolved,
+          TemporaryDirectory(dir=directory) as temporary):
         work = Path(temporary) / "generated"
         update(STAGES[2], 0)
         if n_jobs == 1:
             pipeline.generate(plan, work, njoy_exec, n_jobs=n_jobs,
                               progress=lambda p, phase: update(STAGES[2], p, phase))
             update(STAGES[3], 0)
-            receipt = pipeline.validate(plan, work, base_endf, njoy_exec, n_jobs=n_jobs,
+            receipt = pipeline.validate(plan, work, njoy_exec=njoy_exec, n_jobs=n_jobs,
+                                        resolved_base=resolved,
                                         progress=lambda p, phase: update(STAGES[3], p, phase))
         else:
             ace_results = []
             checked = pipeline.generate(plan, work, njoy_exec, n_jobs=n_jobs, combine_validation=True,
-                                        ace_base=base_endf, ace_results=ace_results,
+                                        ace_base=resolved.path, ace_results=ace_results,
                                         progress=lambda p, phase: update(STAGES[2], p, "file_validation"))
             update(STAGES[3], 0)
-            receipt = pipeline.validate(plan, work, base_endf, njoy_exec, n_jobs=n_jobs, checked=checked,
+            receipt = pipeline.validate(plan, work, njoy_exec=njoy_exec, n_jobs=n_jobs, checked=checked,
+                                        resolved_base=resolved,
                                         ace_receipt=ace_results[0] if ace_results else None,
                                         progress=lambda p, phase: update(STAGES[3], p, phase))
         update(STAGES[4])
@@ -504,8 +520,8 @@ def _serve_with_browser(server, url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base-endf", type=Path, required=True,
-                        help="Base neutron ENDF file for the mandatory ACE check")
+    parser.add_argument("--base-endf", type=Path,
+                        help="Local neutron ENDF override (required for historical/local-only sources)")
     parser.add_argument("--n-jobs", type=int, default=-1,
                         help="NJOY workers: -1 (default, TARA automatic), 1 (serial), or a positive count")
     parser.add_argument("--njoy", help="Override the NJOY executable name or path")
@@ -516,7 +532,7 @@ def main():
     parser.add_argument("--no-browser", action="store_true", help="Print the URL without opening a browser")
     parser.add_argument("--check", action="store_true", help="Check prerequisites and exit without starting the server")
     args = parser.parse_args()
-    base_endf = args.base_endf.expanduser().resolve()
+    base_endf = None if args.base_endf is None else args.base_endf.expanduser().absolute()
     managed = None
     if not args.active_env:
         try:

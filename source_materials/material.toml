@@ -1,40 +1,61 @@
 # TARA_Samples — Material configuration template
-#
-# Copy this file to source_materials/<material>/<material>.toml and
-# complete the material identification before using it. The material name
-# comes from the directory name, not from an option in this file.
-# This template is documentation, not a configured production input.
-# Uncomment only the settings appropriate to the actual material and evidence.
-# Omitted sampling options inherit the defaults in dataset_generation/sampling_parameters.py.
+# Copy to source_materials/<material_id>.toml. The filename stem is the material ID.
+# material.toml is reserved for this inactive template; do not activate it in place.
+# Use verified public HTTPS sources or read-only local files. The repository does
+# not need a permanent copy of the input evaluations. Relative paths resolve
+# against the definition directory; local files remain outside version control.
+# Remote sources require their expected SHA-256; local checksums are optional.
+# For a file distributed inside a ZIP or TAR archive, use the public archive URL
+# and declare both archive_member and archive_sha256. sha256 identifies the
+# extracted file, NOT the archive; filename defaults to the member basename.
+# Prefer registered public files: library + version + file. The shared registry
+# contains the exact verified URL, SHA-256 and archive member (when applicable).
+# Add local_path to use a verified local copy instead of downloading.
+# For unregistered sources declare exactly one url or path instead.
+# Never publish private paths.
+# Omitted sampling options inherit dataset_generation/sampling_parameters.py.
 # TOML uses true/false (lowercase); omit optional values rather than using None.
 
 [material]
-# Required: physical state, atomic species, and actual reference library/release.
-# material_state = "solid"                  # "solid" or "liquid"; production: solids only
+# material_state = "solid"                  # production: solids only
 # atom_label = "C"                          # Example only; use the actual species
-# nuclear_data_library = "JEFF-4.0"         # Example only; use the actual source library
+# reference_format = "ncmat"                 # Required if both formats supplied
+# reference_temperature_k = 293.6           # Solid LEAPR reference block, if needed
+# temperature_k = 293.6                     # Liquid-only; not yet supported
+# secondary_label = "H"                     # When applicable
 
-# Select the source of the reference VDOS: "leapr" or "ncmat".
-# Required when both formats are present. Omit for automatic selection when
-# exactly one format is present.
-# reference_format = "ncmat"
+# Declare at least one thermal source. Each has its actual library and release;
+# the reference library is derived from the chosen reference_format.
+# Registered source example (activate the relevant table and fields):
+# [sources.ncmat]
+# library = "ncrystal"
+# version = "4.2.10"
+# file = "C_sg194_pyrolytic_graphite.ncmat"
+# local_path = "/path/to/C_sg194_pyrolytic_graphite.ncmat"  # Optional
+#
+# OR use an explicit declaration for an unregistered source.
+# The URL and checksums below are placeholders, not actual evaluated data.
+# [sources.ncmat]
+# library = "Actual library and release"
+# url = "https://example.invalid/reference.ncmat"
+# sha256 = "REPLACE_WITH_VERIFIED_SHA256"
+# filename = "reference.ncmat"              # Optional; suffix must match role
 
-# Solid LEAPR reference block selector, in K. Use the actual source label
-# if the LEAPR input has distinct temperature-dependent blocks, including
-# when LEAPR is an auxiliary reconstruction source. Not a sampling temperature.
-# reference_temperature_k = 293.6
+# [sources.leapr]
+# library = "Actual library and release"
+# path = "/path/to/reference.leapr"
+# sha256 = "OPTIONAL_EXPECTED_SHA256"
+# Alternatively, replace path with a remote archive declaration:
+# url = "https://example.invalid/thermal.zip"
+# archive_member = "library/graphite.leapr"
+# archive_sha256 = "REPLACE_WITH_VERIFIED_ARCHIVE_SHA256"
+# sha256 = "REPLACE_WITH_VERIFIED_MEMBER_SHA256"
 
-# Liquid-only fields (production of liquid datasets is not yet supported).
-# Solids use a fixed VDOS and must omit temperature_k.
-# temperature_k = 293.6                     # Positive finite liquid sampling temperature (K)
-# secondary_label = "H"                     # Actual secondary species label, if applicable
-
-[material.source_libraries]
-# Attribute each available input to its actual library/release. The reference
-# must match nuclear_data_library; every non-reference input must be declared,
-# even if it belongs to the same library. Omit entries for absent input formats.
-# ncmat = "JEFF-4.0"
-# leapr = "ENDF/B-VIII"
+# Required independent neutron evaluation for future ACE processing.
+# Acquisition verifies the bytes; it does not establish physical compatibility.
+# [sources.neutron_endf]
+# library = "Actual library and release"
+# path = "/path/to/neutron.endf"
 
 [sampling]
 # Optional material-specific scientific overrides. All eight supported keys

@@ -110,7 +110,7 @@ def render_example():
     return Template(template).substitute(material='Graphite (example)', state='solid', temperature='293.6',
         encoded='', library='Illustrative source only', deliverable='10 example stochastic evaluations + 1 reference (not generated)',
         selection=selection, science=science, verification_number='05', provenance_number='06',
-        writer_check='', ace_file='samples/sample_1.endf (example path)',
+        writer_check='', ace_file='samples/sample_1.endf (example path)', base_evaluation='',
         tara_version=' No scientific runtime was executed.', njoy_role='Example role: ENDF generation and ACE processing; not run.',
         ncrystal_role='Alternative ENDF backend; not run.', samples_logo='./logo/logo_mod.png',
         tara_logo='./logo/logo_2.jpg', aprende_logo='./logo/aprende_logo.png', report_script=report_science.SCRIPT)

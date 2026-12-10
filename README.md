@@ -25,7 +25,7 @@ git clone https://github.com/AitorBengoechea/TARA_Samples.git
 cd TARA_Samples
 ```
 
-Ensure the graphite HDF5 dataset is available at `materials/graphite.h5` and obtain a compatible C-12 base neutron ENDF evaluation. The installer does not download these scientific inputs.
+Ensure the graphite HDF5 dataset is available at `materials/graphite.h5`. For datasets with a public neutron source declaration, the exporter acquires the exact base evaluation at request time and verifies its SHA-256. Historical datasets (including the current development graphite until replacement) and local-only declarations require an explicit compatible local neutron ENDF file. Setup does not acquire scientific inputs.
 
 Install or update the isolated scientific runtime:
 
@@ -33,15 +33,23 @@ Install or update the isolated scientific runtime:
 python -m tara_samples.local.setup_local
 ```
 
-Setup selects a compatible installed scientific Python, resolves the latest official TARA `main` commit, installs its declared dependencies and builds NJOY 2016.78 in `.tara-local/`. Rerun setup to update TARA before a new calculation or job; a verified NJOY build is reused. Close the application and finish all calculations before updating. Setup records the actual installed commit and verifies the runtime. No manual virtual environment activation is required. Direct scientific Python usage and command-line export still require Python 3.13 or newer. Internet access is needed for setup and updates, not for subsequent local calculations once all inputs are available.
+Setup selects a compatible installed scientific Python, resolves the latest official TARA `main` commit, installs its declared dependencies and builds NJOY 2016.78 in `.tara-local/`. Rerun setup to update TARA before a new calculation or job; a verified NJOY build is reused. Close the application and finish all calculations before updating. Setup records the actual installed commit and verifies the runtime. No manual virtual environment activation is required. Direct scientific Python usage and command-line export still require Python 3.13 or newer. Internet access is needed for setup and updates, and for automatic source acquisition. Explicit local inputs permit offline calculations after setup.
 
 ### 2. Launch the application
 
+For a dataset declaring a public neutron evaluation:
+
 ```bash
-python -m tara_samples.local.launch --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+python -m tara_samples.local.launch
 ```
 
-Replace the example base ENDF path with your own file. The launcher automatically uses the managed scientific environment, regardless of your default Python (3.11 or newer). To verify the runtime and inputs without opening the interface, add `--check` to the launch command.
+For the historical graphite dataset, or for offline use, supply a local file:
+
+```bash
+python -m tara_samples.local.launch --base-endf /path/to/compatible-neutron.endf
+```
+
+A local override must match the recorded SHA-256 when a source declaration exists. See [source resolution](docs/tara_samples/command_line.md#base-neutron-evaluation). The launcher automatically uses the managed scientific environment, regardless of your default Python (3.11 or newer). To verify the runtime and inputs without opening the interface, add `--check` to the launch command.
 
 The launcher automatically opens a dedicated application window using a supported browser, or falls back to a normal browser tab. Select the material, enter the temperature in kelvin and choose the number of stochastic samples. Click **Generate ENDF evaluations**.
 

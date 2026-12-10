@@ -22,8 +22,10 @@ test_output.txt
 /validation_report/
 /performance_report/
 /hpc/slurm_logs/
+/hpc/.tara-inputs.*/
 /cluster_sampling/slurm_logs/
 /source_materials/*
 !/source_materials/.gitkeep
 !/source_materials/material.toml
+!/source_materials/graphite.toml
 /*.patch

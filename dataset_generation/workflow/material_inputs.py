@@ -7,6 +7,7 @@ import stat
 
 from dataset_generation import dataset_parameters as dataset
 from dataset_generation.workflow import material_catalog
+from dataset_generation.workflow.material_definition import discover_definitions
 
 
 def _prune_missing_material_parameters() -> set[str]:
@@ -72,10 +73,22 @@ def _selected_materials() -> tuple[str, ...]:
     """
     if dataset.SOURCE_MATERIALS_ROOT.is_symlink() or not dataset.SOURCE_MATERIALS_ROOT.is_dir():
         raise ValueError(f"Expected a source materials directory: {dataset.SOURCE_MATERIALS_ROOT}")
+    root = dataset.SOURCE_MATERIALS_ROOT
+    # Do not silently prune an explicit older Python definition when a flat
+    # TOML definition of the same material exists.
+    parameters = getattr(dataset, "MATERIAL_PARAMETERS", {})
+    if isinstance(parameters, dict):
+        for name in parameters:
+            if isinstance(name, str) and MATERIAL_COMPONENT.fullmatch(name) and flat_definition_path(name):
+                raise ValueError(f"Ambiguous Python and flat TOML definitions for {name!r}.")
     removed = _prune_missing_material_parameters()
     selection = dataset.SELECTED_MATERIALS
     if selection is None:
-        names = material_catalog.discover(dataset.SOURCE_MATERIALS_ROOT)
+        flat = discover_definitions(root)
+        legacy = material_catalog.discover(root)
+        if set(flat) & set(legacy):
+            raise ValueError("Ambiguous flat TOML and legacy material directories.")
+        names = tuple(sorted((*flat, *legacy)))
     elif isinstance(selection, str):
         names = (selection,)
     elif isinstance(selection, (list, tuple)):
@@ -93,10 +106,27 @@ def _selected_materials() -> tuple[str, ...]:
     if not names:
         raise ValueError(f"No material directories selected under {dataset.SOURCE_MATERIALS_ROOT}.")
     for name in names:
-        directory = dataset.SOURCE_MATERIALS_ROOT / name
-        if directory.is_symlink() or not directory.is_dir():
+        directory = root / name
+        definition = flat_definition_path(name)
+        if definition is not None:
+            if directory.exists() or directory.is_symlink():
+                raise ValueError(f"Ambiguous flat TOML and legacy material directory for {name!r}.")
+            if definition.is_symlink() or not definition.is_file():
+                raise ValueError(f"Expected a regular material definition: {definition}")
+        elif directory.is_symlink() or not directory.is_dir():
             raise ValueError(f"Expected a material directory: {directory}")
     return names
+
+
+def flat_definition_path(material: str) -> Path | None:
+    """Return the flat declaration path if present (including invalid links).
+
+    The reserved root material.toml never participates in discovery.
+    """
+    if not isinstance(material, str) or not MATERIAL_COMPONENT.fullmatch(material):
+        raise ValueError("Invalid material identifier.")
+    path = dataset.SOURCE_MATERIALS_ROOT / f"{material}.toml"
+    return path if material != "material" and (path.exists() or path.is_symlink()) else None
 
 
 def _material_templates(material: str) -> dict[str, Path]:

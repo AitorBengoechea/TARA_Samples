@@ -8,16 +8,16 @@ scientific environment using Python 3.13 or newer.
 The local interface and CLI both validate the requested count against the
 available candidates and report a shortage if too few samples qualify. For
 example, after managed installation on Linux/WSL, generate 10 stochastic
-graphite samples from the repository root:
+graphite samples from the repository root (dataset with a public source declaration):
 
 ```bash
 mkdir -p output
 .tara-local/venv/bin/python -m tara_samples.export.generate_sample_endf graphite 293.6 10 output/graphite-10.zip \
-  --seed 42 --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff \
+  --seed 42 \
   --njoy "$PWD/.tara-local/njoy-build/njoy"
 ```
 
-Use a new ZIP filename and adjust the base file path to your own evaluation.
+Use a new ZIP filename. For the historical graphite dataset, add `--base-endf /path/to/compatible-neutron.endf`.
 The local application and export CLI use [ensemble-based statistical selection](selection.md).
 The seed reproduces calibration and clustering for the same dataset and runtime.
 Each successful ENDF export contains N+1 tapes for N requested stochastic samples:
@@ -53,9 +53,37 @@ The commands above are alternatives: run `all` in a fresh output directory inste
 
 The equivalent Python module is `python -m tara_samples.ensemble /path/to/ensemble.h5 info`. Python callers can use `from tara_samples import Ensemble` to access the extracted portable file; its methods operate on export indices, not original dataset IDs. An adjacent manifest is checked when available. See [native portable ensemble tests](validation.md#portable-ensemble).
 
+## Base neutron evaluation
+
+New schema-6 datasets with `external_sources` version 1 identify the exact
+neutron evaluation used for the mandatory NJOY ACE processing check. The
+original thermal reconstruction inputs are not needed during utilization.
+Both NJOY and NCrystal export use the same neutron input policy:
+
+- A declared public URL is acquired temporarily and must match its recorded SHA-256.
+- `--base-endf` provides an offline copy; its SHA-256 must match a declared source.
+- Local-only declarations and historical datasets require `--base-endf`.
+- A historical dataset has no expected base digest; its existing explicit-file
+  and ACE digest checks remain in force. A different declared evaluation is
+  never substituted silently.
+
+The Python `generate_bundle` API likewise accepts `base_endf=None`. For new
+sources, the archive manifest records `ace_validation.base_endf_source` with the
+observed acquisition mode, library, filename, SHA-256 and public URL (when
+actually downloaded). No local or temporary path is recorded. The report names
+the base evaluation. `ace_validation.base_endf_sha256` remains the digest of the
+actual ACE input in both historical and new exports. Remote and matching local
+acquisition may legitimately differ in manifest provenance; the exact-bundle
+comparator reports this difference rather than silently ignoring it.
+
 ## Input lifetime
 
-Keep the dataset and base ENDF immutable during each request. Export compares
+Keep the dataset and base ENDF immutable during each request. New declared
+inputs are snapshotted in a private temporary directory and removed after
+success or ordinary failure. Direct and local execution retain the snapshot
+through packaging. Hosted validation removes the snapshot after creating the
+accepted receipt; the separate packaging stage uses only the validated files
+and receipt and performs no additional ACE conversion. Export compares
 the dataset digest at the start and end of dataset use. The staged route binds
 generation to the selection plan and validation/publication to the generated
 file hashes. ACE checks its first sample and the base ENDF during conversion and

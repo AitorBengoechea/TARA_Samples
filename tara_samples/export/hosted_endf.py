@@ -4,10 +4,11 @@ import argparse
 import json
 import os
 import secrets
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import pipeline as export
+from . import pipeline as export, neutron_input
 from .. import dataset as dataset_access
 from ..execution import parallel_tasks
 from ..selection import selection_plan
@@ -57,6 +58,7 @@ def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1, combine_v
     checked = None
     with tables.open_file(dataset, mode="r") as data:
         metadata, dataset_id = dataset_access._dataset_metadata(data, plan["material"], temperature, "njoy")
+        neutron_input.expected_source(metadata)
         if "selection_policy" in plan or "selection_plan_sha256" in plan:
             selection_plan.validate_statistical_plan(plan, dataset_id, metadata["n_samples"])
         else:
@@ -89,6 +91,8 @@ def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1, combine_v
                            "state": metadata["state"], "n_samples": metadata["n_samples"],
                            "sources": {".leapr": metadata.get("sources", {}).get(".leapr")}},
               "sha256": {str(key): value for key, value in files.items()}}
+    if "external_sources" in metadata:
+        record["metadata"].update(sources=metadata["sources"], external_sources=metadata["external_sources"])
     (work / "generation.json").write_text(json.dumps(record, allow_nan=False), encoding="utf-8")
     return checked
 
@@ -111,15 +115,29 @@ def _read_generation(work, plan):
     return record, files
 
 
-def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None, n_jobs=1, checked=None,
-             ace_receipt=None):
-    """Validate files (or reuse in-process checks) and perform mandatory ACE."""
+def validate(plan, work, base_endf=None, njoy_exec="njoy", *, progress=None, n_jobs=1, checked=None,
+             ace_receipt=None, resolved_base=None, legacy_base_endf=None):
+    """Validate files and ACE, retaining a verified input through receipt creation."""
+    if resolved_base is not None and (base_endf is not None or legacy_base_endf is not None):
+        raise ValueError("A resolved neutron input cannot be combined with a path override.")
     parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]) + 1)
     work = work.resolve()
-    base_endf = base_endf.resolve()
+    record, raw_files = _read_generation(work, plan)
+    if resolved_base is not None and resolved_base.plan_binding != neutron_input.plan_binding(plan):
+        raise ValueError("Resolved neutron input does not match the selection plan dataset.")
+    context = (nullcontext(resolved_base) if resolved_base is not None else
+               neutron_input.resolve_for_plan(plan, base_endf, legacy_base_endf=legacy_base_endf))
+    with context as resolved:
+        return _validate(plan, work, resolved, njoy_exec, record, raw_files,
+                         progress=progress, n_jobs=n_jobs, checked=checked, ace_receipt=ace_receipt)
+
+
+def _validate(plan, work, resolved, njoy_exec, record, raw_files, *, progress, n_jobs, checked, ace_receipt):
+    base_endf = resolved.path.resolve()
     if not base_endf.is_file():
         raise ValueError(f"Base neutron ENDF file does not exist: {base_endf}.")
-    record, raw_files = _read_generation(work, plan)
+    neutron_input.validate_ace_source(record["metadata"], resolved.provenance,
+                                      dataset_access._sha256(base_endf))
     if record["runtime"] != export._runtime_provenance(njoy_exec):
         raise ValueError("Generation and validation runtimes differ.")
     ids = [*plan["sample_ids"], 0]
@@ -155,7 +173,7 @@ def validate(plan, work, base_endf, njoy_exec="njoy", *, progress=None, n_jobs=1
         plan["material"], plan["dataset_id"], plan["dataset_sha256"], record["metadata"],
         temperature, "njoy", "native", record["runtime"], plan["selection_seed"], plan["sample_ids"],
         files, ace_hash, ace_receipt["base_endf_sha256"],
-        plan=plan,
+        plan=plan, base_endf_source=resolved.provenance,
     )
     return {"manifest": manifest, "generation_sha256": dataset_access._sha256(work / "generation.json")}
 
@@ -177,6 +195,9 @@ def publish(plan, work, receipt, output):
     if (manifest["material_state"] != record["metadata"]["state"]
             or manifest["dataset_sample_count"] != record["metadata"]["n_samples"]):
         raise ValueError("Validation receipt does not match dataset report metadata.")
+    ace = manifest["ace_validation"]
+    neutron_input.validate_ace_source(record["metadata"], ace.get("base_endf_source"),
+                                      ace["base_endf_sha256"])
     records = [manifest["reference"], *manifest["samples"]]
     if any(item["sample_id"] != sample_id or item["export_index"] != index
            or item["file"] != export._export_filename(index)
@@ -204,7 +225,9 @@ def main():
         command = sub.add_parser(name)
         command.add_argument("work", type=Path)
         if name == "validate":
-            command.add_argument("base_endf", type=Path)
+            command.add_argument("base_endf", type=Path, nargs="?", help="Explicit local neutron ENDF")
+            command.add_argument("--legacy-base-endf", type=Path,
+                                 help="Historical-only local input (ignored for declared sources)")
         if name == "publish":
             command.add_argument("output", type=Path)
     args = parser.parse_args()
@@ -217,7 +240,8 @@ def main():
         if args.stage == "generate":
             generate(plan, args.work)
         elif args.stage == "validate":
-            _job_output("receipt", validate(plan, args.work, args.base_endf))
+            _job_output("receipt", validate(plan, args.work, args.base_endf,
+                                             legacy_base_endf=args.legacy_base_endf))
         else:
             publish(plan, args.work, json.loads(os.environ["VALIDATION_RECEIPT"]), args.output)
 

@@ -16,6 +16,7 @@ import tables
 
 from dataset_generation import SCHEMA_VERSION
 from dataset_generation.persistence.json_arrays import decode_json_array
+from tara_samples._shared.source_inputs import validate_external_sources
 
 
 def _digest(value, length=64):
@@ -55,6 +56,7 @@ def _validate_provenance(info, metadata):
         raise ValueError("Invalid source evaluation digest provenance.")
     if sources["." + metadata["reference_format"]]["sha256"] != metadata["source_sha256"]:
         raise ValueError("Selected reference source digest mismatch.")
+    validate_external_sources(metadata)
     if type(metadata.get("random_seed")) is not int:
         raise ValueError("Missing or invalid effective random seed provenance.")
     if not isinstance(metadata.get("sampling_configuration"), dict):
