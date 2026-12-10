@@ -86,7 +86,7 @@ def prepare_templates(definition, stack, stage=None):
                 raise ValueError(f"Staged source checksum does not match declared SHA-256: {role}.")
             role_dir = _regular_directory(material_dir / role)
             local[role] = replace(spec, url=None, path=(role_dir / spec.filename).absolute(), sha256=digest,
-                                  archive_member=None, archive_sha256=None)
+                                  archive_member=None, archive_sha256=None, zip_ranges=False)
         specs = local
     acquired = stack.enter_context(acquire_sources(specs))
     return PreparedTemplates(definition, acquired)

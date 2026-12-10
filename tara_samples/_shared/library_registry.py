@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 import tomllib
 
-from .source_inputs import _filename, _public_url, _string, parse_source
+from .source_inputs import ACQUISITION_FIELDS, DISTRIBUTION_FIELDS, _filename, _public_url, _string, parse_source
 
 REGISTRY = Path(__file__).with_name("nuclear_data_libraries.toml")
 
@@ -44,7 +44,7 @@ def resolve_source(table, *, role, base_dir, registry=None):
     except (KeyError, TypeError):
         raise ValueError(f"No verified registry entry for {library} {version}/{role}/{filename}; "
                          "qualify the official file first, or use an explicit local path declaration.") from None
-    if not isinstance(record, dict) or set(record) - {"url", "sha256", "archive_member", "archive_sha256"}:
+    if not isinstance(record, dict) or set(record) - ({"url", "sha256"} | ACQUISITION_FIELDS | DISTRIBUTION_FIELDS):
         raise ValueError("Invalid verified library file record.")
     # The record must specify an exact public locator, even when a local copy
     # is used. It is not permissible to learn the expected digest on first use.

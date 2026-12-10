@@ -182,3 +182,72 @@ local_path = "local.endf"
             with self.assertRaisesRegex(ValueError, "No verified registry entry"):
                 registry.resolve_source({"library": library, "version": version, "file": file},
                                         role=role, base_dir=self.root, registry=data)
+
+    def test_qualified_graphite_definition_resolves_all_three_sources(self):
+        root = Path(__file__).resolve().parents[3]
+        definition = load_definition(root / "docs/dataset_generation/graphite.toml")
+        sources = definition.sources
+        self.assertEqual(set(sources), {"leapr", "ncmat", "neutron_endf"})
+        self.assertTrue(sources["leapr"].zip_ranges)
+        self.assertEqual(sources["leapr"].sha256, "519a871dc03cd664af3957c30c0713ed2a94fae5137de6c1a3bc6346ee0f70b0")
+        neutron = sources["neutron_endf"]
+        self.assertEqual(neutron.sha256, "09af11fe72d5d6cdb9f6dff7c6a8a03dfa9f11a8fb6887336fa9bbb326dbad8b")
+        self.assertEqual(neutron.distribution_sha256, "202c43e8bbea9ed530b6368cc7ef9fc919776e87bc79db5d4bbde937a999472f")
+        self.assertIsNone(neutron.archive_member)
+        self.assertIn("raw.githubusercontent.com", neutron.url)
+
+    def test_distribution_identity_survives_offline_staging_and_utilization(self):
+        self.record.clear()
+        self.record.update(url="https://example.invalid/mirror/carbon.endf", sha256=digest(PAYLOAD),
+                           distribution_url=URL, distribution_member=MEMBER,
+                           distribution_sha256=digest(self.archive))
+        definition = self.definition()
+        stage = self.root / "stage"
+        with ExitStack() as stack:
+            prepared = prepare_templates(definition, stack)
+            metadata = {"sources": {".ncmat": {key: value for key, value in prepared.records["ncmat"].items()
+                         if key in {"filename", "sha256", "nuclear_data_library"}}}}
+            prepared.extend_metadata(metadata)
+            write_stage(stage, ("graphite",), [("graphite", None, prepared, None)])
+        with ExitStack() as stack, patch.object(inputs, "_open_remote", side_effect=AssertionError("offline")):
+            restored = prepare_templates(definition, stack, read_stage(stage, ("graphite",)))
+            self.assertEqual(restored.records, metadata["external_sources"]["sources"])
+            with neutron_input.resolve(metadata, self.original, parent=self.root) as resolved:
+                self.assertEqual(resolved.provenance["distribution_url"], URL)
+                neutron_input.validate_ace_source(metadata, resolved.provenance, digest(PAYLOAD))
+                with self.assertRaises(ValueError):
+                    neutron_input.validate_ace_source(metadata, dict(resolved.provenance, distribution_member="wrong"), digest(PAYLOAD))
+        with patch.object(inputs, "_open_remote", return_value=Response(PAYLOAD)) as network:
+            with neutron_input.resolve(metadata, parent=self.root) as resolved:
+                self.assertEqual(resolved.path.read_bytes(), PAYLOAD)
+                self.assertEqual(resolved.provenance["distribution_sha256"], digest(self.archive))
+                neutron_input.validate_ace_source(metadata, resolved.provenance, digest(PAYLOAD))
+            network.assert_called_once_with(self.record["url"], inputs.DEFAULT_TIMEOUT)
+
+    def test_partial_distribution_fields_rejected(self):
+        self.record["distribution_url"] = URL
+        with self.assertRaises(ValueError):
+            self.spec()
+
+    def test_range_policy_preserved_for_offline_hpc_stage(self):
+        self.record["zip_ranges"] = True
+        definition = self.definition()
+        stage = self.root / "stage"
+        with ExitStack() as stack, patch.object(inputs, "_open_remote", side_effect=AssertionError("offline")):
+            prepared = prepare_templates(definition, stack)
+            self.assertTrue(prepared.records["neutron_endf"]["zip_ranges"])
+            write_stage(stage, ("graphite",), [("graphite", None, prepared, None)])
+        with ExitStack() as stack, patch.object(inputs, "_open_remote", side_effect=AssertionError("offline")):
+            restored = prepare_templates(definition, stack, read_stage(stage, ("graphite",)))
+            self.assertEqual(restored.records, prepared.records)
+
+    def test_publisher_download_flag_is_descriptive_only(self):
+        self.record.update(distribution_url=URL + "?download=1", distribution_member=MEMBER,
+                           distribution_sha256=digest(self.archive))
+        self.assertEqual(self.spec().distribution_url, URL + "?download=1")
+        with self.assertRaises(ValueError):
+            inputs._public_url(self.spec().distribution_url)
+        for value in (URL + "?token=secret", "https://user:password@example.invalid/file?download=1"):
+            self.record["distribution_url"] = value
+            with self.assertRaises(ValueError):
+                self.spec()

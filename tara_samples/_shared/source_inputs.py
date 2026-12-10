@@ -16,6 +16,8 @@ from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
+from .remote_zip import RangeUnavailable, RemoteZip
+
 
 ROLES = frozenset({"leapr", "ncmat", "neutron_endf"})
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}")
@@ -23,6 +25,8 @@ _CHUNK = 1024 * 1024
 DEFAULT_MAX_BYTES = 1024 ** 3
 DEFAULT_TIMEOUT = 30
 ARCHIVE_FIELDS = frozenset({"archive_member", "archive_sha256"})
+DISTRIBUTION_FIELDS = frozenset({"distribution_url", "distribution_member", "distribution_sha256"})
+ACQUISITION_FIELDS = ARCHIVE_FIELDS | {"zip_ranges"}
 REGISTRY_FIELDS = frozenset({"registry_library", "registry_version"})
 
 
@@ -90,6 +94,24 @@ def _validate_registry_identity(library, version):
         _string(version, "registry version")
 
 
+def distribution_identity(source):
+    """Authoritative distribution identity, not a network acquisition locator."""
+    if source.distribution_url is None:
+        return {}
+    return {key: getattr(source, key) for key in DISTRIBUTION_FIELDS}
+
+
+def _distribution_identity(url, member, digest):
+    if all(value is None for value in (url, member, digest)):
+        return
+    # Descriptive publisher links may have the fixed public download flag.
+    # This never relaxes the HTTPS acquisition/redirect URL policy.
+    _public_url(_string(url, "distribution URL").removesuffix("?download=1"))
+    if member is None or digest is None:
+        raise ValueError("Specify all authoritative distribution fields together.")
+    _archive_identity(member, digest)
+
+
 def remote_location(source):
     """Public acquisition locator shared by declared and acquired sources."""
     if source.url is None:
@@ -97,6 +119,8 @@ def remote_location(source):
     result = {"url": source.url}
     if source.archive_member is not None:
         result.update(archive_member=source.archive_member, archive_sha256=source.archive_sha256)
+    if source.zip_ranges:
+        result["zip_ranges"] = True
     return result
 
 
@@ -112,6 +136,10 @@ class SourceSpec:
     archive_sha256: str | None = None
     registry_library: str | None = None
     registry_version: str | None = None
+    zip_ranges: bool = False
+    distribution_url: str | None = None
+    distribution_member: str | None = None
+    distribution_sha256: str | None = None
 
     def __post_init__(self):
         _string(self.library, "library")
@@ -123,6 +151,13 @@ class SourceSpec:
             raise ValueError("Specify exactly one source url or path unless using a registered local copy.")
         if self.registry_library is not None and self.sha256 is None:
             raise ValueError("Registered sources require an expected SHA-256.")
+        _distribution_identity(self.distribution_url, self.distribution_member, self.distribution_sha256)
+        if self.distribution_sha256 is not None:
+            object.__setattr__(self, "distribution_sha256", self.distribution_sha256.lower())
+            if self.sha256 is None:
+                raise ValueError("Authoritative distribution identity requires a verified member SHA-256.")
+        if type(self.zip_ranges) is not bool or (self.zip_ranges and self.archive_member is None):
+            raise ValueError("ZIP ranges require an archive member declaration.")
         _archive_identity(self.archive_member, self.archive_sha256)
         if self.archive_member is not None:
             if self.url is None:
@@ -142,7 +177,7 @@ class SourceSpec:
 
 def parse_source(table, *, base_dir):
     """Resolve a TOML source table, without opening the file or URL."""
-    if not isinstance(table, dict) or set(table) - ({"library", "filename", "sha256", "url", "path"} | ARCHIVE_FIELDS):
+    if not isinstance(table, dict) or set(table) - ({"library", "filename", "sha256", "url", "path"} | ACQUISITION_FIELDS | DISTRIBUTION_FIELDS):
         raise ValueError("Unknown source declaration key or invalid source table.")
     if ("url" in table) == ("path" in table):
         raise ValueError("Specify exactly one source url or path.")
@@ -159,7 +194,9 @@ def parse_source(table, *, base_dir):
         default_name = path.name
     return SourceSpec(library=table.get("library"), filename=table.get("filename", default_name),
                       sha256=table.get("sha256"), url=url, path=path,
-                      archive_member=member, archive_sha256=archive_digest)
+                      archive_member=member, archive_sha256=archive_digest,
+                      zip_ranges=table.get("zip_ranges", False),
+                      **{key: table[key] for key in DISTRIBUTION_FIELDS if key in table})
 
 
 class _HTTPSRedirect(HTTPRedirectHandler):
@@ -257,6 +294,17 @@ def _extract_tar(archive, member, target, max_bytes):
 
 
 def _acquire_archive(spec, target, timeout, max_bytes):
+    if spec.zip_ranges:
+        try:
+            with RemoteZip(spec.url, opener=_open_remote, validate_url=_public_url,
+                           timeout=timeout, max_bytes=max_bytes) as archive:
+                return _extract_zip(archive, spec.archive_member, target, max_bytes)
+        except RangeUnavailable:
+            # Only an unavailable initial probe permits full archive fallback.
+            # Bad metadata, member identity or changed responses fail closed.
+            pass
+        except (zipfile.BadZipFile, EOFError, NotImplementedError, RuntimeError) as error:
+            raise ValueError("Cannot read the declared remote ZIP member.") from error
     # Keep the distribution archive separate from the caller-visible snapshot.
     # Only the selected, independently verified member survives acquisition.
     with TemporaryDirectory(prefix="archive-", dir=target.parent) as directory:
@@ -285,6 +333,10 @@ class AcquiredSource:
     registry_library: str | None = None
     registry_version: str | None = None
     acquired_locally: bool = False
+    zip_ranges: bool = False
+    distribution_url: str | None = None
+    distribution_member: str | None = None
+    distribution_sha256: str | None = None
 
     def provenance(self):
         """Return the observed identity, never the temporary or local path."""
@@ -292,6 +344,7 @@ class AcquiredSource:
                   "sha256": self.sha256, "acquisition": "local" if self.acquired_locally or self.url is None else "remote"}
         result.update(remote_location(self))
         result.update(registry_identity(self))
+        result.update(distribution_identity(self))
         return result
 
 
@@ -330,7 +383,9 @@ def acquire_sources(sources, *, parent=None, timeout=DEFAULT_TIMEOUT, max_bytes=
                 raise ValueError(f"SHA-256 mismatch for {role} ({spec.filename}).")
             staged[role] = AcquiredSource(target, spec.filename, spec.library, digest, spec.url,
                                           spec.archive_member, spec.archive_sha256,
-                                          spec.registry_library, spec.registry_version, spec.path is not None)
+                                          spec.registry_library, spec.registry_version, spec.path is not None,
+                                          zip_ranges=spec.zip_ranges,
+                                          **distribution_identity(spec))
         yield staged
 
 
@@ -364,13 +419,25 @@ def validate_external_sources(metadata):
         mode = record.get("acquisition")
         archive_fields = set(record) & ARCHIVE_FIELDS
         registry_fields = set(record) & REGISTRY_FIELDS
+        distribution_fields = set(record) & DISTRIBUTION_FIELDS
+        range_fields = {"zip_ranges"} if "zip_ranges" in record else set()
+        if distribution_fields not in (set(), DISTRIBUTION_FIELDS):
+            raise ValueError("Invalid authoritative distribution fields.")
+        if distribution_fields:
+            _distribution_identity(record["distribution_url"], record["distribution_member"],
+                                   record["distribution_sha256"])
+            if (not isinstance(record["distribution_sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", record["distribution_sha256"])):
+                raise ValueError("Invalid authoritative distribution SHA-256.")
+        if range_fields and (record["zip_ranges"] is not True or not archive_fields):
+            raise ValueError("Invalid ZIP range provenance.")
         locator = {"url"} if "url" in record else set()
         if (mode not in ("remote", "local") or archive_fields not in (set(), ARCHIVE_FIELDS)
                 or registry_fields not in (set(), REGISTRY_FIELDS)
                 or ((mode == "remote" or registry_fields) and not locator)
                 or (mode == "local" and locator and not registry_fields)
                 or (archive_fields and not locator)
-                or set(record) != required | registry_fields | locator | archive_fields):
+                or set(record) != required | registry_fields | locator | archive_fields | range_fields | distribution_fields):
             raise ValueError("Invalid external source record fields.")
         if registry_fields:
             _validate_registry_identity(record["registry_library"], record["registry_version"])

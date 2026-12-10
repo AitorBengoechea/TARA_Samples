@@ -109,3 +109,31 @@ class ArchiveNeutronTests(unittest.TestCase):
                     self.fail("Wrong dataset accepted")
             fetch.assert_not_called()
         self.assertFalse(list(self.root.glob("tara-inputs-*")))
+
+    def test_verified_mirror_and_authoritative_distribution_in_real_hdf5(self):
+        self.record.pop("archive_member")
+        self.record.pop("archive_sha256")
+        mirror = "https://example.invalid/mirror/C12.endf"
+        self.record.update(url=mirror, distribution_url=URL, distribution_member=MEMBER,
+                           distribution_sha256=digest(self.archive),
+                           registry_library="test", registry_version="1.0")
+        with tables.open_file(self.hdf5, mode="a") as data:
+            data.root._v_attrs.metadata_json = json.dumps(self.metadata)
+        self.plan["dataset_sha256"] = dataset._sha256(self.hdf5)
+        with patch.object(source_inputs, "_open_remote", return_value=Response(PAYLOAD)) as fetch:
+            with neutron_input.resolve_for_plan(self.plan, parent=self.root) as resolved:
+                self.assertEqual(resolved.provenance, self.record)
+                self.assertEqual(resolved.path.read_bytes(), PAYLOAD)
+                neutron_input.validate_ace_source(self.metadata, resolved.provenance, digest(PAYLOAD))
+                for field in source_inputs.DISTRIBUTION_FIELDS:
+                    invalid = dict(resolved.provenance)
+                    invalid.pop(field)
+                    with self.assertRaises(ValueError):
+                        neutron_input.validate_ace_source(self.metadata, invalid, digest(PAYLOAD))
+            fetch.assert_called_once_with(mirror, source_inputs.DEFAULT_TIMEOUT)
+        with patch.object(source_inputs, "_open_remote", side_effect=AssertionError("offline")):
+            with neutron_input.resolve_for_plan(self.plan, self.local, parent=self.root) as resolved:
+                self.assertEqual(resolved.provenance["distribution_url"], URL)
+                self.assertNotIn("url", resolved.provenance)
+                neutron_input.validate_ace_source(self.metadata, resolved.provenance, digest(PAYLOAD))
+        self.assertFalse(resolved.path.exists())

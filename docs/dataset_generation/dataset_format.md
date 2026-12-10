@@ -97,8 +97,14 @@ locator even if generation uses a local copy. An archive locator
 additionally contains `archive_member` (exact member name) and
 `archive_sha256` (distribution archive identity); `sha256` continues to identify
 the extracted evaluation bytes. Both archive fields are present together or absent.
-The full archive digest is checked when downloading the archive; an offline
-copy checks the evaluation digest, not a distribution that was never downloaded.
+The full archive digest is checked on complete archive downloads. Optional
+`zip_ranges: true` identifies an enabled selective ZIP acquisition policy, not
+an assertion that the full archive was verified in this run. Selective access
+and offline copies verify the evaluation digest. When a byte-identical individual
+mirror is used, optional `distribution_url`, `distribution_member` and
+`distribution_sha256` preserve the independently qualified official distribution
+identity; these fields are descriptive and retained together, including in the
+neutron ACE source receipt. The actual remote acquisition URL is `url`.
 Local and temporary paths are excluded. The existing extension-keyed `sources` field
 remains unchanged and must agree with the corresponding thermal source records.
 Historical datasets and legacy generation may omit the extension. Publication

@@ -9,8 +9,13 @@ website = "https://www.nndc.bnl.gov/endf-releases/"
 [libraries.endf.releases."VIII.0"]
 label = "ENDF/B-VIII.0"
 url = "https://www.nndc.bnl.gov/endf-b8.0/"
-# Pending: exact LEAPR archive member and archive/member SHA-256 verification.
-# Official distribution: https://www.nndc.bnl.gov/endf-b8.0/download.html
+# NNDC publisher checksums and member identity verified on the laptop.
+[libraries.endf.releases."VIII.0".files.leapr."tsl_graphite.leapr"]
+url = "https://www.nndc.bnl.gov/endf-b8.0/zips/ENDF-B-VIII.0_thermal_scatt.zip"
+archive_member = "ENDF-B-VIII.0_thermal_scatt/tsl-crystalline-graphite.leapr"
+archive_sha256 = "042552d380e7fc3a1e7db948523b317ebaff260a08f5c8a786e94918e6e838f8"
+sha256 = "519a871dc03cd664af3957c30c0713ed2a94fae5137de6c1a3bc6346ee0f70b0"
+zip_ranges = true
 
 [libraries.jeff]
 name = "JEFF"
@@ -20,8 +25,14 @@ website = "https://databank.io.oecd-nea.org/data/jeff/jeff_official/"
 [libraries.jeff.releases."4.0"]
 label = "JEFF-4.0"
 url = "https://databank.io.oecd-nea.org/data/jeff/40/"
-# Pending: exact C-12 file and SHA-256 from the official 593-file distribution.
-# Official record: https://data.oecd-nea.org/records/e9ajn-a3p20
+# Official archive verified on the laptop. The TARA mirror is byte-identical;
+# use it for routine requests because programmatic OECD-NEA access returned 403.
+[libraries.jeff.releases."4.0".files.neutron_endf."n_6-C-012g.jeff"]
+url = "https://raw.githubusercontent.com/AitorBengoechea/TARA/9946f6561f85a04e302e58bf131493bfc47a1750/tests/fixtures/n_6-C-012g.jeff"
+sha256 = "09af11fe72d5d6cdb9f6dff7c6a8a03dfa9f11a8fb6887336fa9bbb326dbad8b"
+distribution_url = "https://data.oecd-nea.org/records/e9ajn-a3p20/files/JEFF40-Evaluations-Neutron-593.zip?download=1"
+distribution_member = "n_6-C-012g.jeff"
+distribution_sha256 = "202c43e8bbea9ed530b6368cc7ef9fc919776e87bc79db5d4bbde937a999472f"
 
 [libraries.ncrystal]
 name = "NCrystal"

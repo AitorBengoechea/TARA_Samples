@@ -55,12 +55,16 @@ The `file` key identifies the registry record; `archive_member` gives its exact
 path in the distribution, which may have a different basename. Do not select
 `latest`, infer member names, guess checksums, or replace a registered release
 with a different release. Unknown files/releases fail before acquisition.
-The initial registry contains the pinned NCrystal graphite file and the ENDF/B-VIII.0
-and JEFF-4.0 release pages; the latter's graphite LEAPR and carbon neutron file
-records are pending verification from the official distributions. Until those
-records are qualified, use an explicit source declaration if working with your
-own files. The approved [graphite definition draft](graphite.toml) is not active
-or ready to run until those records are completed.
+The registry contains verified graphite records for NCrystal 4.2.10,
+ENDF/B-VIII.0 crystalline graphite LEAPR and JEFF-4.0 C-12 neutron ENDF.
+The [graphite definition](graphite.toml) selects these records. Native scientific
+equivalence and real HPC qualification remain separate. The neutron evaluation
+uses a version-pinned public TARA copy, independently verified byte-for-byte
+against the official OECD-NEA ZIP member. Its registry record separately retains
+`distribution_url`, `distribution_member` and `distribution_sha256` for the
+authoritative distribution. Those fields are descriptive, not download targets.
+Programmatic OECD-NEA access returned HTTP 403; the mirror is the preferred
+individual acquisition location. The registry does not bypass access controls.
 
 ### Explicit declarations for unregistered files
 
@@ -113,7 +117,7 @@ archive_sha256 = "REPLACE_WITH_VERIFIED_ARCHIVE_SHA256"
 sha256 = "REPLACE_WITH_VERIFIED_MEMBER_SHA256"
 ```
 
-These are illustrative declarations, not production URLs or checksums. The
+These are illustrative declarations, not production URLs or checksums. By default, the
 complete archive is downloaded into temporary storage and verified before
 opening it. Only the exactly named regular file is copied and verified; missing,
 duplicate or non-regular members are rejected. The archive is removed immediately
@@ -125,9 +129,15 @@ offline operation provide the extracted file as registered `local_path` or
 explicit `path` with its member checksum.
 HPC stages only verified members and preserves their original acquisition
 provenance. Prefer direct file URLs where available, especially for routine
-neutron ENDF acquisition, to avoid repeated full-library downloads. HTTP range
-retrieval is not yet implemented or provider-qualified; the fallback downloads
-the entire declared archive (not the whole library if a sublibrary suffices).
+neutron ENDF acquisition, to avoid repeated full-library downloads. For a verified
+ZIP provider supporting HTTP byte ranges, opt in with
+`zip_ranges = true` on the archive record. The standard-library ZIP reader uses
+bounded range requests for archive metadata and the selected member. It verifies
+the member SHA-256, not the digest of the complete archive. If the initial probe
+cannot establish range support, the full verified archive route remains available;
+inconsistent responses after the probe fail closed. The NNDC graphite LEAPR
+record enables this policy based on an observed HTTP 206 response. TAR acquisition
+remains unchanged. The full archive identity is retained even for selective access.
 
 During migration, the existing `source_materials/<material>/<material>.toml`
 (or `material.toml` inside the directory), local LEAPR/NCMAT files, and explicit
