@@ -6,14 +6,14 @@ TARA_Samples provides material-specific ensembles of vibrational densities of st
 
 The catalogue identifies the reference nuclear data evaluation and the scientific basis of the sampling. Each material page describes the reference VDOS, the resulting spectral variability, its physical implications and the limitations of the available evidence. The compact HDF5 datasets preserve the reference and stochastic reconstruction parameters for processing with [TARA](https://github.com/AitorBengoechea/TARA).
 
-[Interactive material documentation](https://aitorbengoechea.github.io/TARA_Samples/) is available for fixed-VDOS solids. The repository material pages remain a static fallback.
+[Interactive material documentation](https://aitorbengoechea.github.io/TARA_Samples/) is the production view for fixed-VDOS solids. Other material models retain their existing repository pages.
 
 ## Available solids
 
 <!-- BEGIN GENERATED SOLIDS -->
 | Material | Reference library | Sampling basis | Dataset |
 | --- | --- | --- | --- |
-| [Graphite](materials/graphite.md) | JEFF-4.0 | [Default exploration (graphite-based)](#sampling-basis) | [HDF5](../materials/graphite.h5) |
+| [Graphite](https://aitorbengoechea.github.io/TARA_Samples/materials/graphite.html) | JEFF-4.0 | [Default exploration (graphite-based)](#sampling-basis) | [HDF5](../materials/graphite.h5) |
 <!-- END GENERATED SOLIDS -->
 
 > **Prototype under development.** Published datasets support exploratory sensitivity studies. Consult the individual material pages for available characterization and qualification; the catalogue itself does not establish experimentally qualified uncertainty.

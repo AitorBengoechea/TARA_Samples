@@ -1,7 +1,7 @@
 """Read-only presentation of stored fixed-VDOS solid characterization.
 
-The Markdown page uses static HTML tables/details supported by GitHub. The
-standalone HTML view adds progressive enhancement for temperature selection.
+The standalone HTML page uses static tables/details with progressive
+enhancement for temperature selection.
 No thermodynamic calculation or backend invocation is performed here.
 """
 from base64 import b64encode
@@ -68,7 +68,7 @@ def relative_statistics(reference, physical):
     return (*[fmt(x, True) for x in deviations], fmt(sd))
 
 
-def thermodynamic_content(ref, stats, hists, values, columns, count, figure_dir, histogram_figure):
+def thermodynamic_content(ref, stats, values, columns, count):
     physical = table(['Parameter', 'Convention'], [
         ('Physical model', 'Harmonic approximation'), ('VDOS model', 'Temperature-independent'),
         ('Atomic mass [amu]', f"{ref['mass_amu']:.8g}"),
@@ -86,7 +86,6 @@ def thermodynamic_content(ref, stats, hists, values, columns, count, figure_dir,
         'Relative SD = 100 × population SD / |reference|. Positive and negative deviations indicate values above and below the reference. '
         'Zero references yield N/A; near-zero references can produce very large percentages. Absolute statistics remain in the HDF5.</p>')
     groups = {}
-    figs, histograms = {}, []
     for i, (prop, temp, unit) in enumerate(columns):
         label = LABELS.get(prop, prop)
         row = [f'{label} [{UNITS.get(unit, unit)}]', f'{values[i]:.8g}']
@@ -99,13 +98,6 @@ def thermodynamic_content(ref, stats, hists, values, columns, count, figure_dir,
                 row[0] += ' †'
             row.extend(rel)
         groups.setdefault(temp, []).append(row)
-        if stats is not None and prop in {'cv', 'entropy', 'internal_energy', 'msd'} and temp == ref['temperatures_k'][0]:
-            svg = histogram_figure(f'{label} at {temp:g} K', hists[i], unit)
-            if svg:
-                filename = f'{prop}_distribution.svg'
-                figs[filename] = svg
-                histograms.append(figure(f'{label} distribution', f'{figure_dir}/{filename}',
-                    f'All {count:,} accepted stochastic spectra at {temp:g} K; dashed line: reference.'))
     headers = ['Property', 'Reference'] + (['P5 [%]', 'Median [%]', 'P95 [%]', 'SD [%]'] if stats is not None else [])
     parts = ['<p>Harmonic characterization. Reference values are absolute; ensemble statistics are relative to the reference.</p>', convention]
     if stats is None:
@@ -120,9 +112,7 @@ def thermodynamic_content(ref, stats, hists, values, columns, count, figure_dir,
     if groups:
         parts.append('<h3>Temperature-dependent properties</h3>')
         parts.append('<div id="temperature-tables">\n' + '\n'.join(details(f'{temp:g} K', group_table(rows), opened=(i == 0), temperature=True) for i, (temp, rows) in enumerate(groups.items())) + '\n</div>')
-    if histograms:
-        parts.append(details(f'Distributions at {ref["temperatures_k"][0]:g} K', '\n'.join(histograms)))
-    return '\n\n'.join(parts), figs
+    return '\n\n'.join(parts)
 
 
 def render_page(path, identifier, name, meta, count, energy, cases, configs, rows, engines, thermo, figures, marker, basis):
@@ -177,8 +167,7 @@ def render_page(path, identifier, name, meta, count, energy, cases, configs, row
         '<p><strong>Characterization pending.</strong> No verified processed scattering-law ensemble or cross-section statistics are supplied. Thermodynamic or VDOS spread cannot be interpreted directly as neutron cross-section spread.</p>',
         '<h2>4. Construction of the stochastic ensemble</h2>', f'<p>{count:,} accepted stochastic spectra. Assigned perturbation bounds are not pointwise bounds on final spectral densities; deformation, amplitude transitions and normalization can redistribute density.</p>', *construction,
         '<h2>5. Access and provenance</h2>', f'<p><strong>{download}</strong> — {path.stat().st_size/1_000_000:.2f} MB</p>', versions])
-    markdown = marker + '\n\n' + f'[Interactive material page](https://aitorbengoechea.github.io/TARA_Samples/materials/{identifier}.html)\n\n' + fragment + '\n'
-    return markdown, standalone_html(marker, name, fragment, identifier, figures)
+    return standalone_html(marker, name, fragment, identifier, figures)
 
 
 def standalone_html(marker, name, fragment, identifier, figures):

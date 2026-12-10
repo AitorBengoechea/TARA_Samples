@@ -19,7 +19,7 @@ TARA_Samples provides material-specific ensembles of vibrational densities of st
 
 The catalogue identifies the reference nuclear data evaluation and the scientific basis of the sampling. Each material page describes the reference VDOS, the resulting spectral variability, its physical implications and the limitations of the available evidence. The compact HDF5 datasets preserve the reference and stochastic reconstruction parameters for processing with [TARA](https://github.com/AitorBengoechea/TARA).
 
-[Interactive material documentation](https://aitorbengoechea.github.io/TARA_Samples/) is available for fixed-VDOS solids. The repository material pages remain a static fallback.
+[Interactive material documentation](https://aitorbengoechea.github.io/TARA_Samples/) is the production view for fixed-VDOS solids. Other material models retain their existing repository pages.
 
 ## Available solids
 
@@ -115,6 +115,15 @@ def sampling_basis(configuration: dict) -> str:
     return "Unrecorded" if basis is None else _label(basis)
 
 
+PAGES_URL = "https://aitorbengoechea.github.io/TARA_Samples/"
+
+
+def material_page_extension(entry: dict) -> str:
+    """Use one production page per material; preserve legacy model compatibility."""
+    return "html" if (entry.get("material_state") == "solid" and
+                      entry.get("temperature_model") == "fixed_vdos") else "md"
+
+
 def _material_rows(materials: list[dict]) -> tuple[list[str], list[str]]:
     """Return solid and liquid table rows in manifest order."""
     if not isinstance(materials, list):
@@ -135,8 +144,10 @@ def _material_rows(materials: list[dict]) -> tuple[list[str], list[str]]:
         if not isinstance(configuration, dict):
             raise ValueError(f"{material_id}: sampling_configuration must be an object.")
         state = entry["material_state"]
+        extension = material_page_extension(entry)
+        prefix = PAGES_URL if extension == "html" else ""
         columns = [
-            f"[{name}](materials/{quote(material_id, safe='')}.md)",
+            f"[{name}]({prefix}materials/{quote(material_id, safe='')}.{extension})",
             _cell(entry["nuclear_data_library"]),
             f"[{sampling_basis(configuration)}](#sampling-basis)",
             f"[HDF5](../materials/{quote(material_id, safe='')}.h5)",

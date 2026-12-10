@@ -45,8 +45,8 @@ class MaterialDocumentationTests(unittest.TestCase):
     def test_generic_page_and_reference_figure_are_deterministic_and_read_only(self):
         digest=hashlib.sha256(self.path.read_bytes()).hexdigest()
         outputs=doc.generate(self.root)
-        page=(self.root/'docs/materials/testium.md').read_text()
-        html=(self.root/'docs/materials/testium.html').read_text()
+        page=(self.root/'docs/materials/testium.html').read_text()
+        self.assertFalse((self.root/'docs/materials/testium.md').exists())
         self.assertIn('<h1>Testium</h1>',page)
         self.assertIn('Assigned energy displacement [meV]',page)
         self.assertIn('±2',page)
@@ -54,8 +54,7 @@ class MaterialDocumentationTests(unittest.TestCase):
         self.assertIn('Characterization pending',page)
         self.assertIn('href="../../materials/testium.h5"',page)
         self.assertIn('href="../../README.md#',page)
-        self.assertIn('src="figures/testium/reference_vdos.svg"',page)
-        self.assertIn('data:image/svg+xml;base64,',html)
+        self.assertIn('data:image/svg+xml;base64,',page)
         self.assertIn('Not reported',page)
         self.assertNotIn(digest,page)  # Detailed identifiers remain in HDF5, not the visible page.
         self.assertFalse((self.root/'docs/testium.md').exists())
@@ -87,7 +86,7 @@ class MaterialDocumentationTests(unittest.TestCase):
             doc.generate(self.root,check=True)
         self.assertFalse((self.root/'docs/materials/testium.md').exists())
         doc.generate(self.root)
-        p=self.root/'docs/materials/testium.md'; p.write_text(p.read_text()+'stale')
+        p=self.root/'docs/materials/testium.html'; p.write_text(p.read_text()+'stale')
         with self.assertRaisesRegex(ValueError,'stale'):
             doc.generate(self.root,check=True)
         self.assertTrue(p.read_text().endswith('stale'))
@@ -105,7 +104,7 @@ class MaterialDocumentationTests(unittest.TestCase):
             catalogue.material_ids([{'material_id':'../private'}])
 
     def test_authored_page_and_symlink_are_not_overwritten(self):
-        p=self.root/'docs/materials/testium.md'; p.parent.mkdir(); p.write_text('authored page')
+        p=self.root/'docs/materials/testium.html'; p.parent.mkdir(); p.write_text('authored page')
         with self.assertRaisesRegex(ValueError,'non-generated'):
             doc.generate(self.root)
         self.assertEqual(p.read_text(),'authored page')
@@ -131,6 +130,48 @@ class MaterialDocumentationTests(unittest.TestCase):
         self.assertFalse((self.root/'docs/materials/figures/testium/reference_vdos.svg').exists())
         doc.generate(self.root,check=True)
 
+    def test_fixed_vdos_migration_removes_only_owned_outputs(self):
+        doc.generate(self.root)
+        pages = self.root / 'docs/materials'
+        obsolete = pages / 'testium.md'
+        obsolete.write_text(doc.MARKER + '\nPrevious generated fallback')
+        unrelated = pages / 'another.md'
+        unrelated.write_text(doc.MARKER + '\nAnother material')
+        html = (pages / 'testium.html').read_bytes()
+        figures = pages / 'figures/testium'
+        reference = (figures / 'reference_vdos.svg').read_bytes()
+        obsolete_figures = [figures / name for name in (
+            'cv_distribution.svg', 'entropy_distribution.svg',
+            'internal_energy_distribution.svg', 'msd_distribution.svg',
+            'cv_temperature.svg', 'msd_temperature.svg')]
+        for path in obsolete_figures:
+            path.write_text(doc.MARKER + '\nPrevious generated figure')
+        authored_figure = figures / 'authored.svg'
+        authored_figure.write_text('<svg/>')
+        other_figures = pages / 'figures/another'
+        other_figures.mkdir()
+        other = other_figures / 'cv_distribution.svg'
+        other.write_text(doc.MARKER + '\nOther material')
+        before = self.path.read_bytes(), self.manifest.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            doc.generate(self.root, selected='testium', check=True)
+        self.assertTrue(obsolete.exists())
+        self.assertTrue(all(path.exists() for path in obsolete_figures))
+        doc.generate(self.root, selected='testium')
+        self.assertFalse(obsolete.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertEqual((pages / 'testium.html').read_bytes(), html)
+        self.assertTrue(all(not path.exists() for path in obsolete_figures))
+        self.assertEqual((figures / 'reference_vdos.svg').read_bytes(), reference)
+        self.assertEqual(authored_figure.read_text(), '<svg/>')
+        self.assertTrue(other.exists())
+        self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+        obsolete.write_text('Authored notes')
+        doc.generate(self.root)
+        self.assertEqual(obsolete.read_text(), 'Authored notes')
+        self.assertFalse(unrelated.exists())
+        doc.generate(self.root, check=True)
+
     def test_symbolic_link_in_material_documentation_root_is_rejected(self):
         pages=self.root/'docs/materials'
         pages.symlink_to(self.root/'materials',target_is_directory=True)
@@ -152,9 +193,8 @@ class MaterialDocumentationTests(unittest.TestCase):
         with tables.open_file(self.path,'a') as f:
             f.create_group(f.root.reference,'thermodynamics'); e=f.create_group('/','ensemble');f.create_group(e,'thermodynamics')
         modules={'dataset_generation.persistence.reference_thermodynamics':SimpleNamespace(read_reference_thermodynamics=lambda f:ref),'dataset_generation.persistence.ensemble_thermodynamics':SimpleNamespace(read_ensemble_thermodynamics=lambda f,accepted_samples:(stats,hist)),'dataset_generation.analysis.thermodynamic_definitions':SimpleNamespace(PROPERTY_COLUMNS=cols)}
-        html_pages = {}
         with patch.dict(sys.modules,modules):
-            page,figures=doc.render_material(self.path,self.entry,html_pages=html_pages)
+            page,figures=doc.render_material(self.path,self.entry)
         self.assertIn('All 3 accepted stochastic spectra',page)
         self.assertIn('Zero-point energy [meV/atom]',page)
         self.assertIn('SD [%]',page)
@@ -164,10 +204,12 @@ class MaterialDocumentationTests(unittest.TestCase):
         self.assertIn('<h3>Temperature-independent properties</h3>',page)
         self.assertIn('293.6 K',page)
         self.assertIn('600 K',page)
-        self.assertNotIn('<script>',page)
-        self.assertIn('aria-pressed',html_pages['testium'])
-        self.assertIn('active-temperature-table',html_pages['testium'])
-        self.assertEqual(set(figures), {'reference_vdos.svg','cv_distribution.svg','msd_distribution.svg'})
+        self.assertIn('<script>',page)
+        self.assertIn('aria-pressed',page)
+        self.assertIn('active-temperature-table',page)
+        self.assertEqual(set(figures), {'reference_vdos.svg'})
+        self.assertEqual(page.count('data:image/svg+xml;base64,'), 1)
+        self.assertNotIn('Distributions at', page)
         for svg in figures.values():
             ElementTree.fromstring(svg)
 

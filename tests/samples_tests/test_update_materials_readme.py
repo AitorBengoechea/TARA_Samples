@@ -66,6 +66,18 @@ class UpdateMaterialsReadmeTests(unittest.TestCase):
         self.assertNotIn("293.6", rendered)
         self.assertIn("*Explanation of default sampling for solids.*", rendered)
 
+    def test_fixed_vdos_solids_link_directly_to_pages(self):
+        solid = {**GRAPHITE, "temperature_model": "fixed_vdos"}
+        rendered = update_materials_readme.render_readme(MATERIALS_TEMPLATE, [solid])
+        self.assertIn("[Graphite](https://aitorbengoechea.github.io/TARA_Samples/materials/graphite.html)", rendered)
+        self.assertNotIn("materials/graphite.md", rendered)
+        # Never route a non-fixed model to the fixed-VDOS view.
+        for model in (None, "temperature_dependent"):
+            with self.subTest(model=model):
+                rendered = update_materials_readme.render_readme(
+                    MATERIALS_TEMPLATE, [{**solid, "temperature_model": model}])
+                self.assertIn("[Graphite](materials/graphite.md)", rendered)
+
     def test_legacy_fixture_and_empty_liquids(self):
         rendered = update_materials_readme.render_readme(MATERIALS_TEMPLATE, [GRAPHITE])
         self.assertIn("| [Graphite](materials/graphite.md) | JEFF-4.0 | [Unrecorded](#sampling-basis) | [HDF5](../materials/graphite.h5) |", rendered)
