@@ -1,5 +1,5 @@
-# Graphite source identities verified in GEN-01e. Native equivalence pending.
-# Copy to source_materials/graphite.toml only after relocating the legacy directory.
+# Qualified public graphite sources (GEN-01e; native laptop equivalence GEN-01f).
+# Source files are acquired temporarily; no permanent local copies are required.
 [material]
 material_state = "solid"
 atom_label = "C"

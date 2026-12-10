@@ -185,7 +185,7 @@ local_path = "local.endf"
 
     def test_qualified_graphite_definition_resolves_all_three_sources(self):
         root = Path(__file__).resolve().parents[3]
-        definition = load_definition(root / "docs/dataset_generation/graphite.toml")
+        definition = load_definition(root / "source_materials/graphite.toml")
         sources = definition.sources
         self.assertEqual(set(sources), {"leapr", "ncmat", "neutron_endf"})
         self.assertTrue(sources["leapr"].zip_ranges)

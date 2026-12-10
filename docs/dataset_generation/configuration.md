@@ -57,8 +57,9 @@ path in the distribution, which may have a different basename. Do not select
 with a different release. Unknown files/releases fail before acquisition.
 The registry contains verified graphite records for NCrystal 4.2.10,
 ENDF/B-VIII.0 crystalline graphite LEAPR and JEFF-4.0 C-12 neutron ENDF.
-The [graphite definition](graphite.toml) selects these records. Native scientific
-equivalence and real HPC qualification remain separate. The neutron evaluation
+The active [graphite definition](../../source_materials/graphite.toml) selects these records.
+Native laptop equivalence has been accepted; real Slurm qualification is deferred.
+The definition is ready for acquisition without a local graphite input directory. The neutron evaluation
 uses a version-pinned public TARA copy, independently verified byte-for-byte
 against the official OECD-NEA ZIP member. Its registry record separately retains
 `distribution_url`, `distribution_member` and `distribution_sha256` for the
@@ -139,13 +140,12 @@ inconsistent responses after the probe fail closed. The NNDC graphite LEAPR
 record enables this policy based on an observed HTTP 206 response. TAR acquisition
 remains unchanged. The full archive identity is retained even for selective access.
 
-During migration, the existing `source_materials/<material>/<material>.toml`
-(or `material.toml` inside the directory), local LEAPR/NCMAT files, and explicit
-older Python configurations remain supported without new provenance. A flat
-and legacy definition with the same identifier is an error. Move the legacy
-folder out of `source_materials/` before activating the corresponding flat
-TOML; retain originals for equivalence testing. Do not copy their contents
-into Git.
+Use one flat TOML definition per material. The qualified graphite definition is
+shipped as `source_materials/graphite.toml`; do not recreate the former
+`source_materials/graphite/` directory. No local source archive or permanent
+copy is required for this workflow. For locally owned evaluations, declare
+verified `local_path` or explicit `path` in the same TOML format. Existing
+published HDF5 datasets remain readable without their original input files.
 
 Set `SELECTED_MATERIALS` to `None` for all materials, a material name
 (e.g. `"graphite"`), or a list/tuple of material names. Automatic discovery

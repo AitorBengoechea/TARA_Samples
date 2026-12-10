@@ -27,4 +27,5 @@ test_output.txt
 /source_materials/*
 !/source_materials/.gitkeep
 !/source_materials/material.toml
+!/source_materials/graphite.toml
 /*.patch
