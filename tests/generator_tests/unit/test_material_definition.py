@@ -117,7 +117,7 @@ scientific_justification = "fixture rationale"
 
     def test_template_inert_and_documents_overrides(self):
         root = Path(__file__).resolve().parents[3]
-        template = (root / "docs/dataset_generation/material_sources.toml").read_text()
+        template = (root / "source_materials/material.toml").read_text()
         self.assertEqual(tomllib.loads(template), {"material": {}, "sampling": {}, "sampling_provenance": {}})
         sampling = template.split('[sampling]\n', 1)[1].split('[sampling_provenance]', 1)[0]
         import re

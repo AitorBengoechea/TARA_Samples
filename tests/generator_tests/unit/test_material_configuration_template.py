@@ -74,7 +74,7 @@ class MaterialConfigurationTemplateTests(unittest.TestCase):
     def test_template_is_inert_and_documents_every_supported_override(self):
         content = TEMPLATE.read_text(encoding="utf-8")
         self.assertEqual(tomllib.loads(content), {
-            "material": {"source_libraries": {}}, "sampling": {}, "sampling_provenance": {},
+            "material": {}, "sampling": {}, "sampling_provenance": {},
         })
         sampling = content.split("[sampling]\n", 1)[1].split("[sampling_provenance]\n", 1)[0]
         keys = set(re.findall(r"^# ([a-z_]+)\s*=", sampling, re.MULTILINE))

@@ -1,5 +1,6 @@
 """Flat material declarations for GEN-01; no source acquisition or scientific I/O."""
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 import tomllib
 
@@ -13,6 +14,7 @@ class MaterialDefinition:
     material_id: str
     parameters: dict
     sources: dict[str, SourceSpec]
+    configuration_sha256: str
 
 
 def _identifier(path):
@@ -49,8 +51,8 @@ def load_definition(path):
     identifier = _identifier(path)
     if path.is_symlink() or not path.is_file():
         raise ValueError("Expected a regular material definition file.")
-    with path.open("rb") as stream:
-        data = tomllib.load(stream)
+    contents = path.read_bytes()
+    data = tomllib.loads(contents.decode("utf-8"))
     if set(data) - {"material", "sources", "sampling", "sampling_provenance"}:
         raise ValueError("Unknown material definition table.")
     material, tables = data.get("material"), data.get("sources")
@@ -86,4 +88,4 @@ def load_definition(path):
             scientific_justification=provenance.get("scientific_justification"))
     except TypeError as error:
         raise ValueError(f"Incomplete material declaration: {error}") from error
-    return MaterialDefinition(identifier, parameters, sources)
+    return MaterialDefinition(identifier, parameters, sources, hashlib.sha256(contents).hexdigest())

@@ -188,3 +188,48 @@ def acquire_sources(sources, *, parent=None, timeout=DEFAULT_TIMEOUT, max_bytes=
                 raise ValueError(f"SHA-256 mismatch for {role} ({spec.filename}).")
             staged[role] = AcquiredSource(target, spec.filename, spec.library, digest, spec.url)
         yield staged
+
+
+EXTERNAL_SOURCES_VERSION = 1
+
+
+def validate_external_sources(metadata):
+    """Read and validate the optional schema-6 external source extension.
+
+    Legacy datasets have no extension. This check is strictly offline and
+    does not establish that a declared source is scientifically compatible.
+    The old reconstruction sources remain authoritative for their roles.
+    """
+    if "external_sources" not in metadata:
+        return None
+    extension = metadata["external_sources"]
+    if (not isinstance(extension, dict) or set(extension) != {"version", "sources"}
+            or type(extension["version"]) is not int
+            or extension["version"] != EXTERNAL_SOURCES_VERSION):
+        raise ValueError("Invalid external source provenance version.")
+    records = extension["sources"]
+    legacy = metadata.get("sources")
+    if (not isinstance(legacy, dict) or not isinstance(records, dict)
+            or not set(legacy) <= {".leapr", ".ncmat"} or not legacy
+            or set(records) != {key[1:] for key in legacy} | {"neutron_endf"}):
+        raise ValueError("External source roles differ from the reconstruction sources.")
+    for role, record in records.items():
+        if not isinstance(record, dict):
+            raise ValueError("Invalid external source record.")
+        required = {"filename", "nuclear_data_library", "sha256", "acquisition"}
+        mode = record.get("acquisition")
+        if mode not in ("remote", "local") or set(record) != required | ({"url"} if mode == "remote" else set()):
+            raise ValueError("Invalid external source record fields.")
+        _filename(record["filename"])
+        _string(record["nuclear_data_library"], "library")
+        digest = record["sha256"]
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("Invalid external source SHA-256.")
+        if mode == "remote":
+            _public_url(record["url"])
+        if role != "neutron_endf":
+            old = legacy["." + role]
+            if (not isinstance(old, dict)
+                    or any(record[key] != old.get(key) for key in ("filename", "nuclear_data_library", "sha256"))):
+                raise ValueError("External source identity differs from reconstruction provenance.")
+    return records

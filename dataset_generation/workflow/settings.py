@@ -21,7 +21,7 @@ def _resolve_random_seed(configured_seed: int | None) -> int:
     return configured_seed
 
 
-def _settings(material: str, templates: dict[str, Path]) -> RunSettings:
+def _settings(material: str, templates: dict[str, Path], *, definition=None) -> RunSettings:
     """Combine a selected material's reference and shared sampling parameters.
 
     Parameters
@@ -47,7 +47,11 @@ def _settings(material: str, templates: dict[str, Path]) -> RunSettings:
     if not isinstance(parameters, dict):
         raise ValueError("MATERIAL_PARAMETERS must be a dictionary.")
     legacy = material in parameters
-    if legacy:
+    if definition is not None:
+        if legacy or definition.material_id != material:
+            raise ValueError(f"Ambiguous or inconsistent material definition for {material!r}.")
+        reference = deepcopy(definition.parameters)
+    elif legacy:
         try:
             reference = dataset.material_parameters(**parameters[material])
         except (TypeError, ValueError) as error:

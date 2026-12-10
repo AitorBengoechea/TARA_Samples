@@ -5,7 +5,7 @@
 ## Workflow
 
 1. Prepare a compatible scientific environment using the official TARA `main` revision and required native backends.
-2. Define authorized local material inputs and the sampling settings in the package configuration files and per-material TOML.
+2. Define verified remote or local scientific sources in flat per-material TOML files and set the scientific defaults.
 3. Run read-only preflight, then generate and accept the datasets on the laptop or an allocated HPC node.
 4. Review the validation and performance evidence. Only accepted files and matching catalogue entries may be transferred to the public collection.
 

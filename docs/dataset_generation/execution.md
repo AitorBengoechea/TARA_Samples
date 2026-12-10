@@ -14,7 +14,7 @@ export TARA_NJOY_EXEC="$PWD/.tara-local/njoy-build/njoy"
 .tara-local/venv/bin/python -m dataset_generation.create_dataset
 ```
 
-Preflight is read-only. Production creates `generated_materials/` only after successful preflight. It rejects output paths resolving into `materials/`, including aliases. Do not copy restricted inputs into the public collection. Use `--validation-temperature-k` to choose the independent native acceptance temperature for fixed-VDOS solids (default 293.6 K). This does not change the stored VDOS or the duplicate-detection temperature.
+Ordinary preflight does not create persistent inputs or outputs. Flat definitions acquire temporary verified source files during preflight and generation. Production creates `generated_materials/` only after successful preflight. It rejects output paths resolving into `materials/`, including aliases. Do not copy restricted inputs into the public collection. Use `--validation-temperature-k` to choose the independent native acceptance temperature for fixed-VDOS solids (default 293.6 K). This does not change the stored VDOS or the duplicate-detection temperature.
 
 ## Scientific environment and HPC
 
@@ -59,7 +59,22 @@ For Slurm execution, prepare the environment on the login node and review `hpc/l
 bash hpc/dispatch_manual.sh
 ```
 
-The dispatcher uses `--check-inputs` before submission. It checks effective
+The dispatcher runs `--check-inputs --stage-inputs <new-private-directory>` on the
+login node before submission. It stages the verified flat-definition inputs
+on shared storage under `hpc/.tara-inputs.*`, writes a receipt binding the
+selected material definitions and source digests, and passes `--staged-inputs`
+to the compute job. The compute node rechecks the receipt and copies the staged
+bytes into its temporary workspace; it does not redownload sources. Keep
+configuration and the scientific runtime unchanged while queued/running. Legacy
+inputs still need to be accessible at their existing shared paths. The launcher
+cleans the dispatcher-owned directory on ordinary exit or handled failure. If a
+job is cancelled before launch or terminated abruptly, manually remove only the
+printed staging directory after confirming no job is using it. Submission failures
+normally remove the staging directory; ambiguous successful submission output
+preserves it. The explicit `--staged-inputs` CLI never deletes a caller-owned
+staging directory.
+
+The dispatcher checks effective
 settings, input discovery, TARA sampling configuration and replay capability,
 and validates the selected standardized reference VDOS for every material.
 Before the first material is sampled, the Python production command also

@@ -87,6 +87,17 @@ The engine-specific `/reconstruction` groups retain complete structured
 input parameters and unchanged non-target dynamics. Source filenames,
 SHA-256 fingerprints and nuclear data library identifiers are recorded in
 `metadata_json`; original source file bytes and paths are not retained.
+For flat-definition production, the additive `external_sources` extension has
+`version: 1` and a `sources` object keyed by `ncmat`, `leapr` (whichever are
+supplied), and `neutron_endf`. Each record contains `filename`,
+`nuclear_data_library`, the observed `sha256` and `acquisition` (`remote` or
+`local`); remote records also contain the declared public `url`. Local and
+temporary paths are excluded. The existing extension-keyed `sources` field
+remains unchanged and must agree with the corresponding thermal source records.
+Historical datasets and legacy generation may omit the extension. Publication
+storage validation checks a present extension offline; it does not validate
+remote availability or neutron/thermal physics compatibility. Automatic neutron
+ENDF acquisition during utilization is a subsequent integration step.
 New solid metadata records `temperature_model="fixed_vdos"` and the reference
 VDOS block label when applicable, without a sampling temperature. The ENDF
 acceptance temperature is reported in the external validation report only.

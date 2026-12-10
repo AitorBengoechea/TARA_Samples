@@ -33,6 +33,20 @@ else
     shift
 fi
 
+# Only clean a dispatcher-owned staging directory, never a user-supplied
+# --staged-inputs path. A queued job cancelled before starting may leave its
+# private directory behind; the dispatcher prints that path for manual cleanup.
+if [[ "$MODULE_MODE" == true && "$SCRIPT_NAME" == dataset_generation.create_dataset && $# -eq 2 \
+        && "$1" == --staged-inputs && "$2" == "$WORK_DIR"/hpc/.tara-inputs.??????/sources ]]; then
+    stage="${2%/sources}"
+    if [[ -d "$stage" && ! -L "$stage" && -O "$stage" && -f "$stage/.dispatch-owned" \
+            && ! -L "$stage/.dispatch-owned" && "$(cat "$stage/.dispatch-owned")" == 'TARA_Samples dispatcher' ]]; then
+        trap 'rm -rf -- "$stage"' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+    fi
+fi
+
 # Activate your TARA environment before submitting, or add your HPC setup here.
 # source ~/miniconda3/etc/profile.d/conda.sh
 # conda activate tara
