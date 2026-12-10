@@ -372,9 +372,11 @@ class ParallelExportTests(unittest.TestCase):
         raw = self._raw([0, *ids], work, 2, bad="invalid")
         base = self.root / "base.endf"
         base.touch()
-        plan = {"sample_ids": ids, "temperature_k": 293.6}
-        record = {"runtime": {}}
-        with (patch.object(hosted_endf, "_read_generation", return_value=(record, raw)),
+        plan = {"sample_ids": ids, "temperature_k": 293.6, "material": "graphite",
+                "dataset_id": "fixture", "dataset_sha256": "digest"}
+        record = {"runtime": {}, "metadata": {}}
+        with (patch.object(hosted_endf.neutron_input, "metadata_for_plan", return_value=record["metadata"]),
+              patch.object(hosted_endf, "_read_generation", return_value=(record, raw)),
               patch.object(export, "_runtime_provenance", return_value={}),
               patch.object(export, "_validate_ace") as ace,
               redirect_stdout(io.StringIO())):
@@ -393,7 +395,8 @@ class ParallelExportTests(unittest.TestCase):
         record = {"runtime": {}, "metadata": {"nuclear_data_library": "JEFF-4.0", "state": "solid", "n_samples": 100}}
         (work / "generation.json").write_text("{}", encoding="utf-8")
         updates = []
-        with (patch.object(hosted_endf, "_read_generation", return_value=(record, raw)),
+        with (patch.object(hosted_endf.neutron_input, "metadata_for_plan", return_value=record["metadata"]),
+              patch.object(hosted_endf, "_read_generation", return_value=(record, raw)),
               patch.object(export, "_runtime_provenance", return_value={}),
               patch.object(export, "_validate_ace", return_value="ace") as ace,
               redirect_stdout(io.StringIO())):

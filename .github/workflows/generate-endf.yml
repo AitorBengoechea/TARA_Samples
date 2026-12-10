@@ -108,7 +108,9 @@ jobs:
         id: validate_endf
         env:
           SELECTION_PLAN: ${{ steps.select.outputs.plan }}
-        run: python -u -m tara_samples.export.hosted_endf validate intermediate tara-inputs/tests/fixtures/n_6-C-012g.jeff
+        # Keep the existing graphite pilot usable until its historical dataset is replaced.
+        # Declared datasets resolve and verify their own base evaluation, never this fallback.
+        run: python -u -m tara_samples.export.hosted_endf validate intermediate --legacy-base-endf tara-inputs/tests/fixtures/n_6-C-012g.jeff
       - name: 📦 Package validated ENDF files and provenance
         id: package_zip
         env:

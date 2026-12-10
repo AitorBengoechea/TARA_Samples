@@ -282,8 +282,12 @@ class LocalLaunchTests(unittest.TestCase):
             progress(0, None)
             progress(100, None)
 
-        def validate(selected, work, base_endf, njoy, *, progress, n_jobs=1):
-            self.assertEqual(base_endf, base)
+        from tara_samples.export import neutron_input
+        resolved = neutron_input.ResolvedNeutron(base, None)
+
+        def validate(selected, work, *, njoy_exec, progress, n_jobs=1, resolved_base):
+            self.assertIs(resolved_base, resolved)
+            self.assertEqual(njoy_exec, "njoy")
             self.assertTrue(work.is_dir())
             progress(100, "ace")
             return receipt
@@ -293,6 +297,7 @@ class LocalLaunchTests(unittest.TestCase):
             destination.touch()
 
         with (patch.object(launch.dataset_access, "_dataset_path", return_value=dataset),
+              patch.object(neutron_input, "resolve_for_plan", return_value=nullcontext(resolved)),
               patch.object(launch.pipeline, "export", None),
               patch.object(launch.pipeline, "select", return_value=plan) as select,
               patch.object(launch.pipeline, "generate", side_effect=generate),
@@ -314,7 +319,10 @@ class LocalLaunchTests(unittest.TestCase):
         plan = {"sample_ids": [1, 2]}
         checked = {1: (Path("sample_000001.endf"), 293.6)}
         updates = []
+        from tara_samples.export import neutron_input
+        resolved = neutron_input.ResolvedNeutron(base, None)
         with (patch.object(launch.dataset_access, "_dataset_path", return_value=dataset),
+              patch.object(neutron_input, "resolve_for_plan", return_value=nullcontext(resolved)),
               patch.object(launch.pipeline, "select", return_value=plan),
               patch.object(launch.pipeline, "generate", return_value=checked) as generate,
               patch.object(launch.pipeline, "validate", return_value={}) as validate,
@@ -324,6 +332,7 @@ class LocalLaunchTests(unittest.TestCase):
         self.assertEqual(generate.call_args.kwargs['n_jobs'], -1)
         self.assertTrue(generate.call_args.kwargs['combine_validation'])
         self.assertEqual(generate.call_args.kwargs['ace_base'], base)
+        self.assertIs(validate.call_args.kwargs['resolved_base'], resolved)
         self.assertIsNone(validate.call_args.kwargs['ace_receipt'])
         self.assertIs(validate.call_args.kwargs['checked'], checked)
         self.assertEqual(validate.call_args.kwargs['n_jobs'], -1)

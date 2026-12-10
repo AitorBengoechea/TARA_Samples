@@ -2,13 +2,24 @@
 
 [← Utilization](../utilization.md)
 
-Obtain the published graphite development dataset at `materials/graphite.h5`
-and a compatible C-12 base neutron ENDF file. Neither input is downloaded by
-setup. The base file remains an explicit launch argument:
+Obtain the published graphite development dataset at `materials/graphite.h5`.
+A dataset with a public neutron source declaration can be used without a launch
+argument; the evaluation is downloaded and verified for each request:
 
 ```bash
-python -m tara_samples.local.launch --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
+python -m tara_samples.local.launch
 ```
+
+The historical graphite dataset still requires an explicit compatible base
+neutron ENDF. This command also supports local-only sources and offline copies
+of declared public evaluations:
+
+```bash
+python -m tara_samples.local.launch --base-endf /path/to/compatible-neutron.endf
+```
+
+A declared source requires the matching SHA-256 even with a local override.
+See [base neutron evaluation](command_line.md#base-neutron-evaluation).
 
 The launcher automatically uses the managed Python interpreter and built NJOY
 when available. No activation is needed. If you prefer your own compatible
@@ -20,13 +31,11 @@ Windows or macOS; existing compatible environments can still use the launcher.
 After selecting the scientific runtime, the launcher checks its Python version
 (3.13 or newer),
 NumPy, PyTables, the installed TARA distribution and the specific APIs required
-by the NJOY export, the NJOY executable, the readable graphite HDF5 file and the
-base neutron ENDF file before opening the browser. To check the environment
-without starting the server or a calculation:
-
-```bash
-python -m tara_samples.local.launch --check --base-endf ../TARA/tests/fixtures/n_6-C-012g.jeff
-```
+by the NJOY export, the NJOY executable and the readable graphite HDF5 file.
+It checks the explicit local file's readability or validates the declared source
+without downloading it. The exact acquisition and checksum verification occur
+inside the selected request. Add `--check` to the appropriate launch command to
+check prerequisites without starting a server or calculation.
 
 Missing prerequisites produce actionable errors and a nonzero exit code. Prepare
 or update TARA from official `main` before launching. The check does not install dependencies,
@@ -64,9 +73,10 @@ Normal browser tabs opened as a fallback or manually must be closed manually.
 Other browser sessions are not affected. The button does not cancel active
 calculations. Press Ctrl+C in the terminal if needed; active work is allowed
 to finish.
-No external network access or GitHub authentication is needed for execution
-once the required local inputs and dependencies are installed. The public
-Pages website remains in simulation mode.
+GitHub authentication is not needed for local execution. Network access is
+needed only for automatic acquisition or setup/update; an explicit matching
+local file permits offline processing. The public Pages website remains in
+simulation mode.
 
 ## Public interface preview
 

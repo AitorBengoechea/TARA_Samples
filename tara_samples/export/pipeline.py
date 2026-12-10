@@ -381,7 +381,7 @@ def _check_writer(backend, writer, elastic_mode):
 
 def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature,
                      backend, sample_writer, runtime, seed, sample_ids, files,
-                     ace_hash, base_endf_sha256, *, plan=None):
+                     ace_hash, base_endf_sha256, *, plan=None, base_endf_source=None):
     """Construct the common local and hosted provenance manifest."""
     manifest = {
         "material": material,
@@ -409,16 +409,24 @@ def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature
         "ace_validation": {"sample_id": sample_ids[0], "export_index": 1, "ace_sha256": ace_hash,
                            "base_endf_sha256": base_endf_sha256},
     }
+    from .neutron_input import validate_ace_source
+
+    validate_ace_source(metadata, base_endf_source, base_endf_sha256)
+    if base_endf_source is not None:
+        manifest["ace_validation"]["base_endf_source"] = base_endf_source
     selection = selection_plan.manifest_entry(plan)
     if selection is not None:
         manifest["selection"] = selection
     return manifest
 
 
-def generate_bundle(material, temperature, count, output, *, seed, base_endf, njoy_exec,
+def generate_bundle(material, temperature, count, output, *, seed, base_endf=None, njoy_exec,
                     backend="njoy", sample_writer="native", elastic_mode=None, n_jobs=None,
                     statistical=False):
     """Publish a new ZIP only after all ENDF files and the ACE spot check pass."""
+    from contextlib import ExitStack
+    from . import neutron_input
+
     _check_writer(backend, sample_writer, elastic_mode)
     if n_jobs is None:
         n_jobs = -1 if backend == "njoy" else 1
@@ -435,10 +443,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
 
     if output.suffix.lower() != ".zip" or output.exists():
         raise ValueError("Output must be a new .zip file.")
-    if not base_endf.is_file():
-        raise ValueError(f"Base neutron ENDF file does not exist: {base_endf}.")
     dataset = _dataset_path(material)
-    with TemporaryDirectory(dir=output.parent) as directory:
+    with TemporaryDirectory(dir=output.parent) as directory, ExitStack() as source_stack:
         work = Path(directory)
         reference = None
         ace_results = []
@@ -461,6 +467,9 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
                 else:
                     selection_plan.validate_statistical_plan(plan, dataset_id, metadata["n_samples"])
                     sample_ids = plan["sample_ids"]
+            with performance.measure("neutron_input_acquisition"):
+                resolved = source_stack.enter_context(neutron_input.resolve(metadata, base_endf, parent=work))
+                base_endf = resolved.path
             if backend == "njoy":
                 # Preserve the first stochastic ID for early ACE. The reference
                 # joins the same bounded generation/validation worker pool.
@@ -498,7 +507,7 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf, nj
         manifest = _bundle_manifest(
             material, dataset_id, dataset_sha256, metadata, temperature, backend,
             sample_writer, runtime, seed, sample_ids, files, ace_hash, ace_receipt["base_endf_sha256"],
-            plan=plan,
+            plan=plan, base_endf_source=resolved.provenance,
         )
         reference_path = None
         if reference is not None:
