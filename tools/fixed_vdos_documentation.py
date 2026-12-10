@@ -156,7 +156,7 @@ def render_page(path, identifier, name, meta, count, energy, cases, configs, row
     construction.append(details('Numerical uniqueness and stored verification', verification + '<p>Descriptor mass and tolerance are numerical conventions, not physical uncertainty bounds. Numerical uniqueness does not establish experimental agreement or validate all possible ENDF exports.</p>'))
     construction.append(details('Energy-resolved VDOS characterization — pending', '<p>No verified ensemble VDOS envelope or energy-resolved variability is supplied. Intended characterization includes the reference, median and central 90% pointwise interval, low-energy detail and absolute or relative differences. These are not simultaneous confidence bands; the population, grid, interpolation and invalid-spectrum treatment must be specified. Ratios near zero reference density are unreliable.</p>'))
     download = f'<a href="../../materials/{identifier}.h5">Download {identifier}.h5</a>'
-    versions = table(['Software','Recorded version at generation'], [(label, meta.get(key) or 'Not reported') for label,key in [('Dataset generator','generator_version'),('TARA','tara_version'),('NCrystal','ncrystal_version'),('NJOY','njoy_version')]])
+    versions = table(['Software','Recorded version at generation'], [(label, meta.get(key) or 'Not reported') for label,key in [('Dataset generator','generator_version'),('TARA','tara_version')]])
     fragment = '\n\n'.join([
         f'<h1>{escape(name)}</h1>', f'<p>{escape(meta["nuclear_data_library"])} reference · {count:,} stochastic spectra</p>',
         '<p><strong>Exploratory dataset — not an experimentally qualified uncertainty distribution.</strong></p>',

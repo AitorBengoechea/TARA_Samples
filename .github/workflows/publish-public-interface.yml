@@ -4,14 +4,14 @@ on:
   push:
     branches: [main]
     paths:
-      - 'docs/public-interface-preview.html'
-      - 'docs/public-interface.html'
+      - 'docs/preview/public-interface-preview.html'
+      - 'docs/preview/public-interface.html'
       - 'tools/example_report.py'
       - 'tara_samples/__init__.py'
       - 'tara_samples/export/__init__.py'
       - 'tara_samples/export/report_template.html'
       - 'tara_samples/export/report_science.py'
-      - 'docs/request-backend.mjs'
+      - 'docs/preview/request-backend.mjs'
       - 'tests/__init__.py'
       - 'tests/samples_tests/__init__.py'
       - 'tests/samples_tests/test_request_backend.mjs'
@@ -26,14 +26,14 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'docs/public-interface-preview.html'
-      - 'docs/public-interface.html'
+      - 'docs/preview/public-interface-preview.html'
+      - 'docs/preview/public-interface.html'
       - 'tools/example_report.py'
       - 'tara_samples/__init__.py'
       - 'tara_samples/export/__init__.py'
       - 'tara_samples/export/report_template.html'
       - 'tara_samples/export/report_science.py'
-      - 'docs/request-backend.mjs'
+      - 'docs/preview/request-backend.mjs'
       - 'tests/__init__.py'
       - 'tests/samples_tests/__init__.py'
       - 'tests/samples_tests/test_request_backend.mjs'
@@ -61,14 +61,14 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /docs/public-interface-preview.html
-            /docs/public-interface.html
+            /docs/preview/public-interface-preview.html
+            /docs/preview/public-interface.html
             /tools/example_report.py
             /tara_samples/__init__.py
             /tara_samples/export/__init__.py
             /tara_samples/export/report_template.html
             /tara_samples/export/report_science.py
-            /docs/request-backend.mjs
+            /docs/preview/request-backend.mjs
             /tests/__init__.py
             /tests/samples_tests/__init__.py
             /tests/samples_tests/test_request_backend.mjs

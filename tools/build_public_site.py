@@ -16,18 +16,18 @@ LOGOS = ("logo_mod.png", "logo_2.jpg", "aprende_logo.png")
 
 def build_site(destination, *, root=ROOT):
     """Publish the public-only preview, example report, adapter and logos."""
-    html = (root / "docs/public-interface.html").read_text(encoding="utf-8")
+    html = (root / "docs/preview/public-interface.html").read_text(encoding="utf-8")
     for name in LOGOS:
-        if f"../logo/{name}" not in html:
+        if f"../../logo/{name}" not in html:
             raise ValueError(f"Missing preview logo reference: {name}")
-        html = html.replace(f"../logo/{name}", f"./logo/{name}")
+        html = html.replace(f"../../logo/{name}", f"./logo/{name}")
     example = render_example()
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=False)
     (destination / "logo").mkdir()
     for name in LOGOS:
         shutil.copyfile(root / "logo" / name, destination / "logo" / name)
-    shutil.copyfile(root / "docs/request-backend.mjs", destination / "request-backend.mjs")
+    shutil.copyfile(root / "docs/preview/request-backend.mjs", destination / "request-backend.mjs")
     (destination / "index.html").write_text(html, encoding="utf-8")
     (destination / "example-report.html").write_text(example, encoding="utf-8")
 

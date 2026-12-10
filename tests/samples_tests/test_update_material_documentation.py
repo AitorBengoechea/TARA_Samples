@@ -25,6 +25,8 @@ class MaterialDocumentationTests(unittest.TestCase):
         (self.root / 'materials').mkdir()
         self.path = self.root / 'materials' / 'testium.h5'
         self.metadata = dict(material='testium', state='solid', atom_label='X', nuclear_data_library='Test-library', reference_format='ncmat', temperature_model='fixed_vdos', n_samples=3, auto_normalize_reference=True, sources={'.ncmat': {'nuclear_data_library': 'Test-library'}}, sampling_configuration={'type':'material_specific','basis':'experiment','scientific_justification':'Evidence for 2 meV shifts','overrides':{'max_energy_shift_mev':2.0}})
+        # Legacy engine fields must not appear as dataset-generation software.
+        self.metadata.update(ncrystal_version='legacy-ncrystal', njoy_version='legacy-njoy')
         self.entry = dict(material_id='testium', material_state='solid', atom_label='X', nuclear_data_library='Test-library', reference_format='ncmat', temperature_model='fixed_vdos', n_samples=3, has_reference=True, available_engines=['ncrystal'], sampling_configuration=self.metadata['sampling_configuration'])
         with tables.open_file(self.path,'w') as f:
             f.root._v_attrs.schema_version=6
@@ -56,6 +58,11 @@ class MaterialDocumentationTests(unittest.TestCase):
         self.assertIn('href="../../README.md#',page)
         self.assertIn('data:image/svg+xml;base64,',page)
         self.assertIn('Not reported',page)
+        self.assertIn('<td>Dataset generator</td>',page)
+        self.assertIn('<td>TARA</td>',page)
+        self.assertNotIn('<td>NCrystal</td>',page)
+        self.assertNotIn('<td>NJOY</td>',page)
+        self.assertIn('Stored reconstruction metadata: NCrystal',page)
         self.assertNotIn(digest,page)  # Detailed identifiers remain in HDF5, not the visible page.
         self.assertFalse((self.root/'docs/testium.md').exists())
         figure=self.root/'docs/materials/figures/testium/reference_vdos.svg'
@@ -268,10 +275,11 @@ class MaterialDocumentationTests(unittest.TestCase):
         (self.root/'logo').mkdir()
         for name in ('logo_mod.png', 'logo_2.jpg', 'aprende_logo.png'):
             (self.root/'logo'/name).write_bytes(name.encode())
-        preview = '<html>' + ''.join(f'<img src="../logo/{name}">' for name in
+        preview = '<html>' + ''.join(f'<img src="../../logo/{name}">' for name in
                                      ('logo_mod.png', 'logo_2.jpg', 'aprende_logo.png')) + '</html>'
-        (self.root/'docs/public-interface.html').write_text(preview)
-        (self.root/'docs/request-backend.mjs').write_text('export const simulated = true;')
+        (self.root/'docs/preview').mkdir()
+        (self.root/'docs/preview/public-interface.html').write_text(preview)
+        (self.root/'docs/preview/request-backend.mjs').write_text('export const simulated = true;')
         (self.root/'docs/materials/private.html').write_text('not published')
         before = self.path.read_bytes(), self.manifest.read_bytes()
         destination = self.root/'combined-site'
@@ -280,7 +288,7 @@ class MaterialDocumentationTests(unittest.TestCase):
         self.assertEqual({p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()},
                          {'index.html', 'catalogue.html', 'example-report.html', 'request-backend.mjs', 'materials/testium.html',
                           'logo/logo_mod.png', 'logo/logo_2.jpg', 'logo/aprende_logo.png'})
-        self.assertEqual((destination/'index.html').read_text(), preview.replace('../logo/', './logo/'))
+        self.assertEqual((destination/'index.html').read_text(), preview.replace('../../logo/', './logo/'))
         self.assertIn('materials/testium.html', (destination/'catalogue.html').read_text())
         self.assertIn('Illustrative report — synthetic data only', (destination/'example-report.html').read_text())
         self.assertIn(f'/raw/{revision}/materials/testium.h5', (destination/'materials/testium.html').read_text())

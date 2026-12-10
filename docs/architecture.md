@@ -54,7 +54,7 @@ The temporary property matrix is not a published dataset.
 - `execution/`: worker orchestration and diagnostic performance collection.
 - `local/`: runtime preparation, loopback launcher, application window and cache management.
 
-The public preview is intentionally a simulation. The executable assets `docs/public-interface-preview.html` and `docs/request-backend.mjs` retain their existing paths and are shared by the interface tooling. Native execution and the hosted test workflow retain distinct entry points.
+The public preview is intentionally a simulation. The executable assets `docs/preview/public-interface-preview.html` and `docs/preview/request-backend.mjs` are stored with the public-only HTML under `docs/preview/` and are shared by the interface tooling. Native execution and the hosted test workflow retain distinct entry points.
 
 ## Scientific and publication contracts
 

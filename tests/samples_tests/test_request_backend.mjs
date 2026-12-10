@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {STAGES, createSimulationBackend, validateRequest, thermalScatteringRows, formatArchiveSize, archiveFilename, stageState, formatElapsed, reportViewHTML} from '../../docs/request-backend.mjs';
+import {STAGES, createSimulationBackend, validateRequest, thermalScatteringRows, formatArchiveSize, archiveFilename, stageState, formatElapsed, reportViewHTML} from '../../docs/preview/request-backend.mjs';
 
 const input = {material: 'graphite', temperature_k: 293.6, count: 10};
 
@@ -54,7 +54,7 @@ test('reject invalid and overlapping requests, allow a new completed preview', a
 });
 
 test('local adapter authenticates same-origin requests and downloads only a validated result', async () => {
-  const {createLocalBackend} = await import('../../docs/request-backend.mjs');
+  const {createLocalBackend} = await import('../../docs/preview/request-backend.mjs');
   const localInput = {...input, count: 11};
   let done = false;
   const calls = [];
@@ -81,7 +81,7 @@ test('local adapter authenticates same-origin requests and downloads only a vali
 });
 
 test('local adapter propagates server errors', async () => {
-  const {createLocalBackend} = await import('../../docs/request-backend.mjs');
+  const {createLocalBackend} = await import('../../docs/preview/request-backend.mjs');
   const backend = createLocalBackend('test-token', {fetcher: async () => ({ok: false, status: 409,
     json: async () => ({error: 'A local calculation is already running.'})})});
   await assert.rejects(backend.submit(input), /already running/);
@@ -89,7 +89,7 @@ test('local adapter propagates server errors', async () => {
 
 
 test('only the local adapter sends an authenticated shutdown request', async () => {
-  const {createLocalBackend} = await import('../../docs/request-backend.mjs');
+  const {createLocalBackend} = await import('../../docs/preview/request-backend.mjs');
   const backend = createLocalBackend('test-token', {fetcher: async (path, options) => {
     assert.equal(path, '/api/close');
     assert.equal(options.method, 'POST');
@@ -156,7 +156,7 @@ test('stage view shows only measured running progress and a distinct ACE phase',
 });
 
 test('local report adapter gates both archived members and authenticates requests', async () => {
-  const {createLocalBackend} = await import('../../docs/request-backend.mjs');
+  const {createLocalBackend} = await import('../../docs/preview/request-backend.mjs');
   let done = false;
   const paths = [];
   const backend = createLocalBackend('test-token', {fetcher: async (path,options) => {
