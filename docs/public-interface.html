@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TARA Samples — Public interface preview</title>
+<link rel="icon" type="image/png" href="../logo/logo_mod.png">
+<style>
+:root{color-scheme:light;--ink:#172a38;--muted:#536879;--navy:#12364c;--rule:#d7e0e5;--accent:#226b68;--paper:#fff;--bg:#edf1f3;--green:#22654e;--error:#9a3434}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:880px;margin:36px auto;padding:32px 38px 23px;background:var(--paper);border:1px solid var(--rule);border-top:5px solid var(--navy);box-shadow:0 10px 32px #12364c0b}h1,h2,p{margin:0}h1{font-size:clamp(23px,3.8vw,32px);line-height:1.16;letter-spacing:-.025em;font-weight:650;color:var(--navy);text-wrap:balance}h2{font-size:21px;font-weight:650;color:var(--navy);line-height:1.3}a{color:#185875;text-underline-offset:3px}a:hover{color:#0a3449}.header{display:flex;align-items:center;gap:22px;justify-content:space-between}.header img{width:128px;max-width:24%;height:auto}.eyebrow{font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.085em;color:var(--accent);margin-bottom:7px}.notice{margin:21px 0 23px;border-left:3px solid #a87b36;background:#faf7f0;color:#665331;padding:9px 12px;font-size:12px}.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:0;list-style:none;margin:0 0 23px}.steps li{border-top:3px solid var(--rule);padding-top:7px;color:var(--muted);font-size:12px;font-weight:550}.steps li[aria-current=step]{border-color:var(--accent);color:var(--accent);font-weight:700}.steps li.complete{border-color:var(--accent)}.view{border-top:1px solid var(--rule);padding:22px 0}.hint{font-size:13px;color:var(--muted);margin:8px 0 16px}.fields{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:14px;margin:20px 0 17px}label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;min-width:0}input,select{width:100%;min-width:0;font:inherit;color:var(--ink);padding:11px 9px;border:1px solid #b9c9d1;border-radius:4px;background:white}button,.action{font:inherit;font-weight:600;border:1px solid #b9c9d1;border-radius:4px;background:#fff;color:var(--navy);padding:11px 16px;cursor:pointer;text-align:center;text-decoration:none;display:inline-block}.primary{background:var(--navy);color:white;border-color:var(--navy)}button:not(:disabled):hover,.action:hover{background:#e2ebef;color:var(--navy)}button.primary:not(:disabled):hover,.action.primary:hover{background:#19526d;color:white}button:disabled{background:#eef1f3;color:#6b7980;border-color:var(--rule);cursor:not-allowed}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #197a81;outline-offset:3px}h2:focus{outline:none}.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px}.error{color:var(--error);font-size:13px;margin-top:10px}.execution-head{display:flex;align-items:baseline;gap:16px;justify-content:space-between}.clock{font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}.stage-list{list-style:none;padding:0;margin:20px 0 0}.stage-list li{padding:12px 0;border-bottom:1px solid var(--rule);display:grid;grid-template-columns:25px minmax(0,1fr) auto;column-gap:9px;align-items:center}.stage-list li:last-child{border-bottom:0}.stage-symbol{border:1px solid #9cadb6;border-radius:50%;width:21px;height:21px;display:grid;place-items:center;font-size:12px;color:var(--muted)}.stage-list li[data-stage-state=done] .stage-symbol{background:var(--green);border-color:var(--green);color:white}.stage-list li[data-stage-state=active] .stage-symbol{background:#e3f0ef;border:2px solid var(--accent);color:var(--accent)}.stage-list li[data-stage-state=active] .stage-name{font-weight:650}.stage-list li[data-stage-state=failed] .stage-symbol{border-color:var(--error);color:var(--error)}.stage-status{font-size:12px;color:var(--muted);text-align:right}.stage-progress{grid-column:2/-1;margin:7px 0 0;width:100%;height:7px;accent-color:var(--accent)}.result-heading{display:flex;align-items:center;gap:10px}.result-symbol{display:grid;place-items:center;width:29px;height:29px;background:#e2f0e9;border-radius:50%;color:var(--green);font-size:18px;font-weight:650}.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 24px;margin:20px 0}.facts dt{font-size:11px;text-transform:uppercase;letter-spacing:.045em;font-weight:650;color:var(--muted)}.facts dd{font-weight:600;margin:2px 0 0;overflow-wrap:anywhere}.archive{padding:15px 17px;background:#f5f8f9;border:1px solid var(--rule);border-radius:5px}.archive strong{overflow-wrap:anywhere}.archive .hint{margin:4px 0 12px}.file-tree{font-size:13px;line-height:1.6;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.file-tree p{overflow-wrap:anywhere}.indent{padding-left:16px}.foot{border-top:1px solid var(--rule);padding-top:18px}.foot-links{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;margin:0 0 19px}.logos{display:flex;align-items:center;justify-content:space-between;gap:20px}.logos img{display:block;max-height:48px;width:auto;max-width:100%;object-fit:contain}.logos a:first-child{max-width:30%}.logos a:nth-child(2){max-width:30%}.logos img.aprende{max-height:48px;max-width:17%}.footer-note{text-align:center;color:var(--muted);font-size:11px;margin:10px 0 0}[hidden]{display:none!important}
+@media(max-width:600px){main{margin:0;border-left:0;border-right:0;box-shadow:none;padding:24px 17px 18px}.header{gap:10px}.header img{max-width:20%}.steps{gap:6px}.steps li{font-size:11px}.fields{grid-template-columns:1fr;gap:12px;margin:17px 0}.actions>*{width:100%}.stage-list li{column-gap:6px}.stage-status{max-width:108px}.facts{gap:10px 16px}.logos{gap:12px}}
+</style>
+</head>
+<body>
+<main>
+<header class="header"><div><p class="eyebrow">Public interface preview</p><h1>Stochastic Thermal Neutron Scattering Law Evaluations</h1></div><img src="../logo/logo_mod.png" alt="TARA Samples"></header>
+<p class="notice"><strong>Online preview — simulation only.</strong> No scientific calculations, ENDF generation, verification or scientific downloads take place here. The <a href="https://github.com/AitorBengoechea/TARA_Samples#quick-start--local-graphical-application">local application</a> performs real calculations.</p>
+<ol class="steps" aria-label="Request workflow"><li aria-current="step">01 · Configure</li><li>02 · Execution</li><li>03 · Results</li></ol>
+<noscript><p class="error">JavaScript is required to run this demonstration. Scientific calculations are not available online.</p></noscript>
+<section id="configuration" class="view" aria-labelledby="configuration-heading">
+<h2 id="configuration-heading" tabindex="-1">Configure your request</h2>
+<p class="hint">Choose a material, calculation temperature and the number of stochastic evaluations.</p>
+<form id="request-form">
+<div class="fields">
+<label for="material">Material<select id="material" required><option value="graphite">Graphite</option></select></label>
+<label for="temperature">Temperature [K]<input id="temperature" type="number" min="0" step="any" value="293.6" required></label>
+<label for="count">Stochastic samples<input id="count" type="number" min="1" max="10" step="1" value="10" required></label>
+</div>
+<p class="hint">The unperturbed reference is included automatically. The simulation accepts 1–10 stochastic samples.</p>
+<button type="submit" id="submit" class="primary">Generate ENDF evaluations</button>
+<p id="configuration-error" class="error" role="alert" hidden></p>
+</form>
+</section>
+<section id="execution" class="view" aria-labelledby="execution-heading" hidden>
+<div class="execution-head"><h2 id="execution-heading" tabindex="-1">Scientific execution</h2><p class="clock">Demo elapsed: <span id="elapsed">00:00:00</span></p></div>
+<p id="execution-request" class="hint"></p>
+<ol id="stages" class="stage-list" aria-label="Simulated execution stages"></ol>
+<p id="execution-status" class="hint" role="status" aria-live="polite"></p>
+<p id="execution-error" class="error" role="alert" hidden></p>
+<button type="button" id="restart-error" hidden>Configure a new evaluation</button>
+</section>
+<section id="results" class="view" aria-labelledby="results-heading" hidden>
+<div class="result-heading"><span class="result-symbol" aria-hidden="true">✓</span><h2 id="results-heading" tabindex="-1">Evaluation preview completed</h2></div>
+<p class="hint">The simulation has finished. The information below shows how a successful local export would be presented.</p>
+<dl class="facts">
+<div><dt>Material</dt><dd id="result-material"></dd></div>
+<div><dt>Temperature</dt><dd id="result-temperature"></dd></div>
+<div><dt>Illustrative ENDF file count</dt><dd id="result-count"></dd></div>
+<div><dt>Reference evaluation</dt><dd>Included (sample 0)</dd></div>
+</dl>
+<div class="archive"><strong id="archive-name"></strong><p class="hint">Illustrative ZIP contents — no archive has been generated.</p>
+<div class="file-tree"><p>report.html</p><p>manifest.json</p><p>ensemble.h5</p><p>export_ensemble</p><p>samples/</p><p class="indent">sample_0.endf (reference)</p><p class="indent">sample_1.endf</p><p class="indent" id="archive-ellipsis" hidden>…</p><p class="indent" id="archive-last" hidden></p></div></div>
+<div class="actions"><button class="primary" disabled>Download evaluation ZIP</button><a class="action" href="example-report.html" target="_blank" rel="noopener">Open example scientific report ↗</a></div>
+<p class="hint">The example report is fixed at graphite, 293.6 K and 10 stochastic samples, with invented figures. It is not the result of your request.</p>
+<button type="button" id="restart">Configure a new evaluation</button>
+</section>
+<footer class="foot">
+<div class="foot-links"><a href="https://aitorbengoechea.github.io/TARA_Samples/catalogue.html">Material catalogue</a><a href="https://github.com/AitorBengoechea/TARA_Samples">Project and documentation</a></div>
+<div class="logos"><a href="https://github.com/AitorBengoechea/TARA_Samples"><img src="../logo/logo_mod.png" alt="TARA Samples"></a><a href="https://github.com/AitorBengoechea/TARA"><img src="../logo/logo_2.jpg" alt="TARA"></a><img class="aprende" src="../logo/aprende_logo.png" alt="APRENDE"></div>
+<p class="footer-note">APRENDE · ASNR · Horizon Europe</p>
+</footer>
+</main>
+<script type="module">
+import {STAGES, createSimulationBackend, archiveFilename, stageState, formatElapsed} from './request-backend.mjs';
+
+// Only the existing simulation adapter is used. No local API, token, or scientific execution.
+const backend = createSimulationBackend();
+const $ = id => document.getElementById(id);
+const views = ['configuration', 'execution', 'results'];
+const steps = [...document.querySelectorAll('.steps li')];
+const labels = ['Validate request', 'Select stochastic samples', 'Generate ENDF evaluations', 'Validate evaluations', 'Package results'];
+const rowElements = STAGES.map((stage, index) => {
+  const row = document.createElement('li');
+  const symbol = document.createElement('span'); symbol.className = 'stage-symbol'; symbol.setAttribute('aria-hidden', 'true');
+  const name = document.createElement('span'); name.className = 'stage-name'; name.textContent = labels[index];
+  const status = document.createElement('span'); status.className = 'stage-status';
+  const progress = document.createElement('progress'); progress.className = 'stage-progress'; progress.max = 100;
+  progress.setAttribute('aria-label', `${labels[index]} simulated progress`); progress.hidden = true;
+  row.append(symbol, name, status, progress); $('stages').append(row);
+  return {row, symbol, status, progress};
+});
+function showView(view) {
+  const current = views.indexOf(view);
+  views.forEach((name, i) => {
+    $(name).hidden = i !== current;
+    steps[i].classList.toggle('complete', i < current);
+    if (i === current) steps[i].setAttribute('aria-current', 'step');
+    else steps[i].removeAttribute('aria-current');
+  });
+  $(`${view}-heading`).focus();
+}
+function showStages(status) {
+  rowElements.forEach(({row, symbol, status: text, progress}, index) => {
+    const state = stageState(status, index);
+    row.dataset.stageState = state.state;
+    if (state.state === 'active') row.setAttribute('aria-current', 'step');
+    else row.removeAttribute('aria-current');
+    symbol.textContent = {done: '✓', active: '•', failed: '!', pending: ''}[state.state];
+    text.textContent = state.ace ? 'ACE spot check (demo)' : state.progress !== null ? `${state.progress}% (demo)` :
+      {done: 'Simulated', active: 'Simulating…', failed: 'Failed', pending: 'Pending'}[state.state];
+    progress.hidden = state.progress === null;
+    if (state.progress !== null) progress.value = state.progress;
+  });
+  const active = STAGES.indexOf(status?.stage);
+  const message = status?.state === 'succeeded' ? 'Simulation completed.' : active < 0 ? 'Preparing simulation.' :
+    (status.phase === 'ace' ? 'Simulating the ACE processing spot check.' : `Simulating: ${labels[active]}.`);
+  if ($('execution-status').textContent !== message) $('execution-status').textContent = message;
+}
+function showResults(request) {
+  $('result-material').textContent = request.material.charAt(0).toUpperCase() + request.material.slice(1);
+  $('result-temperature').textContent = `${request.temperature_k} K`;
+  $('result-count').textContent = `${request.count + 1} (${request.count} stochastic + 1 reference)`;
+  $('archive-name').textContent = archiveFilename(request);
+  $('archive-ellipsis').hidden = request.count <= 2;
+  $('archive-last').hidden = request.count <= 1;
+  $('archive-last').textContent = `sample_${request.count}.endf`;
+  showView('results');
+}
+let busy = false;
+$('request-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (busy) return;
+  busy = true;
+  $('submit').disabled = true;
+  $('configuration-error').hidden = true;
+  let started = false;
+  try {
+    const input = {material: $('material').value, temperature_k: $('temperature').valueAsNumber, count: $('count').valueAsNumber};
+    const {id} = await backend.submit(input);
+    started = true;
+    $('execution-error').hidden = true;
+    $('restart-error').hidden = true;
+    $('execution-request').textContent = `Graphite · ${input.temperature_k} K · ${input.count} stochastic samples`;
+    $('elapsed').textContent = '00:00:00';
+    showStages(null);
+    showView('execution');
+    const start = performance.now();
+    while (true) {
+      const status = await backend.getStatus(id);
+      $('elapsed').textContent = formatElapsed((performance.now() - start) / 1000);
+      showStages(status);
+      if (status.state === 'succeeded') { showResults(status.request); break; }
+      if (status.state === 'failed') throw new Error(status.error || 'The demonstration failed.');
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  } catch (error) {
+    const target = $(started ? 'execution-error' : 'configuration-error');
+    target.textContent = error.message || 'The demonstration could not be completed.';
+    target.hidden = false;
+    if (started) $('restart-error').hidden = false;
+  } finally {
+    busy = false;
+    $('submit').disabled = false;
+  }
+});
+function restart() { if (!busy) { $('configuration-error').hidden = true; showView('configuration'); } }
+$('restart').addEventListener('click', restart);
+$('restart-error').addEventListener('click', restart);
+</script>
+</body>
+</html>

@@ -346,17 +346,33 @@ class PublicationValidationTests(unittest.TestCase):
         self.assertEqual(page.read_text(), old)
         outputs = documentation.generate(root)
         self.assertEqual(documentation.generate(root, check=True), outputs)
-        updated = page.read_text()
-        self.assertIn("Stored harmonic characterization", updated)
-        self.assertIn("Population: all 4 accepted stochastic spectra", updated)
-        self.assertIn("Population SD", updated)
-        self.assertIn(hashlib.sha256(before[0]).hexdigest(), updated)
+        self.assertFalse(page.exists())
+        updated = (root / "docs/materials/graphite.html").read_text()
+        self.assertIn("Harmonic characterization", updated)
+        self.assertIn("All 4 accepted stochastic spectra", updated)
+        self.assertIn("SD [%]", updated)
         self.assertNotIn("does not contain physical reference or ensemble thermodynamic summaries", updated)
+        self.assertNotIn("No stored physical thermodynamic summaries are available", updated)
+        self.assertTrue((root / "docs/materials/graphite.html").is_file())
         figures = root / "docs/materials/figures/graphite"
-        for name in ("cv_temperature.svg", "msd_temperature.svg", "cv_distribution.svg", "msd_distribution.svg"):
-            ElementTree.parse(figures / name)
+        ElementTree.parse(figures / "reference_vdos.svg")
+        self.assertEqual(updated.count("data:image/svg+xml;base64,"), 1)
+        self.assertNotIn("Distributions at", updated)
+        obsolete_figures = ("cv_distribution.svg", "entropy_distribution.svg",
+                            "internal_energy_distribution.svg", "msd_distribution.svg",
+                            "cv_temperature.svg", "msd_temperature.svg")
+        for name in obsolete_figures:
+            self.assertFalse((figures / name).exists())
+            (figures / name).write_text(documentation.MARKER + "\nobsolete figure")
+        with self.assertRaisesRegex(ValueError, "documentation is stale"):
+            documentation.generate(root, check=True)
+        self.assertTrue(all((figures / name).exists() for name in obsolete_figures))
+        documentation.generate(root)
+        self.assertTrue(all(not (figures / name).exists() for name in obsolete_figures))
+        self.assertEqual({p.name for p in figures.glob("*.svg")}, {"reference_vdos.svg"})
+        documentation.generate(root, check=True)
         catalogue = render_readme(CATALOGUE_TEMPLATE, json.loads(before[1])["materials"])
-        self.assertIn("[Graphite](materials/graphite.md)", catalogue)
+        self.assertIn("[Graphite](https://aitorbengoechea.github.io/TARA_Samples/materials/graphite.html)", catalogue)
         self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
 
     def test_collection_catalogue_only_still_checks_schema(self):

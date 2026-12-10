@@ -45,19 +45,18 @@ class MaterialDocumentationTests(unittest.TestCase):
     def test_generic_page_and_reference_figure_are_deterministic_and_read_only(self):
         digest=hashlib.sha256(self.path.read_bytes()).hexdigest()
         outputs=doc.generate(self.root)
-        page=(self.root/'docs/materials/testium.md').read_text()
-        self.assertIn('# Testium',page)
-        self.assertIn('±2 meV',page)
+        page=(self.root/'docs/materials/testium.html').read_text()
+        self.assertFalse((self.root/'docs/materials/testium.md').exists())
+        self.assertIn('<h1>Testium</h1>',page)
+        self.assertIn('Assigned energy displacement [meV]',page)
+        self.assertIn('±2',page)
         self.assertIn('Evidence for 2 meV shifts',page)
         self.assertIn('Characterization pending',page)
-        self.assertIn(digest,page)
-        self.assertIn('1–3',page)
-        self.assertIn('[Download the HDF5 dataset](../../materials/testium.h5)',page)
-        self.assertIn('[Material catalogue](../materials.md)',page)
-        self.assertIn('[Generate ENDF evaluations](../../README.md#',page)
-        self.assertIn('[expert generation guide](../generator.md)',page)
-        self.assertIn('[export guide](../project.md#',page)
-        self.assertIn('](figures/testium/reference_vdos.svg)',page)
+        self.assertIn('href="../../materials/testium.h5"',page)
+        self.assertIn('href="../../README.md#',page)
+        self.assertIn('data:image/svg+xml;base64,',page)
+        self.assertIn('Not reported',page)
+        self.assertNotIn(digest,page)  # Detailed identifiers remain in HDF5, not the visible page.
         self.assertFalse((self.root/'docs/testium.md').exists())
         figure=self.root/'docs/materials/figures/testium/reference_vdos.svg'
         ElementTree.parse(figure)
@@ -87,7 +86,7 @@ class MaterialDocumentationTests(unittest.TestCase):
             doc.generate(self.root,check=True)
         self.assertFalse((self.root/'docs/materials/testium.md').exists())
         doc.generate(self.root)
-        p=self.root/'docs/materials/testium.md'; p.write_text(p.read_text()+'stale')
+        p=self.root/'docs/materials/testium.html'; p.write_text(p.read_text()+'stale')
         with self.assertRaisesRegex(ValueError,'stale'):
             doc.generate(self.root,check=True)
         self.assertTrue(p.read_text().endswith('stale'))
@@ -105,7 +104,7 @@ class MaterialDocumentationTests(unittest.TestCase):
             catalogue.material_ids([{'material_id':'../private'}])
 
     def test_authored_page_and_symlink_are_not_overwritten(self):
-        p=self.root/'docs/materials/testium.md'; p.parent.mkdir(); p.write_text('authored page')
+        p=self.root/'docs/materials/testium.html'; p.parent.mkdir(); p.write_text('authored page')
         with self.assertRaisesRegex(ValueError,'non-generated'):
             doc.generate(self.root)
         self.assertEqual(p.read_text(),'authored page')
@@ -124,11 +123,54 @@ class MaterialDocumentationTests(unittest.TestCase):
             doc.generate(self.root,check=True)
         doc.generate(self.root)
         self.assertFalse((self.root/'docs/materials/testium.md').exists())
+        self.assertFalse((self.root/'docs/materials/testium.html').exists())
         self.assertEqual(authored.read_text(),'keep')
         self.assertTrue(unrelated.is_file())
         self.assertTrue(other_figure.is_file())
         self.assertFalse((self.root/'docs/materials/figures/testium/reference_vdos.svg').exists())
         doc.generate(self.root,check=True)
+
+    def test_fixed_vdos_migration_removes_only_owned_outputs(self):
+        doc.generate(self.root)
+        pages = self.root / 'docs/materials'
+        obsolete = pages / 'testium.md'
+        obsolete.write_text(doc.MARKER + '\nPrevious generated fallback')
+        unrelated = pages / 'another.md'
+        unrelated.write_text(doc.MARKER + '\nAnother material')
+        html = (pages / 'testium.html').read_bytes()
+        figures = pages / 'figures/testium'
+        reference = (figures / 'reference_vdos.svg').read_bytes()
+        obsolete_figures = [figures / name for name in (
+            'cv_distribution.svg', 'entropy_distribution.svg',
+            'internal_energy_distribution.svg', 'msd_distribution.svg',
+            'cv_temperature.svg', 'msd_temperature.svg')]
+        for path in obsolete_figures:
+            path.write_text(doc.MARKER + '\nPrevious generated figure')
+        authored_figure = figures / 'authored.svg'
+        authored_figure.write_text('<svg/>')
+        other_figures = pages / 'figures/another'
+        other_figures.mkdir()
+        other = other_figures / 'cv_distribution.svg'
+        other.write_text(doc.MARKER + '\nOther material')
+        before = self.path.read_bytes(), self.manifest.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            doc.generate(self.root, selected='testium', check=True)
+        self.assertTrue(obsolete.exists())
+        self.assertTrue(all(path.exists() for path in obsolete_figures))
+        doc.generate(self.root, selected='testium')
+        self.assertFalse(obsolete.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertEqual((pages / 'testium.html').read_bytes(), html)
+        self.assertTrue(all(not path.exists() for path in obsolete_figures))
+        self.assertEqual((figures / 'reference_vdos.svg').read_bytes(), reference)
+        self.assertEqual(authored_figure.read_text(), '<svg/>')
+        self.assertTrue(other.exists())
+        self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+        obsolete.write_text('Authored notes')
+        doc.generate(self.root)
+        self.assertEqual(obsolete.read_text(), 'Authored notes')
+        self.assertFalse(unrelated.exists())
+        doc.generate(self.root, check=True)
 
     def test_symbolic_link_in_material_documentation_root_is_rejected(self):
         pages=self.root/'docs/materials'
@@ -153,8 +195,98 @@ class MaterialDocumentationTests(unittest.TestCase):
         modules={'dataset_generation.persistence.reference_thermodynamics':SimpleNamespace(read_reference_thermodynamics=lambda f:ref),'dataset_generation.persistence.ensemble_thermodynamics':SimpleNamespace(read_ensemble_thermodynamics=lambda f,accepted_samples:(stats,hist)),'dataset_generation.analysis.thermodynamic_definitions':SimpleNamespace(PROPERTY_COLUMNS=cols)}
         with patch.dict(sys.modules,modules):
             page,figures=doc.render_material(self.path,self.entry)
-        self.assertIn('Population: all 3 accepted',page)
-        self.assertIn('meV/atom',page)
-        self.assertIn('Population SD',page)
-        for name in ('cv_distribution.svg','msd_distribution.svg','cv_temperature.svg','msd_temperature.svg'):
-            ElementTree.fromstring(figures[name])
+        self.assertIn('All 3 accepted stochastic spectra',page)
+        self.assertIn('Zero-point energy [meV/atom]',page)
+        self.assertIn('SD [%]',page)
+        self.assertIn('−50.00',page)
+        self.assertIn('+50.00',page)
+        self.assertIn('25.00',page)
+        self.assertIn('<h3>Temperature-independent properties</h3>',page)
+        self.assertIn('293.6 K',page)
+        self.assertIn('600 K',page)
+        self.assertIn('<script>',page)
+        self.assertIn('aria-pressed',page)
+        self.assertIn('active-temperature-table',page)
+        self.assertEqual(set(figures), {'reference_vdos.svg'})
+        self.assertEqual(page.count('data:image/svg+xml;base64,'), 1)
+        self.assertNotIn('Distributions at', page)
+        for svg in figures.values():
+            ElementTree.fromstring(svg)
+
+    def test_fixed_vdos_policy_and_relative_statistics(self):
+        from tools import fixed_vdos_documentation as fixed
+        self.assertTrue(fixed.applies(self.metadata))
+        self.assertFalse(fixed.applies({**self.metadata, 'state':'liquid'}))
+        self.assertFalse(fixed.applies({**self.metadata, 'temperature_model':'temperature_dependent'}))
+        s = {'percentile_levels':[5.,50.,95.], 'percentiles':[-3.,-2.,-1.], 'median':-2., 'standard_deviation':.5}
+        self.assertEqual(fixed.relative_statistics(-2.,s), ('−50.00','0.00','+50.00','25.00'))
+        self.assertEqual(fixed.relative_statistics(0.,s), ('N/A',)*4)
+        self.assertIn('&lt;script&gt;', fixed.table(['Property'], [['<script>']]))
+
+    def test_pages_artifact_contains_only_current_public_documentation(self):
+        from tools.build_material_site import build
+        doc.generate(self.root)
+        authored = self.root/'docs/materials/private.html'
+        authored.write_text('must not be published')
+        before = self.path.read_bytes(), self.manifest.read_bytes()
+        dest = self.root/'site'
+        revision = 'a' * 64
+        build(self.root, dest, revision)
+        self.assertEqual({str(p.relative_to(dest)) for p in dest.rglob('*') if p.is_file()},
+                         {'index.html', 'materials/testium.html'})
+        html = (dest/'materials/testium.html').read_text()
+        self.assertIn(f'/raw/{revision}/materials/testium.h5', html)
+        self.assertIn(f'/blob/{revision}/README.md#', html)
+        self.assertNotIn('../../materials/testium.h5', html)
+        self.assertIn('materials/testium.html', (dest/'index.html').read_text())
+        self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+        with self.assertRaisesRegex(ValueError, 'new directory'):
+            build(self.root, dest, revision)
+        with self.assertRaisesRegex(ValueError, 'exact nonzero'):
+            build(self.root, self.root/'bad-site', 'main')
+
+    def test_legacy_model_keeps_static_page_and_removes_owned_html(self):
+        doc.generate(self.root)
+        self.metadata.pop('temperature_model')
+        self.entry.pop('temperature_model')
+        with tables.open_file(self.path,'a') as f:
+            f.root._v_attrs.metadata_json=json.dumps(self.metadata)
+        self.manifest.write_text(json.dumps({'materials':[self.entry]}))
+        doc.generate(self.root)
+        self.assertFalse((self.root/'docs/materials/testium.html').exists())
+        self.assertIn('Consult the recorded sampling temperature', (self.root/'docs/materials/testium.md').read_text())
+        doc.generate(self.root,check=True)
+        from tools.build_material_site import build
+        dest = self.root/'legacy-site'
+        build(self.root, dest, 'a'*64)
+        self.assertIn('/docs/materials/testium.md', (dest/'index.html').read_text())
+        self.assertFalse((dest/'materials/testium.html').exists())
+
+    def test_combined_site_preserves_preview_and_material_urls(self):
+        from tools.build_publication_site import build
+        doc.generate(self.root)
+        (self.root/'logo').mkdir()
+        for name in ('logo_mod.png', 'logo_2.jpg', 'aprende_logo.png'):
+            (self.root/'logo'/name).write_bytes(name.encode())
+        preview = '<html>' + ''.join(f'<img src="../logo/{name}">' for name in
+                                     ('logo_mod.png', 'logo_2.jpg', 'aprende_logo.png')) + '</html>'
+        (self.root/'docs/public-interface.html').write_text(preview)
+        (self.root/'docs/request-backend.mjs').write_text('export const simulated = true;')
+        (self.root/'docs/materials/private.html').write_text('not published')
+        before = self.path.read_bytes(), self.manifest.read_bytes()
+        destination = self.root/'combined-site'
+        revision = 'a' * 64
+        build(self.root, destination, revision)
+        self.assertEqual({p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()},
+                         {'index.html', 'catalogue.html', 'example-report.html', 'request-backend.mjs', 'materials/testium.html',
+                          'logo/logo_mod.png', 'logo/logo_2.jpg', 'logo/aprende_logo.png'})
+        self.assertEqual((destination/'index.html').read_text(), preview.replace('../logo/', './logo/'))
+        self.assertIn('materials/testium.html', (destination/'catalogue.html').read_text())
+        self.assertIn('Illustrative report — synthetic data only', (destination/'example-report.html').read_text())
+        self.assertIn(f'/raw/{revision}/materials/testium.h5', (destination/'materials/testium.html').read_text())
+        self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+        with self.assertRaisesRegex(ValueError, 'new directory'):
+            build(self.root, destination, revision)
+        with self.assertRaisesRegex(ValueError, 'exact nonzero'):
+            build(self.root, self.root/'bad-site', 'main')
+        self.assertFalse((self.root/'bad-site').exists())
