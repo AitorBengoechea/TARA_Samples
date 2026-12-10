@@ -24,20 +24,20 @@ class Assets(HTMLParser):
 
 
 class BuildPublicSiteTests(unittest.TestCase):
-    def test_only_preview_adapter_and_original_logos_are_published(self):
+    def test_only_preview_example_report_adapter_and_original_logos_are_published(self):
         with tempfile.TemporaryDirectory() as tmp:
             site = Path(tmp) / "site"
             build_site(site)
             self.assertEqual(
                 {p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file()},
-                {"index.html", "request-backend.mjs", "logo/logo_mod.png", "logo/logo_2.jpg", "logo/aprende_logo.png"},
+                {"index.html", "example-report.html", "request-backend.mjs", "logo/logo_mod.png", "logo/logo_2.jpg", "logo/aprende_logo.png"},
             )
             for name in ("logo_mod.png", "logo_2.jpg", "aprende_logo.png"):
                 self.assertEqual((site / "logo" / name).read_bytes(), (ROOT / "logo" / name).read_bytes())
             html = (site / "index.html").read_text(encoding="utf-8")
             assets = Assets()
             assets.feed(html)
-            self.assertCountEqual(assets.paths, ["./logo/logo_mod.png", "./logo/logo_mod.png", "./logo/logo_2.jpg", "./logo/aprende_logo.png"])
+            self.assertCountEqual(assets.paths, ["./logo/logo_mod.png", "./logo/logo_mod.png", "./logo/logo_mod.png", "./logo/logo_2.jpg", "./logo/aprende_logo.png"])
             for path in assets.paths:
                 self.assertTrue((site / path).is_file())
             self.assertEqual((site / "request-backend.mjs").read_bytes(),
@@ -46,10 +46,31 @@ class BuildPublicSiteTests(unittest.TestCase):
             self.assertIn("simulation only", html)
             self.assertNotIn("github.com/AitorBengoechea/TARA_Samples/actions", html)
             self.assertIn("Configure your request", html)
-            self.assertIn("Open scientific report", html)
+            self.assertIn("Open example scientific report", html)
+            self.assertIn('href="example-report.html" target="_blank" rel="noopener"', html)
+            self.assertIn('id="execution" class="view" aria-labelledby="execution-heading" hidden', html)
+            self.assertIn('id="results" class="view" aria-labelledby="results-heading" hidden', html)
+            self.assertIn('class="primary" disabled>Download evaluation ZIP', html)
+            self.assertNotIn("createLocalBackend", html)
+            self.assertNotIn("/api/requests", html)
             self.assertNotIn("data-state=", html)
-            self.assertIn('<meta name="tara-local-token" content="">', html)
+            self.assertNotIn("tara-local-token", html)
             self.assertNotIn("../logo/", html)
+            example = (site / "example-report.html").read_text(encoding="utf-8")
+            self.assertIn("Illustrative report — synthetic data only", example)
+            self.assertIn("03 / Vibrational spectra", example)
+            self.assertIn("04 / Thermodynamic properties at 293.6 K", example)
+            self.assertIn("05 / Verification", example)
+            self.assertIn("06 / Scientific and software provenance", example)
+            self.assertEqual(example.count("Not performed (example)"), 3)
+            self.assertNotIn('class="passed">Passed', example)
+            self.assertNotIn('href="manifest.json"', example)
+            self.assertIn('data-mode="single"', example)
+            assets = Assets()
+            assets.feed(example)
+            self.assertCountEqual(assets.paths, ["./logo/logo_mod.png", "./logo/logo_2.jpg", "./logo/aprende_logo.png"])
+            for path in assets.paths:
+                self.assertTrue((site / path).is_file())
 
     def test_existing_destination_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as tmp:

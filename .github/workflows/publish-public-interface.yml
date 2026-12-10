@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths:
       - 'docs/public-interface-preview.html'
+      - 'docs/public-interface.html'
+      - 'tools/example_report.py'
+      - 'tara_samples/__init__.py'
+      - 'tara_samples/export/__init__.py'
+      - 'tara_samples/export/report_template.html'
+      - 'tara_samples/export/report_science.py'
       - 'docs/request-backend.mjs'
       - 'tests/__init__.py'
       - 'tests/samples_tests/__init__.py'
@@ -21,6 +27,12 @@ on:
     branches: [main]
     paths:
       - 'docs/public-interface-preview.html'
+      - 'docs/public-interface.html'
+      - 'tools/example_report.py'
+      - 'tara_samples/__init__.py'
+      - 'tara_samples/export/__init__.py'
+      - 'tara_samples/export/report_template.html'
+      - 'tara_samples/export/report_science.py'
       - 'docs/request-backend.mjs'
       - 'tests/__init__.py'
       - 'tests/samples_tests/__init__.py'
@@ -50,6 +62,12 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /docs/public-interface-preview.html
+            /docs/public-interface.html
+            /tools/example_report.py
+            /tara_samples/__init__.py
+            /tara_samples/export/__init__.py
+            /tara_samples/export/report_template.html
+            /tara_samples/export/report_science.py
             /docs/request-backend.mjs
             /tests/__init__.py
             /tests/samples_tests/__init__.py

@@ -270,7 +270,7 @@ class MaterialDocumentationTests(unittest.TestCase):
             (self.root/'logo'/name).write_bytes(name.encode())
         preview = '<html>' + ''.join(f'<img src="../logo/{name}">' for name in
                                      ('logo_mod.png', 'logo_2.jpg', 'aprende_logo.png')) + '</html>'
-        (self.root/'docs/public-interface-preview.html').write_text(preview)
+        (self.root/'docs/public-interface.html').write_text(preview)
         (self.root/'docs/request-backend.mjs').write_text('export const simulated = true;')
         (self.root/'docs/materials/private.html').write_text('not published')
         before = self.path.read_bytes(), self.manifest.read_bytes()
@@ -278,10 +278,11 @@ class MaterialDocumentationTests(unittest.TestCase):
         revision = 'a' * 64
         build(self.root, destination, revision)
         self.assertEqual({p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()},
-                         {'index.html', 'catalogue.html', 'request-backend.mjs', 'materials/testium.html',
+                         {'index.html', 'catalogue.html', 'example-report.html', 'request-backend.mjs', 'materials/testium.html',
                           'logo/logo_mod.png', 'logo/logo_2.jpg', 'logo/aprende_logo.png'})
         self.assertEqual((destination/'index.html').read_text(), preview.replace('../logo/', './logo/'))
         self.assertIn('materials/testium.html', (destination/'catalogue.html').read_text())
+        self.assertIn('Illustrative report — synthetic data only', (destination/'example-report.html').read_text())
         self.assertIn(f'/raw/{revision}/materials/testium.h5', (destination/'materials/testium.html').read_text())
         self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
         with self.assertRaisesRegex(ValueError, 'new directory'):

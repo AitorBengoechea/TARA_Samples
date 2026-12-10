@@ -70,7 +70,9 @@ Pages website remains in simulation mode.
 
 ## Public interface preview
 
-The [public preview](https://aitorbengoechea.github.io/TARA_Samples/) simulates requests; it does not dispatch workflows, authenticate users, or generate ENDF files. The local launcher runs real calculations. The preview can be built independently for development:
+The [public preview](https://aitorbengoechea.github.io/TARA_Samples/) simulates requests; it does not dispatch workflows, authenticate users, or generate ENDF files. The local launcher runs real calculations. The online preview displays one view at a time: request configuration, simulated execution, then illustrative results. No scientific ZIP can be downloaded from the preview. The final view links to a fixed synthetic example report (graphite, 293.6 K, ten stochastic samples), not the result of the simulated request. It uses the production report template and chart renderer but contains invented values and no completed scientific checks.
+
+The public-only page is `docs/public-interface.html`; the existing `docs/public-interface-preview.html` remains the local launcher frontend. Both use the same request adapter. The preview can be built independently for development:
 
 ```bash
 mkdir -p output
