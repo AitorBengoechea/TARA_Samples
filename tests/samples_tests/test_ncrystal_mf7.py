@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from tara_samples.export import generate_sample_endf as pipeline
 from tara_samples.export import ncrystal_mf7 as mf7
+from tara_samples.export.reference_endf_writer import ReferenceTape
 
 
 PARAMETERS = {
@@ -35,9 +36,10 @@ class NCrystalWriterTests(unittest.TestCase):
             root = Path(directory)
             calls = []
 
-            def export(sample_id, temperature, elastic_mode, source, work, writer, *, control=False):
+            def export(sample_id, temperature, elastic_mode, source, work, writer, *,
+                       control=False, reference=None):
                 """Return a staged reference and fail the first stochastic control."""
-                calls.append((sample_id, writer, control))
+                calls.append((sample_id, writer, control, reference))
                 if control:
                     raise ValueError("failed control")
                 path = work / "staged.endf"
@@ -47,6 +49,8 @@ class NCrystalWriterTests(unittest.TestCase):
             with (
                 patch.object(mf7, "writer_runtime", return_value={}),
                 patch.object(mf7, "_prepare_ncmat"),
+                patch.object(ReferenceTape, "from_file",
+                             return_value=SimpleNamespace(to_payload=lambda: {"fixture": True})) as template,
                 patch.object(mf7, "_export_sample", side_effect=export),
             ):
                 with self.assertRaisesRegex(ValueError, "failed control"):
@@ -54,7 +58,9 @@ class NCrystalWriterTests(unittest.TestCase):
                         PARAMETERS, object(), [(9, object()), (12, object())],
                         [9, 12], 293.6, root, "one_pass", "mixed",
                     )
-            self.assertEqual(calls, [(0, "native", False), (9, "one_pass", True)])
+            self.assertEqual(calls, [(0, "native", False, None),
+                                     (9, "one_pass", True, {"fixture": True})])
+            template.assert_called_once()
 
     def test_complete_comparison_rejects_one_changed_byte(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -62,7 +68,7 @@ class NCrystalWriterTests(unittest.TestCase):
             source = work / "source.ncmat"
             source.write_bytes(b"fixture")
 
-            def convert(options, *, writer):
+            def convert(options, *, writer, reference=None):
                 """Simulate a single differing byte in the two complete tapes."""
                 target = Path(options["outdir"]) / "candidate.endf"
                 target.parent.mkdir()
@@ -96,19 +102,29 @@ class NativeNCrystalWriterTests(unittest.TestCase):
             parameters = pipeline._read_json(data.root.reconstruction.ncrystal.parameters_json)
             sample_ids = [metadata["n_samples"] // 3, metadata["n_samples"] * 8 // 9]
             spectra = list(pipeline._reconstruct(data, metadata, sample_ids))
+            reference = pipeline._read_reference(data, metadata)
         section = mf7._template(parameters)
         for temperature, elastic_mode in ((293.6, "mixed"), (600.0, "scaled"), (600.0, "greater")):
-            for sample_id, spectrum in spectra:
-                with self.subTest(sample=sample_id, temperature=temperature):
-                    with tempfile.TemporaryDirectory() as directory:
-                        work = Path(directory)
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                ref_source = root / "reference.ncmat"
+                mf7._prepare_ncmat(reference, parameters, section, ref_source)
+                ref_path, _, _ = mf7._export_sample(
+                    0, temperature, elastic_mode, ref_source, root / "ref", "native",
+                )
+                template = ReferenceTape.from_file(ref_path).to_payload()
+                for sample_id, spectrum in spectra:
+                    with self.subTest(sample=sample_id, temperature=temperature):
+                        work = root / f"sample-{sample_id}"
+                        work.mkdir()
                         source = work / "sample.ncmat"
                         mf7._prepare_ncmat(spectrum, parameters, section, source)
                         candidate, record, comparison = mf7._export_sample(
-                            sample_id, temperature, elastic_mode, source, work, "one_pass", control=True,
+                            sample_id, temperature, elastic_mode, source, work, "one_pass",
+                            control=True, reference=template,
                         )
                         native, = (work / "native").glob("*.endf")
                         self.assertEqual(native.read_bytes(), candidate.read_bytes())
-                        self.assertEqual(comparison["native_sha256"], record["sha256"])
+                        self.assertEqual(comparison["one_pass_sha256"], record["sha256"])
                         self.assertEqual(record["encoded_temperature_k"], temperature)
         self.assertIs(EndfFile.write, writer)

@@ -12,7 +12,7 @@ from time import perf_counter
 
 NCRYSTAL_VERSION = "4.4.6"
 PARSER_VERSION = "0.19.0"
-WRITER_VERSION = 1
+WRITER_VERSION = 2
 
 
 def writer_runtime(writer):
@@ -29,63 +29,54 @@ def writer_runtime(writer):
     return {"ncrystal_version": versions[0], "endf_parserpy_version": versions[1]}
 
 
-def _directory_span(lines):
-    """Return the single contiguous MF1/MT451 data-record span."""
-    indices = [index for index, line in enumerate(lines) if line[70:75] == " 1451"]
-    if not indices or indices[-1] - indices[0] + 1 != len(indices):
-        raise ValueError("Expected one contiguous MF1/MT451 directory.")
-    return indices[0], indices[-1] + 1
-
-
-def _write_once(self, endf_fn, *, force, outdir):
-    """Use native formatting with one full-tape pass and an updated MF1 directory."""
-    import endf_parserpy
-    from NCrystal._ncmat2endf_impl import ncwrite_text
-
+def _write_once(self, endf_fn, *, force, outdir, serializer):
+    """Write a fresh evaluation using the native-reference serializer."""
     if self._parser is not None:
         raise ValueError("one_pass requires a fresh NCrystal evaluation.")
     target = Path(outdir) / endf_fn
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists() and not force:
         raise FileExistsError(target)
-
-    parser = endf_parserpy.EndfParserPy(explain_missing_variable=True, cache_dir=False)
-    data = self._endf_dict
-    lines = parser.write(data, zero_as_blank=True)
-    endf_parserpy.update_directory(data, lines=lines, read_opts=parser.read_opts)
-    directory = parser.write(data, include=[(1, 451)], zero_as_blank=True)
-    start, stop = _directory_span(lines)
-    first, last = _directory_span(directory)
-    corrected = directory[first:last]
-    # Populating the directory adds records. MF7 has its own record sequence.
-    original_controls = [line[66:] for line in lines[start:stop]]
-    if ([line[66:] for line in corrected[:stop - start]] != original_controls
-            or directory[last] != lines[stop]
-            or any(line[66:70] != lines[start][66:70] for line in corrected)):
-        raise ValueError("Unexpected MF1 directory layout after updating record counts.")
-    lines[start:stop] = corrected
-    ncwrite_text(target, "\n".join(lines))
+    payload = serializer.render(self._endf_dict)
+    with target.open("wb" if force else "xb") as stream:
+        stream.write(payload)
 
 
-def _worker(options):
-    """Install the private writer hook only inside this dedicated interpreter."""
+def _worker(request):
+    """Install the compiler-backed hook inside this dedicated interpreter."""
     from NCrystal import _ncmat2endf_impl, ncmat2endf
 
+    # Direct-script workers import the sibling module from their script directory.
+    if __package__:
+        from .reference_endf_writer import ReferenceTape, ReferenceWriter
+    else:
+        from reference_endf_writer import ReferenceTape, ReferenceWriter
+
     writer_runtime("one_pass")
-    _ncmat2endf_impl.EndfFile.write = _write_once
-    ncmat2endf.ncmat2endf(**options)
+    reference = ReferenceTape.from_payload(request["reference"])
+    serializer = ReferenceWriter(reference)
+
+    def write(self, endf_fn, *, force, outdir):
+        """Serialize the independently evaluated NCrystal dictionary."""
+        _write_once(self, endf_fn, force=force, outdir=outdir, serializer=serializer)
+
+    _ncmat2endf_impl.EndfFile.write = write
+    ncmat2endf.ncmat2endf(**request["options"])
 
 
-def _convert(options, *, writer):
+def _convert(options, *, writer, reference=None):
     """Convert one prepared material and return its sole staged ENDF tape."""
     if writer == "native":
         from NCrystal import ncmat2endf
 
         ncmat2endf.ncmat2endf(**options)
     else:
+        if reference is None:
+            raise ValueError("one_pass requires a native reference template.")
         result = subprocess.run(
             [sys.executable, str(Path(__file__).resolve())],
-            input=json.dumps(options), capture_output=True, text=True, check=False,
+            input=json.dumps({"options": options, "reference": reference}),
+            capture_output=True, text=True, check=False,
         )
         if result.returncode:
             detail = (result.stderr or result.stdout).strip()
@@ -151,7 +142,8 @@ def _digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *, control=False):
+def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *,
+                   control=False, reference=None):
     """Convert one stable NCMAT input and require complete byte equality for the control."""
     started = perf_counter()
     options = dict(
@@ -159,7 +151,7 @@ def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *
         elastic_mode=elastic_mode, force=False, outdir=str(work / "candidate"), verbosity=0,
     )
     ncmat_sha256 = _digest(source)
-    candidate = _convert(options, writer=writer)
+    candidate = _convert(options, writer=writer, reference=reference)
     digest = _digest(candidate)
     comparison = None
     if control:
@@ -194,7 +186,7 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
     if ";" in str(work):
         raise ValueError("NCrystal workspace paths must not contain semicolons.")
 
-    def export_one(sample_id, spectrum, mode, control=False):
+    def export_one(sample_id, spectrum, mode, control=False, template=None):
         """Prepare the sample once and give both writers the same NCMAT path."""
         stage = work / f"ncrystal-{sample_id}"
         stage.mkdir()
@@ -203,7 +195,8 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
         _prepare_ncmat(spectrum, parameters, sampled_section, source)
         preparation_seconds = perf_counter() - preparation_start
         candidate, record, comparison = _export_sample(
-            sample_id, temperature, elastic_mode, source, stage, mode, control=control,
+            sample_id, temperature, elastic_mode, source, stage, mode,
+            control=control, reference=template,
         )
         record["prepare_seconds"] = preparation_seconds
         target = work / source.with_suffix(".endf").name
@@ -211,12 +204,19 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
         return target, record, comparison
 
     ref_path, ref_record, _ = export_one(0, reference, "native")
+    template = None
+    if writer == "one_pass":
+        from .reference_endf_writer import ReferenceTape
+
+        # Extract once in the parent; send only the compact template to each worker.
+        template = ReferenceTape.from_file(ref_path).to_payload()
     files, records, native_control = {}, {}, None
     for index, (expected, (sample_id, spectrum)) in enumerate(zip(sample_ids, spectra, strict=True)):
         if sample_id != expected:
             raise ValueError(f"Expected stored sample {expected}, reconstructed {sample_id}.")
         path, record, comparison = export_one(
             sample_id, spectrum, writer, control=writer == "one_pass" and index == 0,
+            template=template,
         )
         files[sample_id] = (path, record["encoded_temperature_k"])
         records[sample_id] = record
