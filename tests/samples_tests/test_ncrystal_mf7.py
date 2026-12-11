@@ -10,6 +10,7 @@ from unittest.mock import patch
 from tara_samples.export import generate_sample_endf as pipeline
 from tara_samples.export import ncrystal_mf7 as mf7
 from tara_samples.export.reference_endf_writer import ReferenceTape
+from tara_samples.execution import performance
 
 
 PARAMETERS = {
@@ -127,4 +128,26 @@ class NativeNCrystalWriterTests(unittest.TestCase):
                         self.assertEqual(native.read_bytes(), candidate.read_bytes())
                         self.assertEqual(comparison["one_pass_sha256"], record["sha256"])
                         self.assertEqual(record["encoded_temperature_k"], temperature)
+                        if temperature == 293.6 and sample_id == sample_ids[0]:
+                            diagnostic = performance.Report(workers=1, request={"sample_id": sample_id})
+                            with diagnostic.capture():
+                                profiled, profiled_record, profiled_control = mf7._export_sample(
+                                    sample_id, temperature, elastic_mode, source, work / "profiled",
+                                    "one_pass", control=True, reference=template,
+                                )
+                            self.assertEqual(profiled.read_bytes(), candidate.read_bytes())
+                            self.assertEqual(profiled_record["sha256"], record["sha256"])
+                            self.assertEqual(profiled_control, comparison)
+                            for stage in (
+                                "ncrystal_child_compiled_full_serialization",
+                                "ncrystal_child_compiled_directory_serialization",
+                                "ncrystal_child_directory_refresh",
+                                "ncrystal_child_evaluation_before_writer",
+                                "ncrystal_child_reference_assembly",
+                                "ncrystal_full_tape_validation",
+                                "ncrystal_first_native_control",
+                            ):
+                                self.assertEqual(diagnostic.stages[stage]["calls"], 1)
+                            self.assertEqual(len(diagnostic.tasks["ncrystal_writer_child"]), 1)
+
         self.assertIs(EndfFile.write, writer)

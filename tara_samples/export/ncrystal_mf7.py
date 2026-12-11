@@ -1,13 +1,22 @@
 """Export solid MF7 tapes and gate the isolated one-pass NCrystal writer."""
 
+from time import perf_counter, process_time
+
+_SCRIPT_STARTED = perf_counter()
+
 import hashlib
 import json
 import math
+import os
 import subprocess
 import sys
 from filecmp import cmp
 from pathlib import Path
-from time import perf_counter
+
+# Preserve the isolated direct-script entry point and resolve project profiling.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tara_samples.execution import performance
 
 
 NCRYSTAL_VERSION = "4.4.6"
@@ -37,31 +46,77 @@ def _write_once(self, endf_fn, *, force, outdir, serializer):
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists() and not force:
         raise FileExistsError(target)
-    payload = serializer.render(self._endf_dict)
-    with target.open("wb" if force else "xb") as stream:
-        stream.write(payload)
+    with performance.measure("compiled_render"):
+        payload = serializer.render(self._endf_dict)
+    with performance.measure("endf_file_write"):
+        with target.open("wb" if force else "xb") as stream:
+            stream.write(payload)
 
 
 def _worker(request):
     """Install the compiler-backed hook inside this dedicated interpreter."""
-    from NCrystal import _ncmat2endf_impl, ncmat2endf
+    with performance.measure("native_imports"):
+        from NCrystal import _ncmat2endf_impl, ncmat2endf
 
-    # Direct-script workers import the sibling module from their script directory.
-    if __package__:
-        from .reference_endf_writer import ReferenceTape, ReferenceWriter
-    else:
-        from reference_endf_writer import ReferenceTape, ReferenceWriter
+        # Direct-script workers import the sibling module from their script directory.
+        if __package__:
+            from .reference_endf_writer import ReferenceTape, ReferenceWriter
+        else:
+            from reference_endf_writer import ReferenceTape, ReferenceWriter
 
-    writer_runtime("one_pass")
-    reference = ReferenceTape.from_payload(request["reference"])
-    serializer = ReferenceWriter(reference)
+    with performance.measure("worker_initialization"):
+        writer_runtime("one_pass")
+        reference = ReferenceTape.from_payload(request["reference"])
+        serializer = ReferenceWriter(reference)
+
+    report = performance.current()
+    started = None
 
     def write(self, endf_fn, *, force, outdir):
         """Serialize the independently evaluated NCrystal dictionary."""
-        _write_once(self, endf_fn, force=force, outdir=outdir, serializer=serializer)
+        if report is not None:
+            report.add("evaluation_before_writer", perf_counter() - started)
+        with performance.measure("writer_inclusive"):
+            _write_once(self, endf_fn, force=force, outdir=outdir, serializer=serializer)
 
     _ncmat2endf_impl.EndfFile.write = write
-    ncmat2endf.ncmat2endf(**request["options"])
+    with performance.measure("conversion_inclusive"):
+        if report is not None:
+            started = perf_counter()
+        ncmat2endf.ncmat2endf(**request["options"])
+
+
+def _run_isolated(request, options):
+    """Execute the original isolated writer and collect its optional sidecar."""
+    report = performance.current()
+    if report is not None:
+        receipt = Path(options["outdir"]).parent / "writer_profile.json"
+        request["profile_path"] = str(receipt)
+        started = perf_counter()
+    with performance.measure("ncrystal_isolated_subprocess"):
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve())],
+            input=json.dumps(request), capture_output=True, text=True, check=False,
+        )
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()
+        raise RuntimeError(f"Isolated one_pass writer failed: {detail}")
+    if report is not None:
+        elapsed = perf_counter() - started
+        data = json.loads(receipt.read_text())
+        if data["schema_version"] != 1:
+            raise ValueError("Unexpected isolated writer profiling schema.")
+        for name, stage in data["stage_timings"].items():
+            report.add("ncrystal_child_" + name, stage["wall_seconds"], stage["calls"])
+        metrics = data["request"]
+        # This residual includes interpreter launch, receipt transfer and process exit.
+        report.add("ncrystal_child_launch_exit_and_receipt",
+                   max(0.0, elapsed - metrics["script_elapsed_seconds"]))
+        report.task("ncrystal_writer_child", {
+            "pid": metrics["pid"], "wall_seconds": metrics["script_elapsed_seconds"],
+            "process_cpu_seconds": metrics["process_cpu_seconds"],
+            "child_cpu_seconds": None,
+        })
 
 
 def _convert(options, *, writer, reference=None):
@@ -69,18 +124,12 @@ def _convert(options, *, writer, reference=None):
     if writer == "native":
         from NCrystal import ncmat2endf
 
-        ncmat2endf.ncmat2endf(**options)
+        with performance.measure("ncrystal_native_conversion"):
+            ncmat2endf.ncmat2endf(**options)
     else:
         if reference is None:
             raise ValueError("one_pass requires a native reference template.")
-        result = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve())],
-            input=json.dumps({"options": options, "reference": reference}),
-            capture_output=True, text=True, check=False,
-        )
-        if result.returncode:
-            detail = (result.stderr or result.stdout).strip()
-            raise RuntimeError(f"Isolated one_pass writer failed: {detail}")
+        _run_isolated({"options": options, "reference": reference}, options)
     outputs = list(Path(options["outdir"]).glob("*.endf"))
     if len(outputs) != 1:
         raise ValueError(f"Expected one NCrystal ENDF tape, found {len(outputs)}.")
@@ -91,7 +140,8 @@ def _validate_tape(path, requested):
     """Parse the complete ENDF tape and return its sole MF7/MT4 temperature."""
     import endf_parserpy
 
-    parsed = endf_parserpy.EndfParserPy().parsefile(str(path))
+    with performance.measure("ncrystal_full_tape_validation"):
+        parsed = endf_parserpy.EndfParserPy().parsefile(str(path))
     try:
         inelastic = parsed[7][4]
         encoded = float(inelastic["T0"])
@@ -138,8 +188,9 @@ def _prepare_ncmat(spectrum, parameters, sampled_section, target):
 
 def _digest(path):
     """Hash a staged artifact in bounded memory."""
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+    with performance.measure("ncrystal_artifact_hashes"):
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *,
@@ -151,18 +202,21 @@ def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *
         elastic_mode=elastic_mode, force=False, outdir=str(work / "candidate"), verbosity=0,
     )
     ncmat_sha256 = _digest(source)
-    candidate = _convert(options, writer=writer, reference=reference)
+    with performance.measure("ncrystal_reference_conversion" if sample_id == 0 else "ncrystal_stochastic_conversion"):
+        candidate = _convert(options, writer=writer, reference=reference)
     digest = _digest(candidate)
     comparison = None
     if control:
-        native = _convert({**options, "outdir": str(work / "native")}, writer="native")
-        native_digest = _digest(native)
-        if digest != native_digest or not cmp(candidate, native, shallow=False):
-            raise ValueError(f"Sample {sample_id} differs byte-for-byte from its native control.")
-        comparison = {"sample_id": sample_id, "byte_identical": True,
-                      "native_sha256": native_digest,
-                      "one_pass_sha256": digest}
-    encoded = _validate_tape(candidate, temperature)
+        with performance.measure("ncrystal_first_native_control"):
+            native = _convert({**options, "outdir": str(work / "native")}, writer="native")
+            native_digest = _digest(native)
+            if digest != native_digest or not cmp(candidate, native, shallow=False):
+                raise ValueError(f"Sample {sample_id} differs byte-for-byte from its native control.")
+            comparison = {"sample_id": sample_id, "byte_identical": True,
+                          "native_sha256": native_digest,
+                          "one_pass_sha256": digest}
+    with performance.measure("ncrystal_validation_inclusive"):
+        encoded = _validate_tape(candidate, temperature)
     if _digest(source) != ncmat_sha256:
         raise ValueError(f"Prepared NCMAT for sample {sample_id} changed during conversion.")
     record = {
@@ -192,7 +246,8 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
         stage.mkdir()
         source = stage / f"sample_{sample_id:06d}.ncmat"
         preparation_start = perf_counter()
-        _prepare_ncmat(spectrum, parameters, sampled_section, source)
+        with performance.measure("ncrystal_ncmat_preparation"):
+            _prepare_ncmat(spectrum, parameters, sampled_section, source)
         preparation_seconds = perf_counter() - preparation_start
         candidate, record, comparison = _export_sample(
             sample_id, temperature, elastic_mode, source, stage, mode,
@@ -209,8 +264,10 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
         from .reference_endf_writer import ReferenceTape
 
         # Extract once in the parent; send only the compact template to each worker.
-        template = ReferenceTape.from_file(ref_path).to_payload()
+        with performance.measure("ncrystal_reference_template"):
+            template = ReferenceTape.from_file(ref_path).to_payload()
     files, records, native_control = {}, {}, None
+    spectra = performance.timed_iter("ncrystal_spectrum_reconstruction", spectra)
     for index, (expected, (sample_id, spectrum)) in enumerate(zip(sample_ids, spectra, strict=True)):
         if sample_id != expected:
             raise ValueError(f"Expected stored sample {expected}, reconstructed {sample_id}.")
@@ -235,7 +292,19 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
 
 def main():
     """Read the isolated writer request from standard input."""
-    _worker(json.load(sys.stdin))
+    request = json.load(sys.stdin)
+    if "profile_path" not in request:
+        _worker(request)
+        return
+    report = performance.Report(workers=1, request={"pid": os.getpid()})
+    report.add("script_bootstrap", perf_counter() - _SCRIPT_STARTED)
+    # The parent already samples the complete process tree.
+    with report.capture(sample_memory=False):
+        _worker(request)
+    report.request["script_elapsed_seconds"] = perf_counter() - _SCRIPT_STARTED
+    report.request["process_cpu_seconds"] = process_time()
+    with Path(request["profile_path"]).open("x", encoding="utf-8") as stream:
+        report.write(stream)
 
 
 if __name__ == "__main__":

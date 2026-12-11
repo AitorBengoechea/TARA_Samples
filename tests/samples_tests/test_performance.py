@@ -74,6 +74,29 @@ class PerformanceTests(unittest.TestCase):
                 run.assert_not_called()
                 self.assertTrue(profile.exists())
 
+    def test_ncrystal_cli_profile_captures_existing_report(self):
+        """Enable profiling through the normal serial NCrystal CLI."""
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "out.zip"
+            profile = Path(folder) / "profile.json"
+            args = ["generate_sample_endf.py", "graphite", "293.6", "1", str(output),
+                    "--backend", "ncrystal", "--sample-writer", "one_pass",
+                    "--seed", "42", "--profile", str(profile)]
+
+            def run(*args, **kwargs):
+                self.assertEqual(kwargs["n_jobs"], 1)
+                self.assertIsNotNone(performance.current())
+                with performance.measure("ncrystal_stochastic_conversion"):
+                    pass
+
+            with patch.object(sys, "argv", args), patch.object(generate_sample_endf, "generate_bundle", side_effect=run):
+                generate_sample_endf.main()
+            data = json.loads(profile.read_text())
+            self.assertEqual(data["allocated_workers"], 1)
+            self.assertEqual(data["request"]["backend"], "ncrystal")
+            self.assertEqual(data["request"]["sample_writer"], "one_pass")
+            self.assertEqual(data["stage_timings"]["ncrystal_stochastic_conversion"]["calls"], 1)
+
     def test_cli_default_njoy_is_automatic_and_ncrystal_stays_serial(self):
         args = ['generate_sample_endf.py', 'graphite', '293.6', '1', 'out.zip', '--base-endf', 'base.endf']
         with patch.object(generate_sample_endf, 'generate_bundle') as run:

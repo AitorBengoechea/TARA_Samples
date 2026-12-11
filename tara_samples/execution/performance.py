@@ -108,10 +108,10 @@ class Report:
         self._stop = threading.Event()
         self._thread = None
 
-    def add(self, name, seconds):
+    def add(self, name, seconds, calls=1):
         stage = self.stages.setdefault(name, {"wall_seconds": 0.0, "calls": 0})
         stage['wall_seconds'] += seconds
-        stage['calls'] += 1
+        stage['calls'] += calls
 
     def task(self, name, info):
         pid = str(info['pid'])
@@ -141,10 +141,10 @@ class Report:
             self._sample()
 
     @contextmanager
-    def capture(self):
+    def capture(self, *, sample_memory=True):
         token = _active.set(self)
         start = perf_counter()
-        if Path('/proc/self/stat').is_file():
+        if sample_memory and Path('/proc/self/stat').is_file():
             self._sample()
             self._thread = threading.Thread(target=self._monitor, daemon=True)
             self._thread.start()

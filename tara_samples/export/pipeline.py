@@ -356,18 +356,20 @@ def _publish_zip(output, archive, files, manifest, *, reference=None, characteri
         script = Path(__file__).with_name("export_ensemble")
         descriptor["export_script"] = {"file": "export_ensemble", "sha256": _sha256(script)}
         manifest = {**manifest, "ensemble": descriptor}
-    html_report = (report.render_report(manifest) if characterization is None else
-                   report.render_report(manifest, characterization=characterization))
-    with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
-        bundle.writestr("report.html", html_report, compresslevel=9)
-        bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
-        if ensemble_path is not None:
-            bundle.write(ensemble_path, arcname="ensemble.h5")
-            bundle.write(script, arcname="export_ensemble")
-        for record in records:
-            path, _ = files[record["sample_id"]]
-            bundle.write(path, arcname=record["file"])
-    output.hardlink_to(archive)
+    with performance.measure("html_report"):
+        html_report = (report.render_report(manifest) if characterization is None else
+                       report.render_report(manifest, characterization=characterization))
+    with performance.measure("zip_write_and_publication"):
+        with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
+            bundle.writestr("report.html", html_report, compresslevel=9)
+            bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
+            if ensemble_path is not None:
+                bundle.write(ensemble_path, arcname="ensemble.h5")
+                bundle.write(script, arcname="export_ensemble")
+            for record in records:
+                path, _ = files[record["sample_id"]]
+                bundle.write(path, arcname=record["file"])
+        output.hardlink_to(archive)
 
 
 def _check_writer(backend, writer, elastic_mode):
@@ -485,12 +487,14 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
                     else:
                         files = _generate_endf(data, metadata, export_ids, temperature, njoy_exec, work, n_jobs=n_jobs)
             else:
-                parameters = _read_json(data.get_node(parameters_path))
-                spectrum = _read_reference(data, metadata)
-                files, reference, records, writer_info = ncrystal_mf7.export_samples(
-                    parameters, spectrum, _reconstruct(data, metadata, sample_ids, reference=spectrum),
-                    sample_ids, temperature, work, sample_writer, elastic_mode or "mixed",
-                )
+                with performance.measure("ncrystal_reference_reconstruction"):
+                    parameters = _read_json(data.get_node(parameters_path))
+                    spectrum = _read_reference(data, metadata)
+                with performance.measure("generation_and_validation"):
+                    files, reference, records, writer_info = ncrystal_mf7.export_samples(
+                        parameters, spectrum, _reconstruct(data, metadata, sample_ids, reference=spectrum),
+                        sample_ids, temperature, work, sample_writer, elastic_mode or "mixed",
+                    )
                 reference_path, ref_record = reference
                 files[0] = (reference_path, ref_record["encoded_temperature_k"])
         ace_id = sample_ids[0]

@@ -7,6 +7,8 @@ invariant control records. Numerical evaluation belongs to the backend.
 from dataclasses import dataclass
 from pathlib import Path
 
+from tara_samples.execution import performance
+
 
 # The compiled serializer emits the numeric zero representation for terminators.
 ZERO_CONTROL = " 0.000000+0 0.000000+0          0          0          0          0"
@@ -233,10 +235,15 @@ class ReferenceWriter:
         """
         import endf_parserpy as ep
 
-        lines = self.parser.write(data)
-        ep.update_directory(data, lines=lines, read_opts=self.parser.read_opts)
-        directory = self.parser.write(data, include=[(1, 451)])
-        start, stop = _directory_span(lines)
-        first, last = _directory_span(directory)
-        lines[start:stop] = directory[first:last]
-        return self.reference.assemble(lines)
+        with performance.measure("compiled_full_serialization"):
+            lines = self.parser.write(data)
+        with performance.measure("directory_refresh"):
+            ep.update_directory(data, lines=lines, read_opts=self.parser.read_opts)
+        with performance.measure("compiled_directory_serialization"):
+            directory = self.parser.write(data, include=[(1, 451)])
+        with performance.measure("directory_span_replacement"):
+            start, stop = _directory_span(lines)
+            first, last = _directory_span(directory)
+            lines[start:stop] = directory[first:last]
+        with performance.measure("reference_assembly"):
+            return self.reference.assemble(lines)

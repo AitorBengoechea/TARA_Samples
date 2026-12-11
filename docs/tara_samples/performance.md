@@ -44,7 +44,7 @@ separate GitHub Actions pilot retains its seeded random selection.
 
 ## Performance profiling and exact-output comparison
 
-Use `--profile PATH` on the NJOY export CLI to record a JSON sidecar after
+Use `--profile PATH` on the NJOY or NCrystal export CLI to record a JSON sidecar after
 successful export. Both the profile and ZIP must be new paths. Profiling is
 opt-in and is not included in the ZIP or the GUI. Compare worker counts with
 identical seeds, inputs and runtime, without running benchmarks concurrently:
@@ -75,6 +75,19 @@ observed descendants; shared pages may be counted multiple times and short
 peaks may be missed. These are diagnostic measurements, not exact aggregate
 physical-memory or CPU-utilization measurements. Timing excludes Python
 startup and report serialization. Profiling introduces some overhead.
+
+For NCrystal, the serial export can use the same profile option with
+`--backend ncrystal`. To profile the experimental writer, add
+`--sample-writer one_pass`. The parent records NCMAT preparation, reconstruction,
+reference and stochastic conversion, full-tape validation, the first native
+control, hashing and publication stages. The `ncrystal_child_*` stages aggregate
+the isolated converter's imports, initialization, evaluation before the writer
+hook, compiled serialization, directory refresh, assembly and file writing.
+`ncrystal_child_launch_exit_and_receipt` is the residual outside the measured
+child script interval, including interpreter launch, receipt transfer and exit.
+Child process CPU and wall durations are collected under
+`worker_tasks_by_pid.ncrystal_writer_child`. The parent samples the process tree;
+child stages and parent subprocess timings overlap and must not be added.
 
 Compare the existing benchmark archives without regenerating them:
 

@@ -37,7 +37,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, help="Seed for sample selection")
     parser.add_argument("--n-jobs", type=int,
                         help="NJOY workers: -1 (default, TARA automatic), 1 (serial), or a positive count; NCrystal defaults to 1")
-    parser.add_argument("--profile", type=Path, help="Write an opt-in JSON performance report to a new file (NJOY only)")
+    parser.add_argument("--profile", type=Path, help="Write an opt-in JSON performance report to a new file")
     parser.add_argument("--backend", choices=("njoy", "ncrystal"), default="njoy")
     parser.add_argument("--sample-writer", choices=("native", "one_pass"), default="native")
     parser.add_argument("--elastic-mode", choices=("mixed", "greater", "scaled"),
@@ -59,13 +59,13 @@ def main() -> None:
         if args.profile is None:
             run()
         else:
-            if args.backend != "njoy":
-                raise ValueError("Performance profiling currently supports NJOY only.")
             if args.profile.resolve() == args.output.resolve():
                 raise ValueError("The profile and ZIP must be different files.")
             report = performance.Report(workers=parallel_tasks.worker_count(args.n_jobs, args.count + 1),
                 request={"material": args.material, "temperature_k": args.temperature,
-                         "count": args.count, "seed": seed, "n_jobs": args.n_jobs})
+                         "count": args.count, "seed": seed, "n_jobs": args.n_jobs,
+                         "backend": args.backend, "sample_writer": args.sample_writer,
+                         "elastic_mode": args.elastic_mode})
             with args.profile.open("x", encoding="utf-8") as stream:
                 try:
                     with report.capture():

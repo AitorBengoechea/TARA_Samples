@@ -65,4 +65,6 @@ The first stochastic sample goes through both writers using the same prepared NC
 
 The manifest records the requested and encoded temperatures, selected IDs, reference and sample roles, runtime versions, elastic mode, NCMAT and ENDF digests, and the two control digests. A runtime mismatch, failed comparison, invalid tape, or failed ACE conversion stops the job before the ZIP becomes available. The comparison and extra process startup add overhead, especially for small requests.
 
+Use `--profile PATH` to record opt-in stage timings for either NCrystal writer without changing the scientific archive. See [performance profiling](performance.md).
+
 See [native qualification](validation.md#ncrystal-writer-comparison).
