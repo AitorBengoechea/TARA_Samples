@@ -47,6 +47,11 @@ class EndfReportTests(unittest.TestCase):
         parsed = _ReportParser(html)
         self.assertEqual(len(parsed.attributes('h1')), 1)
         self.assertEqual(len(parsed.attributes('section')), 4)
+        for heading in ('<h2 id="evaluation">Evaluation</h2>',
+                        '<h2 id="selection">Ensemble selection</h2>',
+                        '<h2 id="validation">Verification</h2>',
+                        '<h2 id="provenance">Scientific and software provenance</h2>'):
+            self.assertIn(heading, html)
         self.assertEqual(len(parsed.attributes('table')), 1)
         self.assertEqual(parsed.attributes('script'), [{'id': 'report-disclosures'}])
         self.assertFalse(parsed.attributes('link'))

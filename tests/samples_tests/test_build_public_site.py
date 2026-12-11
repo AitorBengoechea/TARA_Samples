@@ -65,14 +65,17 @@ class BuildPublicSiteTests(unittest.TestCase):
             self.assertNotIn("../logo/", html)
             example = (site / "example-report.html").read_text(encoding="utf-8")
             self.assertIn("Illustrative report — synthetic data only", example)
-            self.assertIn("03 / Vibrational spectra", example)
-            self.assertIn("04 / Thermodynamic properties at 293.6 K", example)
+            for heading in ('<h2 id="evaluation">Evaluation</h2>',
+                            '<h2 id="selection">Ensemble selection</h2>',
+                            '<h2 id="spectra">Vibrational spectra</h2>',
+                            '<h2 id="thermo">Thermodynamic properties at 293.6 K</h2>',
+                            '<h2 id="validation">Verification</h2>',
+                            '<h2 id="provenance">Scientific and software provenance</h2>'):
+                self.assertIn(heading, example)
             self.assertIn("Median [%]", example)
             self.assertIn("Std. dev. [%]", example)
             self.assertIn("P5–P95 [%]", example)
             self.assertIn("Reference values and histogram axes are absolute", example)
-            self.assertIn("05 / Verification", example)
-            self.assertIn("06 / Scientific and software provenance", example)
             self.assertEqual(example.count("Not performed (example)"), 3)
             self.assertIn("5,000", example)
             self.assertIn("4,000", example)

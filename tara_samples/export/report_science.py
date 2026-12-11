@@ -114,7 +114,7 @@ def _spectra_section(manifest, spectra):
         'Complete spectrum data are not embedded. Extract the archive and run <code>bash export_ensemble vdos</code> with the compatible TARA environment to export the reference and all selected spectra from <code>ensemble.h5</code> to <code>vdos.csv</code>.'
         if manifest.get("ensemble") else
         'Complete spectrum data are not embedded. Original sample IDs in <code>manifest.json</code> permit exact subsequent reconstruction with the matching dataset and TARA.')
-    return ('<section class="section science" aria-labelledby="spectra"><h2 id="spectra">03 / Vibrational spectra</h2>'
+    return ('<section class="section science" aria-labelledby="spectra"><h2 id="spectra">Vibrational spectra</h2>'
             '<p>Compare the unperturbed reference with the variability of the requested ensemble.</p>'
             '<div class="toolbar" role="group" aria-label="Spectrum display">'
             '<button type="button" class="active" data-mode="band" aria-pressed="true">Variability</button>'
@@ -181,7 +181,7 @@ def _histogram(column, counts):
 
 
 def _thermodynamics_section(manifest, thermo):
-    title = ('<section class="section science" aria-labelledby="thermo"><h2 id="thermo">04 / Thermodynamic properties at '
+    title = ('<section class="section science" aria-labelledby="thermo"><h2 id="thermo">Thermodynamic properties at '
              f'{_number(manifest["temperature_k"]):g} K</h2>')
     if thermo is None:
         return title + ('<p>Physical thermodynamic characterization is unavailable for this input or runtime. '

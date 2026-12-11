@@ -176,8 +176,13 @@ class CharacterizationTests(unittest.TestCase):
             with ZipFile(root/'new.zip') as archive:
                 self.assertEqual(archive.namelist(), ['report.html', 'manifest.json', *[f'samples/sample_{i}.endf' for i in range(3)]])
                 html = archive.read('report.html').decode()
-                self.assertIn('03 / Vibrational spectra', html)
-                self.assertIn('04 / Thermodynamic properties at 293.6 K', html)
+                for heading in ('<h2 id="evaluation">Evaluation</h2>',
+                                '<h2 id="selection">Ensemble selection</h2>',
+                                '<h2 id="spectra">Vibrational spectra</h2>',
+                                '<h2 id="thermo">Thermodynamic properties at 293.6 K</h2>',
+                                '<h2 id="validation">Verification</h2>',
+                                '<h2 id="provenance">Scientific and software provenance</h2>'):
+                    self.assertIn(heading, html)
                 self.assertIn('sample_2 (dataset ID 5)', html)
                 self.assertIn('id="report-disclosures"', html)
                 self.assertNotIn('data-mode="single"', html)

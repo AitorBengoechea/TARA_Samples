@@ -112,7 +112,7 @@ def render_example():
         'A real report identifies its dataset, selection policy, seed, file-to-sample mapping, versions, revisions and checksums in the archive manifest. This example has no archive, runtime provenance or reproducibility manifest.')
     return Template(template).substitute(material='Graphite (example)', state='solid', temperature='293.6',
         encoded='', library='Illustrative source only', deliverable='10 example stochastic evaluations + 1 reference (not generated)',
-        selection=selection, science=science, verification_number='05', provenance_number='06',
+        selection=selection, science=science,
         writer_check='', ace_file='samples/sample_1.endf (example path)',
         base_evaluation=('<p class="checknote">Base neutron evaluation: illustrative library · '
                          '<code>example-neutron.endf</code> · illustrative acquisition. '

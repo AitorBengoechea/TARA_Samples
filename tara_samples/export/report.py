@@ -100,8 +100,6 @@ def render_report(manifest, *, characterization=None):
         temperature=_text(temperature), encoded=encoded, library=_text(manifest["reference_library"]),
         deliverable=f'{count:,} stochastic {"evaluation" if count == 1 else "evaluations"} + 1 unperturbed reference',
         selection=_selection(manifest), science=science,
-        verification_number="03" if not science else "05",
-        provenance_number="04" if not science else "06",
         report_script=report_science.SCRIPT if science else "",
         ace_file=_text(ace_file), writer_check=writer_check, base_evaluation=base_evaluation,
         tara_version=tara_version, njoy_role=njoy_role, ncrystal_role=ncrystal_role,
