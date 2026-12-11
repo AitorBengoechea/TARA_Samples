@@ -18,6 +18,17 @@ processing. Nuclear data library releases remain separate from software versions
 The portable selected HDF5 dataset records TARA replay provenance without the
 ENDF/ACE engine identity. Historical datasets and bundles remain readable.
 
+## Reading the evaluation report
+
+The evaluation summary remains visible. Subsequent sections can be expanded
+independently using their headings. Printing or saving as PDF includes the
+content of all sections; without JavaScript all section content is visible.
+The vibrational spectra section offers variability, overlay and reference
+views. Variability describes every selected stochastic spectrum, while the
+overlay contains up to 12 previews. To obtain all individual spectra, extract
+the portable archive and run `bash export_ensemble vdos` in a compatible
+environment. The CSV includes the reference and every selected spectrum.
+
 ## Thermodynamic report statistics
 
 For statistical selections with qualified physical characterization, the

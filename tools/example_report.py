@@ -81,7 +81,7 @@ def render_example():
         'Synthetic example: compare an illustrative reference with invented selected spectra.')
     science = _replace_once(science,
         'Complete spectrum data are not embedded. Original sample IDs in <code>manifest.json</code> permit exact subsequent reconstruction with the matching dataset and TARA.',
-        'All plotted curves and sample IDs are synthetic; no dataset or reconstruction manifest exists for this example.')
+        'All plotted curves and sample IDs are synthetic; no dataset or reconstruction manifest exists for this example. In production, the portable ensemble allows all selected spectra to be exported using <code>bash export_ensemble vdos</code>.')
     science = _replace_once(science,
         'Compare the complete candidate population, statistical inliers and the selected ensemble. The reference is evaluated separately.',
         'Synthetic example: invented candidate, inlier and selected distributions. These values are not calculated thermodynamics.')

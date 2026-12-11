@@ -48,7 +48,7 @@ class EndfReportTests(unittest.TestCase):
         self.assertEqual(len(parsed.attributes('h1')), 1)
         self.assertEqual(len(parsed.attributes('section')), 4)
         self.assertEqual(len(parsed.attributes('table')), 1)
-        self.assertFalse(parsed.attributes('script'))
+        self.assertEqual(parsed.attributes('script'), [{'id': 'report-disclosures'}])
         self.assertFalse(parsed.attributes('link'))
         for attrs, filename in zip(parsed.attributes('img'),
                                    ['logo_mod.png', 'logo_2.jpg', 'aprende_logo.png'], strict=True):
@@ -96,7 +96,7 @@ class EndfReportTests(unittest.TestCase):
         self.assertIn('Representative inliers selected', html)
         self.assertNotIn('seeded random draw', html)
         self.assertIn('Encoded: 293.599, 293.6 K', html)
-        self.assertNotIn('<script>', html)
+        self.assertEqual(_ReportParser(html).attributes('script'), [{'id': 'report-disclosures'}])
         self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', html)
 
     def test_ncrystal_roles_and_optional_writer_control(self):
