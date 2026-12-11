@@ -52,15 +52,24 @@ def _polyline(points, color, width, extra=""):
 def _spectra_section(manifest, spectra):
     records = manifest["samples"]
     count = len(records)
-    if spectra["selected_count"] != count:
-        raise ValueError("Report spectra count differs from the accepted ensemble.")
+    if (spectra["selected_count"] != count
+            or spectra["source_sample_ids"] != [record["sample_id"] for record in records]):
+        raise ValueError("Report spectra population differs from the accepted ensemble.")
     energy = _series(spectra["energy_ev"], increasing=True, nonnegative=True)
     grid = [x * 1000 for x in energy]
     reference = _series(spectra["reference_per_ev"], nonnegative=True)
-    low, middle, high = [_series(spectra[name], length=len(grid), nonnegative=True)
-                         for name in ("p5_per_ev", "median_per_ev", "p95_per_ev")]
-    if len(reference) > len(grid) or any(not a <= b <= c for a, b, c in zip(low, middle, high, strict=True)):
-        raise ValueError("Invalid reference support or report quantile ordering.")
+    mean, std, minimum, maximum = [_series(spectra[name], length=len(grid), nonnegative=True)
+                                  for name in ("mean_per_ev", "std_per_ev", "min_per_ev", "max_per_ev")]
+    if len(reference) > len(grid):
+        raise ValueError("Invalid reference support.")
+    for lo, m, sd, hi in zip(minimum, mean, std, maximum, strict=True):
+        tolerance = 64 * math.ulp(1.0) * hi
+        if (lo > hi or lo - m > tolerance or m - hi > tolerance
+                or sd - (hi - lo) / 2 > tolerance
+                or (lo == hi and (sd != 0 or m != lo)) or (count == 1 and lo != hi)):
+            raise ValueError("Invalid report VDOS population moments.")
+    low = [max(0., m - sd) for m, sd in zip(mean, std, strict=True)]
+    high = [m + sd for m, sd in zip(mean, std, strict=True)]
     previews = spectra["previews"]
     npreview = min(12, count)
     positions = [0] if npreview == 1 else [i * (count - 1) // (npreview - 1) for i in range(npreview)]
@@ -74,7 +83,8 @@ def _spectra_section(manifest, spectra):
         if len(preview["density_per_ev"]) > len(grid):
             raise ValueError("Invalid report preview support.")
     xmax = grid[-1] * 1.05
-    ymax = max(max(reference), max(high), *(max(p["density_per_ev"]) for p in previews)) / 1000 * 1.05
+    ymax = max(max(reference), max(high), max(maximum),
+               *(max(p["density_per_ev"]) for p in previews)) / 1000 * 1.05
     if not (math.isfinite(xmax) and math.isfinite(ymax) and xmax > 0 and ymax > 0):
         raise ValueError("Invalid report spectrum axis limits.")
     left, right, top, bottom = 104, 750, 64, 356
@@ -97,17 +107,21 @@ def _spectra_section(manifest, spectra):
         lines += [f'<path d="M{left} {pos:.2f} h-5" stroke="black"/>',
                   f'<text x="94" y="{pos+4:.2f}" text-anchor="end">{tick:g}</text>']
     lines.append(f'<rect x="{left}" y="{top}" width="{right-left}" height="{bottom-top}" fill="none" stroke="black"/>')
-    polygon = density_points(high) + " " + _points(grid[::-1], [value / 1000 for value in low[::-1]], px, py)
-    lines += ['<g id="band-layer">', f'<polygon points="{polygon}" fill="#1f77b4" fill-opacity=".19"/>',
-              _polyline(density_points(middle), "#1f77b4", 1.4), '</g>',
+    def band(identifier, lower, upper, color, opacity):
+        polygon = density_points(upper) + " " + _points(grid[::-1], [v / 1000 for v in lower[::-1]], px, py)
+        return f'<polygon id="{identifier}" points="{polygon}" fill="{color}" fill-opacity="{opacity}"/>'
+
+    lines += ['<g id="band-layer">', band("vdos-range-band", minimum, maximum, "#c3d8e9", ".6"),
+              band("vdos-sd-band", low, high, "#7eadd1", ".55"),
+              _polyline(density_points(mean), "#216797", 1.8, ' id="vdos-mean"'), '</g>',
               '<g id="curves-layer" style="display:none">']
     for i, preview in enumerate(previews):
         index, sample_id = preview["export_index"], preview["sample_id"]
         lines.append(_polyline(density_points(preview["density_per_ev"]), _COLORS[i % len(_COLORS)],
                                1, f' opacity=".8" aria-label="sample_{index} (dataset ID {sample_id})"'))
-    lines += ['</g>', _polyline(density_points(reference), "black", 2),
+    lines += ['</g>', _polyline(density_points(reference), "black", 2, ' stroke-dasharray="5 3"'),
               '<rect x="626" y="72" width="116" height="28" rx="3" fill="white" stroke="#ccc"/>',
-              '<path d="M635 86 h26" stroke="black" stroke-width="2"/><text x="669" y="90">Reference</text>',
+              '<path d="M635 86 h26" stroke="black" stroke-width="2" stroke-dasharray="5 3"/><text x="669" y="90">Reference</text>',
               '<text x="427" y="411" font-size="17" text-anchor="middle">Energy [meV]</text>',
               '<text transform="translate(24 210) rotate(-90)" font-size="17" text-anchor="middle">Phonon spectrum [1/meV]</text></g></svg>']
     access_note = (
@@ -122,8 +136,10 @@ def _spectra_section(manifest, spectra):
             '<button type="button" data-mode="reference" aria-pressed="false">Reference</button></div>'
             '<div class="figure">' + ''.join(lines) + '</div>'
             f'<p id="spectrum-caption" class="figure-caption" data-count="{count}" data-previews="{npreview}">'
-            f'Black: reference. Blue: median and pointwise P5–P95 of all {count:,} selected spectra.</p>'
-            f'<p class="checknote">Percentiles use all selected spectra; density outside each physical support is zero for this statistic. '
+            f'Black dashed: reference. Blue line: mean; dark band: mean ± population SD; light band: min–max of all {count:,} selected spectra.</p>'
+            '<p class="checknote">All selected stochastic spectra are equally weighted, excluding the reference. '
+            'Density outside each physical support is zero for these statistics only. The lower SD display bound is clipped at zero. '
+            'The pointwise bands are descriptive, not percentile intervals or experimentally qualified uncertainty bounds. '
             f'The {npreview} individual previews are evenly spaced in export-index order, not a second statistical selection. '
             + access_note + '</p></section>')
 
@@ -231,12 +247,16 @@ def _thermodynamics_section(manifest, thermo):
 
 
 def render_sections(manifest, characterization):
-    if (manifest.get("selection") is None or characterization["dataset_id"] != manifest["dataset_id"]
+    if (characterization["dataset_id"] != manifest["dataset_id"]
             or characterization["temperature_k"] != manifest["temperature_k"]
             or characterization["tara_version"] != manifest["runtime"].get("tara_version")):
         raise ValueError("Report characterization does not match the accepted evaluation.")
-    return (_spectra_section(manifest, characterization["spectra"])
-            + _thermodynamics_section(manifest, characterization["thermodynamics"]))
+    spectra = _spectra_section(manifest, characterization["spectra"])
+    if manifest.get("selection") is None:
+        if characterization.get("thermodynamics") is not None:
+            raise ValueError("Statistical thermodynamics require a selection policy.")
+        return spectra
+    return spectra + _thermodynamics_section(manifest, characterization["thermodynamics"])
 
 
 SCRIPT = '''<script>
@@ -248,8 +268,8 @@ function show(mode){
   for(const button of buttons){const active=button.dataset.mode===mode;button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}
   band.style.display=mode==='band'?'':'none';
   curves.style.display=mode==='curves'?'':'none';
-  caption.textContent={band:'Black: reference. Blue: median and pointwise P5–P95 of all '+Number(caption.dataset.count).toLocaleString('en-US')+' selected spectra.',
-    curves:'Black: reference. Coloured lines: '+caption.dataset.previews+' selected spectrum previews.',
+  caption.textContent={band:'Black dashed: reference. Blue line: mean; dark band: mean ± population SD; light band: min–max of all '+Number(caption.dataset.count).toLocaleString('en-US')+' selected spectra.',
+    curves:'Black dashed: reference. Coloured lines: '+caption.dataset.previews+' selected spectrum previews.',
     reference:'Unperturbed reference spectrum.'}[mode];
 }
 for(const button of buttons)button.addEventListener('click',()=>show(button.dataset.mode));

@@ -6,7 +6,7 @@ recorded topologies, and multipliers are copied without scientific changes.
 This is a distinct derived dataset, not an expert-generated population.
 
 Portable schema 1 extends the schema-6 replay layout with /sample_mapping,
-/thermodynamics and /provenance. Metadata describes the subset count, while
+/thermodynamics, optional /vdos_statistics and /provenance. Metadata describes the subset count, while
 provenance records the parent count, ID, hash, selection and runtime. The
 thermodynamic matrices are in export-index order; raw TARA values are kept
 separately from audited physical columns. Reconstruction records are optional
@@ -156,7 +156,7 @@ def _copy_backends(source, target):
     return formats
 
 
-def _evaluate_selected(source, metadata, ids, temperature):
+def _evaluate_selected(source, metadata, ids, temperature, *, spectra_out=None):
     """Seeded/legacy plans have no retained scan; evaluate only these selected rows."""
     import numpy as np
     from analyzer.physics.thermodynamics import ThermodynamicBatchCalculator
@@ -178,30 +178,54 @@ def _evaluate_selected(source, metadata, ids, temperature):
                                      (1, len(PROPERTIES)), invalid="Invalid native thermodynamics.")[0]
 
     values.append(evaluate(reference))
-    for expected, (sample_id, spectrum) in zip(ids[1:], spectra, strict=True):
-        if sample_id != expected:
-            raise ValueError("Portable thermodynamic replay changed the selected ID order.")
-        values.append(evaluate(spectrum))
+
+    def evaluated():
+        for expected, (sample_id, spectrum) in zip(ids[1:], spectra, strict=True):
+            if sample_id != expected:
+                raise ValueError("Portable thermodynamic replay changed the selected ID order.")
+            values.append(evaluate(spectrum))
+            yield sample_id, spectrum
+
+    if spectra_out is None:
+        for _ in evaluated():
+            pass
+    else:
+        from ..selection.spectral_summary import summarize_spectra
+        spectra_out.update(summarize_spectra(reference, evaluated(), ids[1:]))
     return np.asarray(values, dtype=np.float64)
 
 
 def _thermodynamic_values(source, metadata, manifest, ids, characterization):
     """Reuse the retained selection rows, or calculate only a seeded/legacy draw."""
     retained = None if characterization is None else characterization.get("selected_thermodynamics")
+    spectra = None if characterization is None else characterization.get("spectra")
+    if characterization is not None and (characterization["dataset_id"] != manifest["dataset_id"]
+            or characterization["temperature_k"] != manifest["temperature_k"]
+            or characterization["tara_version"] != manifest["runtime"]["tara_version"]):
+        raise ValueError("Retained characterization does not match the accepted selection.")
+    # Older transient plans stored VDOS percentiles, not moments. They cannot
+    # supply the new statistics; retain their native thermodynamic rows.
+    if spectra is not None and "mean_per_ev" not in spectra and "p5_per_ev" in spectra:
+        spectra = None
     if retained is None:
-        values = _evaluate_selected(source, metadata, ids, manifest["temperature_k"])
+        computed = {} if spectra is None else None
+        values = _evaluate_selected(source, metadata, ids, manifest["temperature_k"], spectra_out=computed)
+        if spectra is None:
+            spectra = computed
         method = "selected_only_replay"
     else:
-        if (characterization["dataset_id"] != manifest["dataset_id"]
-                or characterization["temperature_k"] != manifest["temperature_k"]
-                or characterization["tara_version"] != manifest["runtime"]["tara_version"]
-                or retained["source_sample_ids"] != ids or retained["properties"] != list(PROPERTIES)):
+        if retained["source_sample_ids"] != ids or retained["properties"] != list(PROPERTIES):
             raise ValueError("Retained thermodynamics do not match the accepted selection.")
         values = retained["native_values"]
         method = "selection_features"
+        if spectra is None:
+            from ..selection.spectral_summary import summarize_spectra
+            reference = published._read_reference(source, metadata)
+            spectra = summarize_spectra(reference, published._reconstruct(
+                source, metadata, ids[1:], reference=reference), ids[1:])
     values = checked_native_values(values, (len(ids), len(PROPERTIES)),
                                   invalid="Invalid portable thermodynamic values.")
-    return values, method
+    return values, method, spectra
 
 
 def _write_thermodynamics(target, source, metadata, manifest, ids, characterization):
@@ -209,7 +233,7 @@ def _write_thermodynamics(target, source, metadata, manifest, ids, characterizat
     from .._shared.physical_units import INDEPENDENT_PROPERTIES, DEPENDENT_PROPERTIES
     from ..selection.characterization import physical_thermodynamics_supported
 
-    values, method = _thermodynamic_values(source, metadata, manifest, ids, characterization)
+    values, method, spectra = _thermodynamic_values(source, metadata, manifest, ids, characterization)
     group = target.create_group("/", "thermodynamics")
     group._v_attrs.temperature_k = manifest["temperature_k"]
     group._v_attrs.tara_version = manifest["runtime"]["tara_version"]
@@ -227,20 +251,26 @@ def _write_thermodynamics(target, source, metadata, manifest, ids, characterizat
                                           invalid="Invalid converted portable thermodynamics.")
         target.create_array(group, "physical_values", converted)
         _json_array(target, group, "units_json", [definitions[name][0] for name in PROPERTIES])
-    return physical, method
+    return physical, method, spectra
 
 
-def write_ensemble(source_path, destination, manifest, *, characterization=None):
+def write_ensemble(source_path, destination, manifest, *, characterization=None, report_out=None):
     """Atomically create a new portable dataset and return its manifest descriptor.
 
     The caller provides the already validated ENDF manifest. Both source identity
     and bytes are checked; a failed write never replaces an existing dataset.
     Raw native thermodynamic columns are always retained. Physical columns are
     added only when the existing audited report-unit gate permits them.
+    An optional empty report_out mapping receives the selected-only summary
+    after successful publication; it is not part of the archive manifest.
     """
     import numpy as np
     import tables
 
+    from .._shared.selected_vdos import write_selected_vdos
+
+    if report_out is not None and report_out:
+        raise ValueError("Portable report output must be empty.")
     source_path, destination = Path(source_path), Path(destination)
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(destination)
@@ -267,7 +297,8 @@ def write_ensemble(source_path, destination, manifest, *, characterization=None)
                     or source.root.reference._v_attrs.sample_id != 0):
                 raise ValueError("Portable ensemble source does not match the accepted evaluation.")
             portable_metadata = {key: metadata[key] for key in _METADATA_FIELDS if key in metadata}
-            portable_metadata.update(n_samples=len(ids) - 1, dataset_kind="selected_ensemble")
+            portable_metadata.update(n_samples=len(ids) - 1, dataset_kind="selected_ensemble",
+                                     has_selected_vdos=True)
             target.root._v_attrs.schema_version = 6
             target.root._v_attrs.portable_schema_version = PORTABLE_SCHEMA_VERSION
             target.root._v_attrs.dataset_kind = "selected_ensemble"
@@ -284,13 +315,20 @@ def write_ensemble(source_path, destination, manifest, *, characterization=None)
             _json_array(target, provenance_group, "source_json", provenance)
             _copy_samples(source, target, ids[1:])
             formats = _copy_backends(source, target)
-            physical, method = _write_thermodynamics(target, source, metadata, manifest, ids, characterization)
+            physical, method, spectra = _write_thermodynamics(target, source, metadata, manifest, ids, characterization)
+            write_selected_vdos(target, spectra, source_ids=ids, source_id=source_id,
+                                tara_version=manifest["runtime"]["tara_version"])
             _json_array(target, provenance_group, "reconstruction_formats_json", formats)
         if published._sha256(source_path) != source_hash:
             raise ValueError("Source dataset changed during portable ensemble creation.")
         digest = published._sha256(staged)
         destination.hardlink_to(staged)
+    if report_out is not None:
+        report_out.update(dataset_id=manifest["dataset_id"], temperature_k=manifest["temperature_k"],
+                          tara_version=manifest["runtime"]["tara_version"], spectra=spectra,
+                          thermodynamics=None if characterization is None else characterization.get("thermodynamics"))
     return {"file": "ensemble.h5", "sha256": digest, "dataset_id": identity,
             "portable_schema_version": PORTABLE_SCHEMA_VERSION,
             "reconstruction_records": formats, "thermodynamic_properties": list(PROPERTIES),
-            "physical_units_available": physical, "thermodynamic_method": method}
+            "physical_units_available": physical, "thermodynamic_method": method,
+            "has_selected_vdos": True}

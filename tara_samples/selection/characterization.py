@@ -5,7 +5,7 @@ thermodynamics. Only the independent reference receives a native calculation.
 """
 
 import json
-from tempfile import SpooledTemporaryFile, TemporaryFile
+from .spectral_summary import _arrays, summarize_spectra
 
 from .. import dataset as published
 from .._shared.thermodynamics import checked_native_values
@@ -13,84 +13,7 @@ from .._shared.physical_units import (
     AREA_ATOL, INDEPENDENT_PROPERTIES, DEPENDENT_PROPERTIES,
 )
 
-_PREVIEW_COUNT = 12
-_MEMORY_BYTES = 32 * 1024 * 1024
-_PERCENTILE_BYTES = 8 * 1024 * 1024
 _HISTOGRAM_BINS = 24
-
-
-def _arrays(spectrum):
-    """Inspect the native physical support without modifying it."""
-    import numpy as np
-
-    x = np.asarray(spectrum.energy_grid, dtype=np.float64)
-    y = np.asarray(spectrum.density_values, dtype=np.float64)
-    if (x.ndim != 1 or x.size < 2 or y.shape != x.shape
-            or not np.isfinite(x).all() or not np.isfinite(y).all()
-            or x[0] < 0 or np.any(np.diff(x) <= 0) or np.any(y < 0)):
-        raise ValueError("Invalid spectrum for report characterization.")
-    return x, y
-
-
-def summarize_spectra(reference, spectra, selected_ids):
-    """Compute exact pointwise quantiles over all selected physical spectra.
-
-    TARA preserves the base grid and can extend its high-energy side. Verify
-    every shared prefix using TARA's reconstruction grid tolerances. Density
-    outside each physical support is zero for this display statistic only.
-    Individual curves retain their original physical lengths. Temporary matrix
-    storage spills to disk above the fixed RAM budget; percentile work is tiled
-    along the energy axis, never approximated or downsampled.
-    """
-    import numpy as np
-
-    count = len(selected_ids)
-    if not count or list(selected_ids) != sorted(set(selected_ids)) or selected_ids[0] <= 0:
-        raise ValueError("Expected distinct ordered stochastic sample IDs.")
-    xref, yref = _arrays(reference)
-    grid = xref.copy()
-    npreview = min(count, _PREVIEW_COUNT)
-    preview_positions = {0} if npreview == 1 else {
-        i * (count - 1) // (npreview - 1) for i in range(npreview)
-    }
-    previews, lengths = [], []
-    with SpooledTemporaryFile(max_size=_MEMORY_BYTES) as rows:
-        for index, (expected, (sample_id, spectrum)) in enumerate(zip(selected_ids, spectra, strict=True)):
-            if sample_id != expected:
-                raise ValueError("Reconstructed sample ID differs from report selection.")
-            x, y = _arrays(spectrum)
-            common = min(len(grid), len(x))
-            if not np.allclose(grid[:common], x[:common], rtol=1e-10, atol=1e-12):
-                raise ValueError("Selected spectra do not share the TARA reference grid.")
-            if len(x) > len(grid):
-                grid = np.concatenate((grid, x[common:]))
-            lengths.append(len(y))
-            rows.write(y.tobytes())
-            if index in preview_positions:
-                previews.append({"sample_id": int(sample_id), "export_index": index + 1,
-                                 "density_per_ev": y.tolist()})
-        rows.seek(0)
-        shape = (count, len(grid))
-        with TemporaryFile() as backing:
-            if count * len(grid) * 8 <= _MEMORY_BYTES:
-                matrix = np.zeros(shape, dtype=np.float64)
-            else:
-                matrix = np.memmap(backing, mode="w+", dtype=np.float64, shape=shape)
-            try:
-                for index, length in enumerate(lengths):
-                    matrix[index, :length] = np.frombuffer(rows.read(length * 8), dtype=np.float64)
-                    matrix[index, length:] = 0.0
-                quantiles = np.empty((3, len(grid)), dtype=np.float64)
-                tile = max(1, _PERCENTILE_BYTES // (count * 8))
-                for start in range(0, len(grid), tile):
-                    stop = min(start + tile, len(grid))
-                    quantiles[:, start:stop] = np.percentile(
-                        matrix[:, start:stop], (5, 50, 95), axis=0, method="linear")
-            finally:
-                del matrix
-    return {"energy_ev": grid.tolist(), "reference_per_ev": yref.tolist(),
-            "p5_per_ev": quantiles[0].tolist(), "median_per_ev": quantiles[1].tolist(),
-            "p95_per_ev": quantiles[2].tolist(), "previews": previews, "selected_count": count}
 
 
 def summarize_features(ids, features, result, properties, reference_native):

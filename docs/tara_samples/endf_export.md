@@ -24,7 +24,12 @@ The evaluation summary remains visible. Subsequent sections can be expanded
 independently using their headings. Printing or saving as PDF includes the
 content of all sections; without JavaScript all section content is visible.
 The vibrational spectra section offers variability, overlay and reference
-views. Variability describes every selected stochastic spectrum, while the
+views for both seeded and statistical selections. Variability describes only
+the selected stochastic spectra: pointwise mean, mean ± population standard
+deviation (ddof=0), and observed minimum–maximum. The reference is excluded
+from these statistics; density outside physical support is zero for this
+summary only. The lower SD display bound is clipped at zero. These bands are
+not percentile intervals or experimentally qualified uncertainty bounds. The
 overlay contains up to 12 previews. To obtain all individual spectra, extract
 the portable archive and run `bash export_ensemble vdos` in a compatible
 environment. The CSV includes the reference and every selected spectrum.

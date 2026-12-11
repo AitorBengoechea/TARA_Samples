@@ -350,9 +350,13 @@ def _publish_zip(output, archive, files, manifest, *, reference=None, characteri
     ensemble_path = None
     if source_dataset is not None:
         ensemble_path = archive.with_name("ensemble.h5")
+        selected_report = {}
         with performance.measure("portable_ensemble"):
             descriptor = portable_ensemble.write_ensemble(source_dataset, ensemble_path, manifest,
-                                                           characterization=characterization)
+                                                           characterization=characterization,
+                                                           report_out=selected_report)
+        if selected_report:
+            characterization = selected_report
         script = Path(__file__).with_name("export_ensemble")
         descriptor["export_script"] = {"file": "export_ensemble", "sha256": _sha256(script)}
         manifest = {**manifest, "ensemble": descriptor}
