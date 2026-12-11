@@ -88,6 +88,92 @@ class MaterialDocumentationTests(unittest.TestCase):
         np.testing.assert_array_equal(energy, [0., .01, .02])
         np.testing.assert_array_equal(density, [0., 100., 0.])
 
+    def _write_vdos(self):
+        from dataset_generation.persistence.ensemble_vdos import write_ensemble_vdos
+        energy = np.array([0., .01, .02, .03, .04])
+        values = np.array([[0., 95., 5., 0., 0.], [0., 90., 10., 0., 0.],
+                           [0., 0., 0., 100., 0.]])
+        with tables.open_file(self.path, 'a') as f:
+            write_ensemble_vdos(f, dict(energy_ev=energy, mean_per_ev=values.mean(axis=0),
+                std_per_ev=values.std(axis=0), min_per_ev=values.min(axis=0),
+                max_per_ev=values.max(axis=0)), accepted_samples=3)
+            self.metadata['has_ensemble_vdos'] = True
+            f.root._v_attrs.metadata_json = json.dumps(self.metadata)
+
+    def test_stored_vdos_page_and_pages_artifact(self):
+        from base64 import b64encode
+        from tools.build_material_site import build
+        doc.generate(self.root)
+        page = self.root/'docs/materials/testium.html'
+        figures = self.root/'docs/materials/figures/testium'
+        reference = (figures/'reference_vdos.svg').read_bytes()
+        self.assertIn('Energy-resolved VDOS characterization — pending', page.read_text())
+        self.assertNotIn('central 90%', page.read_text())
+        self._write_vdos()
+        before = self.path.read_bytes(), self.manifest.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            doc.generate(self.root, check=True)
+        outputs = doc.generate(self.root)
+        self.assertEqual(outputs, doc.generate(self.root, check=True))
+        svg = (figures/'ensemble_vdos.svg').read_bytes()
+        ElementTree.fromstring(svg)
+        encoded = 'data:image/svg+xml;base64,' + b64encode(svg).decode('ascii')
+        html = page.read_text()
+        self.assertIn(encoded, html)
+        self.assertEqual(html.count('data:image/svg+xml;base64,'), 2)
+        self.assertIn('Energy-resolved VDOS characterization</summary>', html)
+        self.assertIn('All 3 accepted stochastic spectra, equally weighted', html)
+        self.assertIn('not percentile intervals', html)
+        self.assertNotIn('Energy-resolved VDOS characterization — pending', html)
+        self.assertEqual((figures/'reference_vdos.svg').read_bytes(), reference)
+        dest = self.root/'site'
+        build(self.root, dest, 'a'*64)
+        self.assertIn(encoded, (dest/'materials/testium.html').read_text())
+        self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+        # Replacing a dataset by a historical one removes only owned stale figures.
+        with tables.open_file(self.path, 'a') as f:
+            f.remove_node('/ensemble/vdos', recursive=True)
+            self.metadata.pop('has_ensemble_vdos')
+            f.root._v_attrs.metadata_json = json.dumps(self.metadata)
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            doc.generate(self.root, check=True)
+        doc.generate(self.root)
+        self.assertFalse((figures/'ensemble_vdos.svg').exists())
+        self.assertEqual((figures/'reference_vdos.svg').read_bytes(), reference)
+        self.assertIn('Energy-resolved VDOS characterization — pending', page.read_text())
+        doc.generate(self.root, check=True)
+
+    def test_invalid_vdos_fails_without_rewriting_documentation(self):
+        self._write_vdos()
+        doc.generate(self.root)
+        page = self.root/'docs/materials/testium.html'
+        before = page.read_bytes()
+        with tables.open_file(self.path, 'a') as f:
+            f.root.ensemble.vdos._v_attrs.accepted_samples = 2
+        dataset = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'population mismatch'):
+            doc.generate(self.root)
+        self.assertEqual(page.read_bytes(), before)
+        self.assertEqual(self.path.read_bytes(), dataset)
+        with tables.open_file(self.path, 'a') as f:
+            f.root.ensemble.vdos._v_attrs.accepted_samples = 3
+            f.remove_node('/ensemble/vdos', recursive=True)
+        with self.assertRaisesRegex(ValueError, 'flag or group'):
+            doc.generate(self.root)
+        self.assertEqual(page.read_bytes(), before)
+
+    def test_vdos_summary_in_legacy_markdown(self):
+        self.metadata.pop('temperature_model')
+        self.entry.pop('temperature_model')
+        self.manifest.write_text(json.dumps({'materials':[self.entry]}))
+        self._write_vdos()
+        doc.generate(self.root)
+        page = (self.root/'docs/materials/testium.md').read_text()
+        self.assertIn('figures/testium/ensemble_vdos.svg', page)
+        self.assertIn('All 3 accepted stochastic spectra, equally weighted', page)
+        self.assertIn('not percentile intervals', page)
+        doc.generate(self.root, check=True)
+
     def test_check_is_read_only_and_detects_stale_output(self):
         with self.assertRaisesRegex(ValueError,'stale'):
             doc.generate(self.root,check=True)

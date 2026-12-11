@@ -370,7 +370,10 @@ class PublicationValidationTests(unittest.TestCase):
         self.assertTrue((root / "docs/materials/graphite.html").is_file())
         figures = root / "docs/materials/figures/graphite"
         ElementTree.parse(figures / "reference_vdos.svg")
-        self.assertEqual(updated.count("data:image/svg+xml;base64,"), 1)
+        self.assertEqual(updated.count("data:image/svg+xml;base64,"), 2)
+        self.assertIn("Energy-resolved VDOS characterization</summary>", updated)
+        self.assertIn("not percentile intervals", updated)
+        ElementTree.parse(figures / "ensemble_vdos.svg")
         self.assertNotIn("Distributions at", updated)
         obsolete_figures = ("cv_distribution.svg", "entropy_distribution.svg",
                             "internal_energy_distribution.svg", "msd_distribution.svg",
@@ -383,7 +386,8 @@ class PublicationValidationTests(unittest.TestCase):
         self.assertTrue(all((figures / name).exists() for name in obsolete_figures))
         documentation.generate(root)
         self.assertTrue(all(not (figures / name).exists() for name in obsolete_figures))
-        self.assertEqual({p.name for p in figures.glob("*.svg")}, {"reference_vdos.svg"})
+        self.assertEqual({p.name for p in figures.glob("*.svg")},
+                         {"reference_vdos.svg", "ensemble_vdos.svg"})
         documentation.generate(root, check=True)
         catalogue = render_readme(CATALOGUE_TEMPLATE, json.loads(before[1])["materials"])
         self.assertIn("[Graphite](https://aitorbengoechea.github.io/TARA_Samples/materials/graphite.html)", catalogue)
