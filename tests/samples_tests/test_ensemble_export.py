@@ -231,6 +231,36 @@ class EnsembleExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed after opening"):
             e.thermodynamics()
 
+    def test_archive_runtime_projection_and_tara_identity(self):
+        # Portable schema 1 records only TARA runtime identity. Real archive
+        # manifests additionally record the ENDF and ACE engine identities.
+        original = json.loads(self.manifest_path.read_text())
+        for extra in ({"njoy_sha256": "a" * 64, "njoy_release": "2016.78"},
+                      {"njoy_sha256": "a" * 64, "ncrystal_version": "4.2.10"}):
+            with self.subTest(extra=extra):
+                expanded = json.loads(json.dumps(original))
+                expanded["runtime"].update(extra)
+                self.manifest_path.write_text(json.dumps(expanded))
+                info = Ensemble(self.path).info()
+                self.assertTrue(info["manifest_verified"])
+                self.assertEqual(info["runtime"], original["runtime"])
+                for key in ("tara_version", "tara_commit"):
+                    for missing in (False, True):
+                        changed = json.loads(json.dumps(expanded))
+                        if missing:
+                            changed["runtime"].pop(key)
+                        else:
+                            changed["runtime"][key] = "different"
+                        self.manifest_path.write_text(json.dumps(changed))
+                        with self.assertRaisesRegex(ValueError, "provenance differs"):
+                            Ensemble(self.path)
+                changed = json.loads(json.dumps(expanded))
+                changed["selection"] = {"policy": "different"}
+                self.manifest_path.write_text(json.dumps(changed))
+                with self.assertRaisesRegex(ValueError, "provenance differs"):
+                    Ensemble(self.path)
+        self.manifest_path.write_text(json.dumps(original))
+
     def test_runtime_requires_recorded_version_and_revision(self):
         def dist(version, revision):
             return SimpleNamespace(version=version, read_text=lambda name: json.dumps({"vcs_info": {"commit_id": revision}}))
@@ -270,7 +300,10 @@ class NativeEnsembleExportTests(unittest.TestCase):
 
         runtime = fixtures.NativePortableEnsembleTests()._runtime()
         source = dataset._dataset_path("graphite")
-        ids = pipeline._select_ids(32, 1000000, 42)
+        with tables.open_file(source, "r") as data:
+            count = json.loads(data.root._v_attrs.metadata_json)["n_samples"]
+        self.assertGreaterEqual(count, 32)
+        ids = pipeline._select_ids(32, count, 42)
         manifest = fixtures._manifest(source, ids, runtime["tara_version"])
         manifest["runtime"] = runtime
         with tempfile.TemporaryDirectory() as directory:

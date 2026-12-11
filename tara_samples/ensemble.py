@@ -136,10 +136,14 @@ class Ensemble:
             if formats != actual:
                 raise ValueError("Portable reconstruction availability does not match stored records.")
             if manifest is not None:
+                try:
+                    expected_provenance = portable._source_provenance(manifest)
+                except (KeyError, TypeError, ValueError) as error:
+                    raise ValueError("Portable ensemble provenance differs from manifest.json.") from error
                 if (desc.get("dataset_id") != identity or desc.get("reconstruction_records") != formats
                         or desc.get("portable_schema_version") != portable.PORTABLE_SCHEMA_VERSION
                         or portable._mapping(manifest) != source_ids
-                        or any(provenance[key] != manifest.get(key) for key in provenance)):
+                        or provenance != expected_provenance):
                     raise ValueError("Portable ensemble provenance differs from manifest.json.")
             thermo = data.root.thermodynamics
             properties = published._read_json(thermo.properties_json)

@@ -8,6 +8,7 @@ producer acceptance and backend-specific export eligibility remain separate.
 import hashlib
 import json
 import math
+import os
 from bisect import bisect_left
 from pathlib import Path
 
@@ -108,8 +109,15 @@ def _reconstruct_case(case, sampler, sample_ids):
 
 
 def _dataset_path(material: str) -> Path:
-    """Resolve a published material without accepting a path as a material ID."""
-    materials = ROOT / "materials"
+    """Resolve a published material, or an explicitly selected development fixture."""
+    fixture = os.environ.get("TARA_SAMPLES_TEST_MATERIALS")
+    if fixture is None:
+        materials = ROOT / "materials"
+    else:
+        # Set only by the verified development runner; never silently fall back.
+        materials = Path(fixture)
+        if not materials.is_absolute() or materials.resolve() != materials:
+            raise ValueError("Invalid development fixture directory.")
     catalogue = json.loads((materials / "manifest.json").read_text(encoding="utf-8"))
     if Path(material).name != material or not any(
         entry["material_id"] == material for entry in catalogue["materials"]
