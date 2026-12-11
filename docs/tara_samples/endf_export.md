@@ -18,6 +18,30 @@ processing. Nuclear data library releases remain separate from software versions
 The portable selected HDF5 dataset records TARA replay provenance without the
 ENDF/ACE engine identity. Historical datasets and bundles remain readable.
 
+## Reading the evaluation report
+
+The evaluation summary remains visible. Subsequent sections can be expanded
+independently using their headings. Printing or saving as PDF includes the
+content of all sections; without JavaScript all section content is visible.
+The vibrational spectra section offers variability, overlay and reference
+views. Variability describes every selected stochastic spectrum, while the
+overlay contains up to 12 previews. To obtain all individual spectra, extract
+the portable archive and run `bash export_ensemble vdos` in a compatible
+environment. The CSV includes the reference and every selected spectrum.
+
+## Thermodynamic report statistics
+
+For statistical selections with qualified physical characterization, the
+report table uses the same reference-relative percentage convention as the
+material pages: median and P5/P95 are signed deviations from the reference,
+and population standard deviation is divided by the reference magnitude.
+Reference values and histogram axes remain absolute in physical units. The
+report statistics describe the selected stochastic ensemble, not the complete
+published dataset. Zero reference values are displayed as N/A. Earlier
+transient characterization plans without a median display N/A rather than
+substituting the mean. This presentation does not alter selection, the
+portable ensemble, or the evaluated ENDF files.
+
 ## NCrystal MF7 export
 
 The command-line workflow also accepts `--backend ncrystal` for solid monoatomic datasets with stored NCrystal reconstruction parameters. It uses TARA to reconstruct the published sample IDs and prepare their VDOS for NCrystal. The command continues to use native NJOY by default. The hosted pilot uses NJOY.

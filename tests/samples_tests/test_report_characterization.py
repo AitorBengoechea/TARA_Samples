@@ -94,9 +94,14 @@ class CharacterizationTests(unittest.TestCase):
             chosen = features[[1, 3], i] * factors[i]
             self.assertAlmostEqual(column['reference'], features[0, i]*factors[i])
             self.assertAlmostEqual(column['mean'], chosen.mean())
+            self.assertAlmostEqual(column['median'], np.median(chosen))
             self.assertAlmostEqual(column['std'], chosen.std())
             np.testing.assert_allclose([column['p5'], column['p95']], np.percentile(chosen, [5, 95]))
             self.assertEqual([sum(column['counts'][key]) for key in ('candidates', 'inliers', 'selected')], [5, 3, 2])
+        skew = SimpleNamespace(selected_ids=(10, 11, 13), inlier_mask=np.ones(5, dtype=bool))
+        skewed = science.summarize_features(ids, features, skew, properties, features[0])['properties'][0]
+        self.assertAlmostEqual(skewed['median'], features[1, 0] * factors[0])
+        self.assertNotAlmostEqual(skewed['median'], skewed['mean'])
         np.testing.assert_array_equal(original, features)
         self.assertIs(producer.INDEPENDENT_PROPERTIES, science.INDEPENDENT_PROPERTIES)
         self.assertIs(producer.DEPENDENT_PROPERTIES, science.DEPENDENT_PROPERTIES)
@@ -171,11 +176,28 @@ class CharacterizationTests(unittest.TestCase):
             with ZipFile(root/'new.zip') as archive:
                 self.assertEqual(archive.namelist(), ['report.html', 'manifest.json', *[f'samples/sample_{i}.endf' for i in range(3)]])
                 html = archive.read('report.html').decode()
-                self.assertIn('03 / Vibrational spectra', html)
-                self.assertIn('04 / Thermodynamic properties at 293.6 K', html)
+                for heading in ('<h2 id="evaluation">Evaluation</h2>',
+                                '<h2 id="selection">Ensemble selection</h2>',
+                                '<h2 id="spectra">Vibrational spectra</h2>',
+                                '<h2 id="thermo">Thermodynamic properties at 293.6 K</h2>',
+                                '<h2 id="validation">Verification</h2>',
+                                '<h2 id="provenance">Scientific and software provenance</h2>'):
+                    self.assertIn(heading, html)
                 self.assertIn('sample_2 (dataset ID 5)', html)
+                self.assertIn('id="report-disclosures"', html)
+                self.assertNotIn('data-mode="single"', html)
+                self.assertNotIn('sample-picker', html)
+                self.assertIn('Original sample IDs', html)
+                portable = report.render_report({**manifest, 'ensemble': {'file': 'ensemble.h5'}},
+                                                characterization=summary)
+                self.assertIn('bash export_ensemble vdos', portable)
+                self.assertIn('<code>vdos.csv</code>', portable)
+                self.assertNotIn('Original sample IDs', portable)
                 self.assertIn('Fraction per bin', html)
                 self.assertIn('J/(mol*K)', html)
+                self.assertIn('Median [%]', html)
+                self.assertIn('Std. dev. [%]', html)
+                self.assertIn('P5–P95 [%]', html)
                 self.assertNotIn('report_characterization', json.loads(archive.read('manifest.json')))
                 self.assertEqual(html, report.render_report(manifest, characterization=summary))
             bad = copy.deepcopy(summary)

@@ -3,6 +3,8 @@
 import math
 from html import escape
 
+from .._shared.relative_statistics import format_relative_statistics
+
 
 _NAMES = {"cv": "Heat capacity", "teff": "Effective temperature",
           "entropy": "Entropy", "zero_point_energy": "Zero-point energy"}
@@ -99,31 +101,31 @@ def _spectra_section(manifest, spectra):
     lines += ['<g id="band-layer">', f'<polygon points="{polygon}" fill="#1f77b4" fill-opacity=".19"/>',
               _polyline(density_points(middle), "#1f77b4", 1.4), '</g>',
               '<g id="curves-layer" style="display:none">']
-    options = []
     for i, preview in enumerate(previews):
         index, sample_id = preview["export_index"], preview["sample_id"]
         lines.append(_polyline(density_points(preview["density_per_ev"]), _COLORS[i % len(_COLORS)],
-                               1, f' opacity=".8" data-curve="{index}"'))
-        options.append(f'<option value="{index}">sample_{index} (dataset ID {sample_id})</option>')
+                               1, f' opacity=".8" aria-label="sample_{index} (dataset ID {sample_id})"'))
     lines += ['</g>', _polyline(density_points(reference), "black", 2),
               '<rect x="626" y="72" width="116" height="28" rx="3" fill="white" stroke="#ccc"/>',
               '<path d="M635 86 h26" stroke="black" stroke-width="2"/><text x="669" y="90">Reference</text>',
               '<text x="427" y="411" font-size="17" text-anchor="middle">Energy [meV]</text>',
               '<text transform="translate(24 210) rotate(-90)" font-size="17" text-anchor="middle">Phonon spectrum [1/meV]</text></g></svg>']
-    return ('<section class="section science" aria-labelledby="spectra"><h2 id="spectra">03 / Vibrational spectra</h2>'
+    access_note = (
+        'Complete spectrum data are not embedded. Extract the archive and run <code>bash export_ensemble vdos</code> with the compatible TARA environment to export the reference and all selected spectra from <code>ensemble.h5</code> to <code>vdos.csv</code>.'
+        if manifest.get("ensemble") else
+        'Complete spectrum data are not embedded. Original sample IDs in <code>manifest.json</code> permit exact subsequent reconstruction with the matching dataset and TARA.')
+    return ('<section class="section science" aria-labelledby="spectra"><h2 id="spectra">Vibrational spectra</h2>'
             '<p>Compare the unperturbed reference with the variability of the requested ensemble.</p>'
             '<div class="toolbar" role="group" aria-label="Spectrum display">'
             '<button type="button" class="active" data-mode="band" aria-pressed="true">Variability</button>'
             '<button type="button" data-mode="curves" aria-pressed="false">Overlay</button>'
-            '<button type="button" data-mode="single" aria-pressed="false">Individual spectrum</button>'
-            '<button type="button" data-mode="reference" aria-pressed="false">Reference</button>'
-            '<label id="sample-picker" hidden>Preview sample <select id="sample-select">' + ''.join(options) + '</select></label></div>'
+            '<button type="button" data-mode="reference" aria-pressed="false">Reference</button></div>'
             '<div class="figure">' + ''.join(lines) + '</div>'
             f'<p id="spectrum-caption" class="figure-caption" data-count="{count}" data-previews="{npreview}">'
             f'Black: reference. Blue: median and pointwise P5–P95 of all {count:,} selected spectra.</p>'
             f'<p class="checknote">Percentiles use all selected spectra; density outside each physical support is zero for this statistic. '
             f'The {npreview} individual previews are evenly spaced in export-index order, not a second statistical selection. '
-            'Complete spectrum data are not embedded. Original sample IDs in <code>manifest.json</code> permit exact subsequent reconstruction with the matching dataset and TARA.</p></section>')
+            + access_note + '</p></section>')
 
 
 def _histogram(column, counts):
@@ -179,7 +181,7 @@ def _histogram(column, counts):
 
 
 def _thermodynamics_section(manifest, thermo):
-    title = ('<section class="section science" aria-labelledby="thermo"><h2 id="thermo">04 / Thermodynamic properties at '
+    title = ('<section class="section science" aria-labelledby="thermo"><h2 id="thermo">Thermodynamic properties at '
              f'{_number(manifest["temperature_k"]):g} K</h2>')
     if thermo is None:
         return title + ('<p>Physical thermodynamic characterization is unavailable for this input or runtime. '
@@ -192,20 +194,36 @@ def _thermodynamics_section(manifest, thermo):
     if [column["name"] for column in thermo["properties"]] != policy["properties"]:
         raise ValueError("Report thermodynamic property order differs from selection.")
     figures, rows = [], []
+    near_zero = False
     for column in thermo["properties"]:
         figures.append(_histogram(column, counts))
-        ref, mean, std, p5, p95 = [_number(column[key]) for key in ("reference", "mean", "std", "p5", "p95")]
-        if std < 0 or p5 > p95:
+        ref, _, std, p5, p95 = [_number(column[key]) for key in ("reference", "mean", "std", "p5", "p95")]
+        # Older transient characterization plans lack the median; never substitute the mean.
+        median = _number(column["median"]) if "median" in column else None
+        if std < 0 or p5 > p95 or (median is not None and not p5 <= median <= p95):
             raise ValueError("Invalid report thermodynamic summary.")
-        rows.append(f'<tr><td>{_NAMES[column["name"]]}<span class="units">{escape(str(column["unit"]))}</span></td>'
-                    f'<td>{ref:.6g}</td><td>{mean:.6g}</td><td>{std:.6g}</td><td>{p5:.6g} – {p95:.6g}</td></tr>')
+        low, middle, high, sd = format_relative_statistics(ref, p5, median, p95, std)
+        interval = 'N/A' if low == high == 'N/A' else f'{low} – {high}'
+        caution = ref != 0 and abs(ref) <= std
+        near_zero = near_zero or caution
+        label = _NAMES[column["name"]] + (' †' if caution else '')
+        rows.append(f'<tr><td>{label}<span class="units">{escape(str(column["unit"]))}</span></td>'
+                    f'<td>{ref:.8g}</td><td>{middle}</td><td>{sd}</td><td>{interval}</td></tr>')
+    caution_note = ('<p class="checknote">† Reference magnitude is no greater than the population SD; percentages require care.</p>'
+                    if near_zero else '')
     legend = ''.join(f'<span><i style="background:{color}"></i>{label.capitalize()}</span>'
                      for label, color in zip(_POPULATIONS, _POPULATION_COLORS, strict=True))
     return (title + '<p>Compare the complete candidate population, statistical inliers and the selected ensemble. The reference is evaluated separately.</p>'
             '<div class="legend">' + legend + '<span><i class="ref-line"></i>Reference</span></div>'
             '<div class="property-grid">' + ''.join(figures) + '</div>'
-            '<div class="table-scroll"><table class="numerical"><thead><tr><th>Property</th><th>Reference</th><th>Selected mean</th>'
-            '<th>Std. dev.</th><th>P5–P95</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
+            '<div class="table-scroll"><table class="numerical"><thead><tr><th>Property</th><th>Reference</th><th>Median [%]</th>'
+            '<th>Std. dev. [%]</th><th>P5–P95 [%]</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
+            '<p class="checknote">Reference values and histogram axes are absolute, in the indicated units. '
+            'Selected-ensemble percentile deviations = 100 × (percentile − reference) / |reference|; '
+            'relative standard deviation = 100 × population SD / |reference|. '
+            'Positive and negative deviations indicate values above and below the reference. '
+            'Zero references yield N/A; a median absent from an older characterization is also N/A. '
+            'Near-zero references may produce very large percentages.</p>' + caution_note +
             '<p class="checknote">Harmonic fixed-VDOS model; molar quantities refer to a mole of sampled atoms. '
             'Zero-point energy is temperature independent. Histograms use common bin edges and fractions within each population. '
             'Selected standard deviations use the population convention. The selected representatives do not necessarily preserve the probability weights of candidates or inliers. '
@@ -225,22 +243,16 @@ SCRIPT = '''<script>
 (()=>{
 const buttons=[...document.querySelectorAll('[data-mode]')];
 const band=document.getElementById('band-layer'),curves=document.getElementById('curves-layer');
-const picker=document.getElementById('sample-picker'),select=document.getElementById('sample-select');
 const caption=document.getElementById('spectrum-caption');
-let current='band';
 function show(mode){
-  current=mode;
   for(const button of buttons){const active=button.dataset.mode===mode;button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}
   band.style.display=mode==='band'?'':'none';
-  curves.style.display=(mode==='curves'||mode==='single')?'':'none';
-  picker.hidden=mode!=='single';
-  for(const line of curves.querySelectorAll('[data-curve]'))line.style.display=mode==='single'&&line.dataset.curve!==select.value?'none':'';
+  curves.style.display=mode==='curves'?'':'none';
   caption.textContent={band:'Black: reference. Blue: median and pointwise P5–P95 of all '+Number(caption.dataset.count).toLocaleString('en-US')+' selected spectra.',
     curves:'Black: reference. Coloured lines: '+caption.dataset.previews+' selected spectrum previews.',
-    single:'Black: reference. Coloured line: '+select.options[select.selectedIndex].text+'.',
     reference:'Unperturbed reference spectrum.'}[mode];
 }
 for(const button of buttons)button.addEventListener('click',()=>show(button.dataset.mode));
-select.addEventListener('change',()=>show(current));show('band');
+show('band');
 })();
 </script>'''

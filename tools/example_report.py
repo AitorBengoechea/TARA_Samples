@@ -51,9 +51,10 @@ def _synthetic_property(name, unit, reference, step):
         counts[bisect_right(edges, value) - 1] += 1
     p = quantiles(values, n=20, method='inclusive')
     return {'name': name, 'unit': unit, 'reference': reference,
-            'mean': mean(values), 'std': pstdev(values), 'p5': p[0], 'p95': p[-1],
-            'edges': edges, 'counts': {'candidates': [80, 220, 400, 220, 80],
-                                      'inliers': [30, 180, 380, 180, 30],
+            'mean': mean(values), 'median': median(values), 'std': pstdev(values),
+            'p5': p[0], 'p95': p[-1],
+            'edges': edges, 'counts': {'candidates': [400, 1100, 2000, 1100, 400],
+                                      'inliers': [150, 900, 1900, 900, 150],
                                       'selected': counts}}
 
 
@@ -69,10 +70,10 @@ def render_example():
     version = 'illustrative-only'
     manifest = dict(identity, material='graphite', samples=records,
                     runtime={'tara_version': version}, selection={'policy': {
-                        'candidate_count': 1000, 'inlier_count': 800,
+                        'candidate_count': 5000, 'inlier_count': 4000,
                         'properties': [p['name'] for p in properties]}})
     characterization = dict(identity, tara_version=version, spectra=_synthetic_spectra(records),
-                            thermodynamics={'candidate_count': 1000, 'inlier_count': 800,
+                            thermodynamics={'candidate_count': 5000, 'inlier_count': 4000,
                                             'selected_count': 10, 'properties': properties})
     science = report_science.render_sections(manifest, characterization)
     science = _replace_once(science,
@@ -80,14 +81,16 @@ def render_example():
         'Synthetic example: compare an illustrative reference with invented selected spectra.')
     science = _replace_once(science,
         'Complete spectrum data are not embedded. Original sample IDs in <code>manifest.json</code> permit exact subsequent reconstruction with the matching dataset and TARA.',
-        'All plotted curves and sample IDs are synthetic; no dataset or reconstruction manifest exists for this example.')
+        'All plotted curves and sample IDs are synthetic; no dataset or reconstruction manifest exists for this example. In production, the portable ensemble allows all selected spectra to be exported using <code>bash export_ensemble vdos</code>.')
     science = _replace_once(science,
         'Compare the complete candidate population, statistical inliers and the selected ensemble. The reference is evaluated separately.',
         'Synthetic example: invented candidate, inlier and selected distributions. These values are not calculated thermodynamics.')
-    selection = ('<p>Illustration of the statistical selection report. No selection was executed.</p>'
+    selection = ('<p>Production selects representative thermodynamic inliers at the requested temperature '
+                 'using native heat capacity, effective temperature, entropy and zero-point energy. '
+                 'The populations below are invented; no selection was executed.</p>'
                  '<div class="selection triple">' + ''.join(
                      f'<div><div class="number">{value:,}</div><div class="label">{label}</div></div>'
-                     for value, label in ((1000, 'Example candidates'), (800, 'Example inliers'),
+                     for value, label in ((5000, 'Example candidates'), (4000, 'Example inliers'),
                                           (10, 'Example selected spectra'))) + '</div>')
     template = TEMPLATE.read_text(encoding='utf-8')
     template = _replace_once(template, '<title>Stochastic Thermal Neutron Scattering Law ENDF Evaluation Report</title>',
@@ -109,8 +112,15 @@ def render_example():
         'A real report identifies its dataset, selection policy, seed, file-to-sample mapping, versions, revisions and checksums in the archive manifest. This example has no archive, runtime provenance or reproducibility manifest.')
     return Template(template).substitute(material='Graphite (example)', state='solid', temperature='293.6',
         encoded='', library='Illustrative source only', deliverable='10 example stochastic evaluations + 1 reference (not generated)',
-        selection=selection, science=science, verification_number='05', provenance_number='06',
-        writer_check='', ace_file='samples/sample_1.endf (example path)', base_evaluation='',
-        tara_version=' No scientific runtime was executed.', njoy_role='Example role: ENDF generation and ACE processing; not run.',
+        selection=selection, science=science,
+        writer_check='', ace_file='samples/sample_1.endf (example path)',
+        base_evaluation=('<p class="checknote">Base neutron evaluation: illustrative library · '
+                         '<code>example-neutron.endf</code> · illustrative acquisition. '
+                         'In production, its library, acquisition mode and exact SHA-256 are recorded '
+                         'separately from the thermal source. No source was acquired here.</p>'),
+        tara_version=' No scientific runtime was executed.',
+        njoy_role=('Example role: ENDF generation and ACE processing; not run. '
+                   'Production records the verified managed release and revision when available, '
+                   'and the executed binary SHA-256. No runtime identity exists for this example.'),
         ncrystal_role='Alternative ENDF backend; not run.', samples_logo='./logo/logo_mod.png',
         tara_logo='./logo/logo_2.jpg', aprende_logo='./logo/aprende_logo.png', report_script=report_science.SCRIPT)

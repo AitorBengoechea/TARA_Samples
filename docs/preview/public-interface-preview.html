@@ -13,23 +13,16 @@
 <div class="workspace">
 <section class="config" aria-labelledby="config-heading"><h2 id="config-heading">Configure your request</h2><form id="form"><div class="fields"><label>Material<select id="material"><option value="graphite">Graphite</option></select></label><label>Temperature (K)<input id="temp" type="number" min="0" step="any" value="293.6" required></label><label>Stochastic samples<input id="count" type="number" min="1" max="10" step="1" value="10" required></label></div><div class="config-bottom"><p class="hint">The unperturbed reference is included automatically.</p><button class="primary" id="run" type="submit">Generate ENDF evaluations</button></div></form></section>
 <section class="execution" aria-labelledby="execution-heading"><div class="exec-head"><h2 id="execution-heading">Scientific execution</h2><span class="elapsed" id="elapsed">Not started</span></div><div id="stages"></div><p id="message" class="live-message" role="status" aria-live="polite"></p></section>
-<section class="results" aria-labelledby="results-heading"><h2 id="results-heading">Results and download</h2><div id="result-status" class="result-status"></div><p id="result-detail" class="result-detail"></p><div id="file-card" class="file-card"><p class="filename" id="filename"></p><p class="file-detail" id="file-detail"></p><div class="file-tree"><div><code>report.html</code></div><div><code>manifest.json</code></div><div><strong>samples/</strong></div><div class="indent"><code>sample_0.endf</code><span>Reference</span></div><div class="indent"><code>sample_1.endf</code></div><div id="last-file" class="indent"><code id="last-file-name"></code></div></div></div><button id="download" class="primary" disabled>Download evaluation ZIP</button><button id="open-report" type="button" disabled>Open scientific report ↗</button><p id="download-hint" class="hint"></p></section>
+<section class="results" aria-labelledby="results-heading"><h2 id="results-heading">Results and download</h2><div id="result-status" class="result-status"></div><p id="result-detail" class="result-detail"></p><div id="file-card" class="file-card"><p class="filename" id="filename"></p><p class="file-detail" id="file-detail"></p><div class="file-tree" id="archive-tree" aria-label="ZIP contents"></div></div><button id="download" class="primary" disabled>Download evaluation ZIP</button><button id="open-report" type="button" disabled>Open scientific report ↗</button><p id="download-hint" class="hint"></p></section>
 </div><footer class="bottom"><div class="partners"><a href="https://github.com/AitorBengoechea/TARA" target="_blank" rel="noopener noreferrer"><img src="../../logo/logo_2.jpg" alt="TARA"></a><img class="aprende" src="../../logo/aprende_logo.png" alt="APRENDE"><small>ASNR · Horizon Europe</small></div><button id="close-app" class="close" type="button" hidden>Close application</button></footer></main>
 <script type="module">
-import {STAGES, createSimulationBackend, createLocalBackend, validateRequest, archiveFilename,
-  formatArchiveSize, stageState, formatElapsed, reportViewHTML} from './request-backend.mjs';
+import {STAGES, STAGE_DETAILS, createSimulationBackend, createLocalBackend, validateRequest, archiveFilename,
+  renderArchiveTree, formatArchiveSize, stageState, formatElapsed, reportViewHTML} from './request-backend.mjs';
 
 const $ = id => document.getElementById(id);
 const localToken = document.querySelector('meta[name="tara-local-token"]').content;
 const local = Boolean(localToken);
 const backend = local ? createLocalBackend(localToken) : createSimulationBackend();
-const definitions = [
-  ['Request validation', 'Check material, temperature and runtime requirements.'],
-  ['Statistical sample selection', 'Evaluate thermodynamic properties and select representative inliers.'],
-  ['ENDF evaluation', 'Calculate thermal scattering laws using TARA and NJOY.'],
-  ['Scientific verification', 'Confirm ENDF structure, encoded temperature and the ACE spot-check result.'],
-  ['Report and archive publication', 'Package the verified evaluations and scientific report.'],
-];
 let readyId = null, readyFilename = null, busy = false, closing = false, transferring = false;
 let started = null, elapsed = 0, lastStatus = null;
 const form = $('form');
@@ -63,7 +56,7 @@ function render(status = null, request = null) {
   $('elapsed').textContent = started === null ? 'Not started' :
     `${local ? 'Elapsed' : 'Preview elapsed'} ${formatElapsed(elapsed)}`;
   $('stages').replaceChildren();
-  definitions.forEach(([title, description], i) => {
+  STAGE_DETAILS.forEach(([, title, description], i) => {
     const view = stageState(status, i);
     const row = document.createElement('div');
     row.className = `stage ${view.state}`;
@@ -111,8 +104,7 @@ function render(status = null, request = null) {
     const reference = actual ? Number(actual.reference_included) : 1;
     $('filename').textContent = readyFilename || archiveFilename(request);
     $('file-detail').textContent = `${count + reference} ENDF files · ${actual ? formatArchiveSize(actual.archive_bytes) : 'Expected archive contents'}`;
-    $('last-file').hidden = count === 1;
-    $('last-file-name').textContent = count === 2 ? 'sample_2.endf' : `… sample_${count}.endf`;
+    renderArchiveTree($('archive-tree'), count);
   }
   $('download-hint').textContent = !local ? 'Simulation only — downloads and reports are unavailable.' : published ?
     'Open the report directly, or extract the ZIP for the evaluations and full provenance.' : 'Available after successful publication.';

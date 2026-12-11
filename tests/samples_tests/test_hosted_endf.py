@@ -165,7 +165,8 @@ class HostedEndfTests(unittest.TestCase):
         with ZipFile(output) as archive:
             manifest = json.loads(archive.read("manifest.json"))
             html = archive.read("report.html").decode()
-            self.assertIn("03 / Vibrational spectra", html)
+            self.assertIn('<h2 id="spectra">Vibrational spectra</h2>', html)
+            self.assertIn('<h2 id="thermo">Thermodynamic properties at 293.6 K</h2>', html)
             self.assertIn("sample_4 (dataset ID 90)", html)
             self.assertIn("Physical thermodynamic characterization is unavailable", html)
             self.assertNotIn("report_characterization", manifest)
