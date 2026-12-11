@@ -93,6 +93,13 @@ class EnsembleExportTests(unittest.TestCase):
             e = Ensemble(self.path)
             self.assertTrue(e.info()["manifest_verified"])
             self.assertEqual(e.info()["available_formats"], ["vdos", "thermodynamics", "leapr", "ncmat"])
+            self.assertTrue(e.info()["has_selected_vdos"])
+            vdos = e.vdos_statistics()
+            self.assertEqual(vdos["selected_count"], len(self.fixture.ids))
+            for key in ("energy_ev", "mean_per_ev", "std_per_ev", "min_per_ev", "max_per_ev"):
+                np.testing.assert_array_equal(vdos[key], self.fixture.characterization["spectra"][key])
+            vdos["mean_per_ev"][:] = -1
+            np.testing.assert_array_equal(e.vdos_statistics()["mean_per_ev"], self.fixture.characterization["spectra"]["mean_per_ev"])
             t = e.thermodynamics()
             self.assertEqual(t["source_sample_id"].tolist(), [0, *self.fixture.ids])
             np.testing.assert_array_equal(t["native_values"], self.fixture.values)

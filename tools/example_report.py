@@ -34,11 +34,13 @@ def _synthetic_spectra(records):
 
     reference = curve(0.)
     curves = [curve((index - 5.5) * .0015) for index in range(1, 11)]
-    summaries = [quantiles(column, n=20, method='inclusive') for column in zip(*curves)]
+    columns = list(zip(*curves))
     return {'selected_count': len(records), 'energy_ev': grid,
-            'reference_per_ev': reference, 'p5_per_ev': [p[0] for p in summaries],
-            'median_per_ev': [median(column) for column in zip(*curves)],
-            'p95_per_ev': [p[-1] for p in summaries],
+            'source_sample_ids': [record['sample_id'] for record in records],
+            'reference_per_ev': reference, 'mean_per_ev': [mean(column) for column in columns],
+            'std_per_ev': [pstdev(column) for column in columns],
+            'min_per_ev': [min(column) for column in columns],
+            'max_per_ev': [max(column) for column in columns],
             'previews': [dict(record, density_per_ev=values)
                          for record, values in zip(records, curves, strict=True)]}
 

@@ -82,9 +82,9 @@ class HostedEndfTests(unittest.TestCase):
         characterization = {"dataset_id": "fixture", "temperature_k": 293.6,
                             "tara_version": "test", "thermodynamics": None,
                             "spectra": {"selected_count": 4, "energy_ev": [0., .1, .2],
-                                        "reference_per_ev": [0., 10., 0.],
-                                        "p5_per_ev": [0., 9., 0.], "median_per_ev": [0., 10., 0.],
-                                        "p95_per_ev": [0., 11., 0.],
+                                        "source_sample_ids": list(ids), "reference_per_ev": [0., 10., 0.],
+                                        "mean_per_ev": [0., 10., 0.], "std_per_ev": [0., 0., 0.],
+                                        "min_per_ev": [0., 10., 0.], "max_per_ev": [0., 10., 0.],
                                         "previews": [{"sample_id": sample_id, "export_index": i,
                                                       "density_per_ev": [0., 10., 0.]}
                                                      for i, sample_id in enumerate(ids, 1)]}}

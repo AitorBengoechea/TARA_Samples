@@ -16,7 +16,7 @@ from tara_samples.export import pipeline, portable_ensemble as portable
 from . import compare_endf_bundles
 
 
-def write_ensemble_fixture(source, destination, manifest, *, characterization=None):
+def write_ensemble_fixture(source, destination, manifest, *, characterization=None, report_out=None):
     """Deterministic placeholder for existing tests of mocked ENDF processors.
 
     This is not HDF5; actual HDF5 writing and reading are tested below.
@@ -40,8 +40,18 @@ def _manifest(source, ids, version="1.1.10", engine="njoy"):
 
 
 def _characterization(manifest, values):
+    from types import SimpleNamespace
+    import numpy as np
+    from tara_samples.selection.spectral_summary import summarize_spectra
+
+    ids = portable._mapping(manifest)[1:]
+    energy = np.array([0., .1, .2])
+    reference = SimpleNamespace(energy_grid=energy, density_values=np.array([0., 10., 0.]))
+    spectra = [(i, SimpleNamespace(energy_grid=energy, density_values=np.array([0., 10.-j, 2.*j])))
+               for j, i in enumerate(ids, 1)]
     return {"dataset_id": manifest["dataset_id"], "temperature_k": manifest["temperature_k"],
             "tara_version": manifest["runtime"]["tara_version"],
+            "spectra": summarize_spectra(reference, iter(spectra), ids), "thermodynamics": None,
             "selected_thermodynamics": {"source_sample_ids": portable._mapping(manifest),
                                         "properties": list(portable.PROPERTIES),
                                         "native_values": values.tolist()}}
@@ -106,7 +116,8 @@ class PortableEnsembleTests(unittest.TestCase):
         import tables
         from tara_samples._shared.physical_units import INDEPENDENT_PROPERTIES, DEPENDENT_PROPERTIES
 
-        with patch.object(portable, "_evaluate_selected", side_effect=AssertionError("Unexpected repeat calculation")):
+        with (patch.object(portable, "_evaluate_selected", side_effect=AssertionError("Unexpected repeat calculation")),
+              patch.object(dataset, "_reconstruct", side_effect=AssertionError("Unexpected repeat replay"))):
             descriptor = self.write()
         self.assertEqual(descriptor["sha256"], dataset._sha256(self.target))
         self.assertNotEqual(descriptor["dataset_id"], self.manifest["dataset_id"])
@@ -119,6 +130,12 @@ class PortableEnsembleTests(unittest.TestCase):
             np.testing.assert_array_equal(f.root.sample_mapping.export_index[:], np.arange(5))
             np.testing.assert_array_equal(f.root.sample_mapping.source_sample_id[:], [0, *self.ids])
             np.testing.assert_array_equal(f.root.thermodynamics.native_values[:], self.values)
+            self.assertTrue(descriptor["has_selected_vdos"])
+            self.assertNotIn("/ensemble/vdos", f)
+            from tara_samples._shared.ensemble_vdos import FIELDS
+            for key in FIELDS:
+                np.testing.assert_array_equal(f.root.vdos_statistics._f_get_child(key)[:],
+                                              self.characterization["spectra"][key])
             factors = {name: factor for name, _, factor in INDEPENDENT_PROPERTIES + DEPENDENT_PROPERTIES}
             np.testing.assert_array_equal(f.root.thermodynamics.physical_values[:],
                                           self.values * [factors[name] for name in portable.PROPERTIES])
@@ -216,11 +233,59 @@ class PortableEnsembleTests(unittest.TestCase):
         self.assertFalse(self.target.exists())
 
     def test_seeded_fallback_evaluates_only_requested_ids(self):
-        with patch.object(portable, "_evaluate_selected", return_value=self.values) as evaluate:
-            desc = portable.write_ensemble(self.source, self.target, self.manifest)
-        self.assertEqual(evaluate.call_args.args[2], [0, *self.ids])
-        self.assertEqual(evaluate.call_args.args[3], 293.6)
+        import numpy as np
+        import tables
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        expected = self.characterization["spectra"]
+        grid = np.array(expected["energy_ev"])
+        reference = SimpleNamespace(energy_grid=grid, density_values=np.array(expected["reference_per_ev"]))
+        spectra = [(p["sample_id"], SimpleNamespace(energy_grid=grid, density_values=np.array(p["density_per_ev"])))
+                   for p in expected["previews"]]
+        calculator = Mock()
+        calculator.evaluate.side_effect = [row[None, :] for row in self.values]
+        module = SimpleNamespace(ThermodynamicBatchCalculator=Mock(return_value=calculator))
+        output = {}
+        with (patch.dict("sys.modules", {"analyzer.physics.thermodynamics": module}),
+              patch.object(dataset, "_read_reference", return_value=reference),
+              patch.object(dataset, "_reconstruct", return_value=iter(spectra)) as replay):
+            desc = portable.write_ensemble(self.source, self.target, self.manifest, report_out=output)
+        replay.assert_called_once()
+        self.assertEqual(replay.call_args.args[2], self.ids)
+        self.assertEqual(calculator.evaluate.call_count, len(self.ids) + 1)
         self.assertEqual(desc["thermodynamic_method"], "selected_only_replay")
+        self.assertEqual(output["spectra"], expected)
+        with tables.open_file(self.target) as data:
+            np.testing.assert_array_equal(data.root.thermodynamics.native_values[:], self.values)
+
+    def test_invalid_selected_vdos_mapping_blocks_publication(self):
+        bad = copy.deepcopy(self.characterization)
+        bad["spectra"]["source_sample_ids"][-1] += 1
+        with self.assertRaisesRegex(ValueError, "accepted mapping"):
+            portable.write_ensemble(self.source, self.target, self.manifest, characterization=bad)
+        self.assertFalse(self.target.exists())
+
+    def test_historical_and_corrupt_portable_vdos(self):
+        import tables
+        from tara_samples.ensemble import Ensemble
+
+        self.write()
+        with tables.open_file(self.target, "a") as data:
+            data.root.vdos_statistics._v_attrs.selected_samples = 3
+        with self.assertRaisesRegex(ValueError, "identity or population"):
+            Ensemble(self.target)
+        with tables.open_file(self.target, "a") as data:
+            data.remove_node("/vdos_statistics", recursive=True)
+        with self.assertRaisesRegex(ValueError, "flag or group"):
+            Ensemble(self.target)
+        with tables.open_file(self.target, "a") as data:
+            meta = json.loads(data.root._v_attrs.metadata_json)
+            meta.pop("has_selected_vdos")
+            data.root._v_attrs.metadata_json = json.dumps(meta)
+        old = Ensemble(self.target)
+        self.assertFalse(old.info()["has_selected_vdos"])
+        self.assertIsNone(old.vdos_statistics())
 
     def test_selected_feature_extraction_preserves_float64_rows(self):
         import numpy as np
@@ -241,14 +306,17 @@ class PortableEnsembleTests(unittest.TestCase):
             files[sample_id] = path, 293.6
         previous, current = self.root / "previous.zip", self.root / "current.zip"
         pipeline._publish_zip(previous, self.root / "stage-previous.zip", files, self.manifest)
-        # Use actual HDF5 writer while leaving the UI-06 report fixture unchanged.
+        # Use actual HDF5 writer and the same selected-only report summary.
         original = portable.write_ensemble
         with patch.object(portable, "write_ensemble", side_effect=lambda *a, **k:
-                          original(*a, characterization=self.characterization)):
+                          original(*a, characterization=self.characterization, report_out=k.get("report_out"))):
             pipeline._publish_zip(current, self.root / "stage-current.zip", files, self.manifest,
                                   source_dataset=self.source)
         with ZipFile(current) as archive:
             saved = json.loads(archive.read("manifest.json"))
+            html = archive.read("report.html").decode()
+            self.assertIn("min–max of all 4 selected spectra", html)
+            self.assertNotIn('id="thermo"', html)
             self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "export_ensemble"] +
                              [f"samples/sample_{i}.endf" for i in range(5)])
             self.assertEqual(saved["ensemble"]["sha256"], dataset._sha256(self.target))

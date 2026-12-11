@@ -163,6 +163,13 @@ class Ensemble:
                     or desc.get("thermodynamic_properties") != properties
                     or desc.get("thermodynamic_method") != thermo._v_attrs.method):
                 raise ValueError("Portable thermodynamics differ from manifest.json.")
+            from ._shared.selected_vdos import read_selected_vdos
+            self._vdos_statistics = read_selected_vdos(
+                data, metadata, count=count, source_id=provenance["dataset_id"],
+                tara_version=provenance["runtime"]["tara_version"])
+            has_vdos = self._vdos_statistics is not None
+            if manifest is not None and desc.get("has_selected_vdos", False) is not has_vdos:
+                raise ValueError("Portable VDOS availability differs from manifest.json.")
             self._metadata = metadata
             self._info = {"material": metadata["material"], "temperature_k": temperature,
                           "stochastic_count": count, "dataset_id": identity,
@@ -170,7 +177,7 @@ class Ensemble:
                           "source_dataset_sha256": provenance["dataset_sha256"],
                           "runtime": provenance["runtime"], "available_formats": ["vdos", "thermodynamics", *formats],
                           "physical_units_available": physical, "thermodynamic_method": str(thermo._v_attrs.method),
-                          "manifest_verified": manifest is not None}
+                          "has_selected_vdos": has_vdos, "manifest_verified": manifest is not None}
             self._thermo = {"export_index": indices, "source_sample_id": ids, "temperature_k": temperature,
                             "properties": properties, "native_values": native,
                             "physical_values": values, "units": units}
@@ -198,6 +205,11 @@ class Ensemble:
         """Return stored native and optional physical arrays, without calculation."""
         self._unchanged()
         return copy.deepcopy(self._thermo)
+
+    def vdos_statistics(self):
+        """Return stored selected-only moments (None for historical portable files)."""
+        self._unchanged()
+        return copy.deepcopy(self._vdos_statistics)
 
     def _spectra(self, data, indices):
         reference = published._read_reference(data, self._metadata)
