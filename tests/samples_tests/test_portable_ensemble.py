@@ -28,15 +28,25 @@ def write_ensemble_fixture(source, destination, manifest, *, characterization=No
 
 def _manifest(source, ids, version="1.1.10", engine="njoy"):
     import tables
+    from tara_samples._shared.source_inputs import ACQUISITION_FIELDS
+    from tara_samples.export.neutron_input import expected_source
 
     with tables.open_file(source, "r") as data:
         metadata = json.loads(data.root._v_attrs.metadata_json)
         source_id = str(data.root._v_attrs.dataset_id)
+    # Synthetic manifest for portable storage tests, not evidence of an ACE run.
+    # Current source provenance must still satisfy the production manifest contract.
+    neutron = expected_source(metadata)
+    base_digest = "base-digest" if neutron is None else neutron["sha256"]
+    receipt = neutron
+    if neutron is not None and neutron["acquisition"] == "local":
+        receipt = {key: value for key, value in neutron.items()
+                   if key not in ({"url"} | ACQUISITION_FIELDS)}
     files = {i: (None, 293.6) for i in [0, *ids]}
     return pipeline._bundle_manifest(
         "graphite", source_id, dataset._sha256(source), metadata, 293.6, engine,
         "native", {"tara_version": version, "tara_commit": "test"}, 42, ids,
-        files, "ace-digest", "base-digest")
+        files, "ace-digest", base_digest, base_endf_source=receipt)
 
 
 def _characterization(manifest, values):
@@ -409,7 +419,10 @@ class NativePortableEnsembleTests(unittest.TestCase):
 
         runtime = self._runtime()
         source = dataset._dataset_path("graphite")
-        ids = pipeline._select_ids(1000, 1000000, 42)
+        with tables.open_file(source, "r") as data:
+            count = json.loads(data.root._v_attrs.metadata_json)["n_samples"]
+        self.assertGreaterEqual(count, 1000)
+        ids = pipeline._select_ids(1000, count, 42)
         manifest = _manifest(source, ids, runtime["tara_version"])
         manifest["runtime"] = runtime
         with tempfile.TemporaryDirectory() as directory:

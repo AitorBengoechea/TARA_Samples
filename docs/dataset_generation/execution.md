@@ -4,6 +4,9 @@
 
 Run from the repository root. First configure the selected materials and candidate counts as described in [configuration](configuration.md).
 
+For development and CI, use the [generated graphite integration fixture](test_fixture.md)
+with the existing scientific runtime; do not replace the published graphite dataset.
+
 ## Laptop execution
 
 Prepare the scientific runtime below, then use its interpreter. The managed installation is one option, not a requirement for HPC or headless operation.

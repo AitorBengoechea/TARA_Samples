@@ -1,0 +1,96 @@
+name: Check generated graphite integration
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  graphite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # Update deliberately after qualifying a new common TARA revision.
+      TARA_COMMIT: 9946f6561f85a04e302e58bf131493bfc47a1750
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      NUMBA_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          python-version: '3.13'
+      - name: Identify runtime ABI and toolchain
+        id: abi
+        run: |
+          set -euo pipefail
+          fingerprint="$( { python -VV; python -c 'import sys; print(sys.executable)';
+            printf '%s\n' "$GITHUB_WORKSPACE" "${ImageOS:-}" "${ImageVersion:-}";
+            gcc --version; g++ --version; gfortran --version; cmake --version; ldd --version;
+          } | sha256sum | cut -d' ' -f1)"
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore exact verified scientific runtime
+        id: runtime
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .tara-local/venv
+            .tara-local/njoy-build/njoy
+            .tara-local/installed.json
+            .tara-local/requirements-installed.txt
+          key: graphite-runtime-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.python.outputs.python-version }}-${{ steps.abi.outputs.fingerprint }}-${{ env.TARA_COMMIT }}-${{ hashFiles('tara_samples/local/setup_local.py', 'tara_samples/local/numerical_cache.py', '.github/workflows/check-native-integration.yml') }}
+      - name: Install only on a runtime cache miss
+        if: steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          python - <<'PY'
+          import os
+          from unittest.mock import patch
+          from tara_samples.local import setup_local
+          with patch.object(setup_local, 'tara_revision', return_value=os.environ['TARA_COMMIT']):
+              setup_local.setup()
+          PY
+      - name: Verify installed runtime without updating it
+        run: |
+          python - <<'PY'
+          import json, os
+          from tara_samples.local import setup_local
+          paths = setup_local.installed_runtime()
+          if paths is None:
+              raise SystemExit('Missing managed runtime')
+          record = json.loads((setup_local.RUNTIME / 'installed.json').read_text())
+          if record['tara_commit'] != os.environ['TARA_COMMIT'] or not record.get('njoy_sha256'):
+              raise SystemExit('Wrong runtime revision or missing NJOY checksum')
+          print('VERIFIED_RUNTIME', record)
+          PY
+          .tara-local/venv/bin/python -m pip check
+      - name: Save reusable runtime only (never fixture data)
+        if: steps.runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .tara-local/venv
+            .tara-local/njoy-build/njoy
+            .tara-local/installed.json
+            .tara-local/requirements-installed.txt
+          key: ${{ steps.runtime.outputs.cache-primary-key }}
+      - name: Generate fresh production graphite fixture
+        run: |
+          set -euo pipefail
+          time .tara-local/venv/bin/python -m tools.generate_test_fixture --workspace "$RUNNER_TEMP/monoatomic-solid-fixture"
+      - name: Run required native integration tests
+        run: |
+          set -euo pipefail
+          time .tara-local/venv/bin/python -m tools.generate_test_fixture --workspace "$RUNNER_TEMP/monoatomic-solid-fixture" --test
+      - name: Protect published scientific files
+        if: always()
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD -- materials/ source_materials/
+          test -z "$(git status --porcelain --untracked-files=all -- materials/ source_materials/)"

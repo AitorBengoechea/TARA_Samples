@@ -36,6 +36,20 @@ def _json_bytes(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
+def _source_provenance(manifest):
+    """Project archive provenance onto the unchanged portable schema-1 identity."""
+    runtime = manifest["runtime"]
+    if not isinstance(runtime, dict):
+        raise ValueError("Invalid portable source runtime.")
+    provenance = {key: manifest[key] for key in ("material", "dataset_id", "dataset_sha256",
+                  "dataset_sample_count", "temperature_k", "selection_seed")}
+    # Subset reconstruction/thermodynamics use TARA, not the ENDF or ACE engine.
+    provenance["runtime"] = {key: runtime[key] for key in ("tara_version", "tara_commit")
+                             if key in runtime}
+    provenance["selection"] = manifest.get("selection")
+    return provenance
+
+
 def _json_array(target, parent, name, value):
     import numpy as np
 
@@ -278,13 +292,7 @@ def write_ensemble(source_path, destination, manifest, *, characterization=None,
     source_hash = manifest["dataset_sha256"]
     if published._sha256(source_path) != source_hash:
         raise ValueError("Source dataset changed before portable ensemble creation.")
-    provenance = {key: manifest[key] for key in ("material", "dataset_id", "dataset_sha256",
-                  "dataset_sample_count", "temperature_k", "selection_seed")}
-    # Subset reconstruction/thermodynamics use TARA, not the ENDF or ACE engine.
-    provenance["runtime"] = {key: manifest["runtime"][key]
-                             for key in ("tara_version", "tara_commit")
-                             if key in manifest["runtime"]}
-    provenance["selection"] = manifest.get("selection")
+    provenance = _source_provenance(manifest)
     identity = hashlib.sha256(_json_bytes({"source": provenance, "source_sample_ids": ids,
                                            "portable_schema_version": PORTABLE_SCHEMA_VERSION})).hexdigest()
     with TemporaryDirectory(dir=destination.parent) as directory:
