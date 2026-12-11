@@ -362,6 +362,10 @@ class StreamingIntegrationTests(unittest.TestCase):
                 self.assertEqual(metrics.calls[stage], calls)
                 self.assertGreaterEqual(metrics.seconds[stage], 0.)
                 self.assertEqual(metrics.failed_calls.get(stage, 0), 0)
+            for stage, calls in (("ensemble_vdos_accumulator", 3), ("ensemble_vdos_statistics", 1),
+                                 ("ensemble_vdos_write", 1)):
+                self.assertEqual(metrics.calls[stage], calls)
+                self.assertGreaterEqual(metrics.seconds[stage], 0.)
             factory.assert_called_once_with(mass_amu=characterization["mass_amu"])
             self.assertEqual(descriptors.call_count, 15)
             self.assertEqual(self.sampler.stream_ensemble.call_count, 2)
@@ -373,7 +377,18 @@ class StreamingIntegrationTests(unittest.TestCase):
                     np.testing.assert_array_equal(b.get_node(leaf._v_pathname).read(), leaf.read())
                 metadata = json.loads(b.root._v_attrs.metadata_json)
                 self.assertTrue(metadata["has_ensemble_thermodynamics"])
+                self.assertTrue(metadata["has_ensemble_vdos"])
                 self.assertEqual(metadata["n_samples"], 4)
+                from tara_samples._shared.ensemble_vdos import read_ensemble_vdos
+                vdos = read_ensemble_vdos(b, accepted_samples=4)
+                physical = np.array([[0., 100.-i, 2.*i, 0.] for i in range(3, 7)])
+                physical[:, :3] *= (1. / np.trapezoid(physical[:, :3], self.reference.energy_grid[:3],
+                                                       axis=1))[:, None]
+                np.testing.assert_array_equal(vdos["energy_ev"], self.reference.energy_grid)
+                np.testing.assert_allclose(vdos["mean_per_ev"], physical.mean(axis=0), rtol=1e-12, atol=1e-12)
+                np.testing.assert_allclose(vdos["std_per_ev"], physical.std(axis=0), rtol=1e-12, atol=1e-12)
+                np.testing.assert_array_equal(vdos["min_per_ev"], physical.min(axis=0))
+                np.testing.assert_array_equal(vdos["max_per_ev"], physical.max(axis=0))
                 self.assertEqual(read_ensemble_thermodynamics(b, accepted_samples=4),
                                  (summarize_ensemble(expected, refs), histogram_ensemble(expected, refs)))
             self.assertFalse(list(root.glob("ensemble_properties_*.bin")))
@@ -394,6 +409,7 @@ class StreamingIntegrationTests(unittest.TestCase):
                                     else "ensemble_statistics")
                     self.assertEqual(failed.failed_calls[failed_stage], 1)
                     self.assertFalse(list(root.glob("ensemble_properties_*.bin")))
+                    self.assertFalse(list(root.glob("ensemble_vdos_*")))
                     with tables.open_file(path) as h:
                         self.assertNotIn("metadata_json", h.root._v_attrs._f_list())
                         self.assertNotIn("ensemble", h.root._v_children)

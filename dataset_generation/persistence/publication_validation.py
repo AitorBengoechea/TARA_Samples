@@ -73,6 +73,7 @@ def validate_current_storage(info, metadata, summary, energy, density):
     )
     from dataset_generation.persistence.reference_thermodynamics import validate_stored_reference
     from dataset_generation.persistence.ensemble_thermodynamics import validate_stored_ensemble
+    from dataset_generation.persistence.ensemble_vdos import validate_stored_vdos
 
     if (metadata.get("state") != "solid" or metadata.get("temperature_model") != "fixed_vdos"
             or metadata.get("evaluation_mode") != "stochastic"
@@ -86,6 +87,8 @@ def validate_current_storage(info, metadata, summary, energy, density):
     validate_stored_reference(info, metadata, lambda _: None, required=True)
     validate_stored_ensemble(info, metadata, lambda _: None,
                              accepted_samples=summary["n_samples"], required=True)
+    validate_stored_vdos(info, metadata, lambda _: None,
+                         accepted_samples=summary["n_samples"], required=True)
     if info.root.reference.thermodynamics._v_attrs.tara_version != metadata.get("tara_version"):
         raise ValueError("Reference characterization TARA version differs from dataset provenance.")
     validation = summary.get("thermodynamic_validation")
