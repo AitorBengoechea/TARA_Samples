@@ -136,12 +136,48 @@ def _convert(options, *, writer, reference=None):
     return outputs[0]
 
 
-def _validate_tape(path, requested):
-    """Parse the complete ENDF tape and return its sole MF7/MT4 temperature."""
-    import endf_parserpy
+def _make_tape_parser():
+    """Construct the shared TARA full-tape parser.
 
+    Returns
+    -------
+    EndfParserCpp or EndfParserPy
+        TARA's strict parser, or the original Python parser on older TARA
+        revisions which do not expose the shared factory.
+    """
+    from importlib import import_module
+
+    validator = import_module("processing.validators.endf_validator")
+    factory = getattr(validator, "make_endf_parser", None)
+    if factory is None:
+        from endf_parserpy import EndfParserPy
+        return EndfParserPy()
+    return factory()
+
+
+def _validate_tape(path, requested):
+    """Validate the complete tape and return its sole MF7/MT4 temperature.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        Staged ENDF tape, read without modification.
+    requested : float
+        Requested temperature in kelvin.
+
+    Returns
+    -------
+    float
+        Encoded temperature in kelvin, within the existing absolute tolerance.
+
+    Raises
+    ------
+    ValueError
+        If the required section or sole requested temperature is missing.
+        Parser failures propagate without trying another parser.
+    """
     with performance.measure("ncrystal_full_tape_validation"):
-        parsed = endf_parserpy.EndfParserPy().parsefile(str(path))
+        parsed = _make_tape_parser().parsefile(str(path))
     try:
         inelastic = parsed[7][4]
         encoded = float(inelastic["T0"])

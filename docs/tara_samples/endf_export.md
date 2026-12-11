@@ -65,6 +65,8 @@ The first stochastic sample goes through both writers using the same prepared NC
 
 The manifest records the requested and encoded temperatures, selected IDs, reference and sample roles, runtime versions, elastic mode, NCMAT and ENDF digests, and the two control digests. A runtime mismatch, failed comparison, invalid tape, or failed ACE conversion stops the job before the ZIP becomes available. The comparison and extra process startup add overhead, especially for small requests.
 
+With TARA 1.1.17 or later exposing `make_endf_parser`, every staged NCrystal tape is fully parsed using TARA's shared strict parser. TARA selects the compiled parser with control-record validation when supported and the Python parser otherwise. Older TARA revisions retain the original Python parser. A parsing failure is never retried. The existing MF7/MT4 single-temperature check and native same-input gate remain unchanged.
+
 Use `--profile PATH` to record opt-in stage timings for either NCrystal writer without changing the scientific archive. See [performance profiling](performance.md).
 
 See [native qualification](validation.md#ncrystal-writer-comparison).

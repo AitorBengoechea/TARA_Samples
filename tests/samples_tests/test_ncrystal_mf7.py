@@ -84,13 +84,81 @@ class NCrystalWriterTests(unittest.TestCase):
 
     def test_wrong_encoded_temperature_is_rejected(self):
         parser = SimpleNamespace(parsefile=lambda path: {7: {4: {"T0": 600.0}}})
-        with patch.dict(sys.modules, {"endf_parserpy": SimpleNamespace(EndfParserPy=lambda: parser)}):
+        with patch.object(mf7, "_make_tape_parser", return_value=parser):
             with self.assertRaisesRegex(ValueError, "293.6 K"):
                 mf7._validate_tape(Path("sample.endf"), 293.6)
+
+    def test_shared_factory_is_used_without_retry(self):
+        """Propagate parser rejection without selecting the Python fallback."""
+        from unittest.mock import Mock
+
+        parser = Mock()
+        parser.parsefile.side_effect = ValueError("corrupt tape")
+        factory = Mock(return_value=parser)
+        fallback = Mock()
+        with patch.dict(sys.modules, {
+            "processing.validators.endf_validator": SimpleNamespace(make_endf_parser=factory),
+            "endf_parserpy": SimpleNamespace(EndfParserPy=fallback),
+        }):
+            with self.assertRaisesRegex(ValueError, "corrupt tape"):
+                mf7._validate_tape(Path("sample.endf"), 293.6)
+        factory.assert_called_once_with()
+        parser.parsefile.assert_called_once_with("sample.endf")
+        fallback.assert_not_called()
+
+    def test_legacy_tara_preserves_python_parser(self):
+        """Retain the original parser for a TARA revision without the factory."""
+        from unittest.mock import Mock
+
+        parser = Mock()
+        parser.parsefile.return_value = {7: {4: {"T0": 293.6}}}
+        fallback = Mock(return_value=parser)
+        with patch.dict(sys.modules, {
+            "processing.validators.endf_validator": SimpleNamespace(),
+            "endf_parserpy": SimpleNamespace(EndfParserPy=fallback),
+        }):
+            self.assertEqual(mf7._validate_tape(Path("sample.endf"), 293.6), 293.6)
+        fallback.assert_called_once_with()
+        parser.parsefile.assert_called_once_with("sample.endf")
+
+    def test_missing_and_multiple_temperatures_are_rejected(self):
+        """Preserve MF7/MT4 presence and single-temperature checks."""
+        for data in ({}, {7: {}}, {7: {4: {"T0": 293.6, "T": {1: 600.0}}}}):
+            with self.subTest(data=data), patch.object(
+                mf7, "_make_tape_parser", return_value=SimpleNamespace(parsefile=lambda path: data)
+            ):
+                with self.assertRaises(ValueError):
+                    mf7._validate_tape(Path("sample.endf"), 293.6)
 
 
 @unittest.skipUnless(os.environ.get("TARA_SAMPLES_NATIVE_MF7") == "1", "Native MF7 validation is opt-in")
 class NativeNCrystalWriterTests(unittest.TestCase):
+    def _check_corrupt_tapes(self, path, temperature):
+        """Require both full parsers to reject damaged native records.
+
+        Parameters
+        ----------
+        path : pathlib.Path
+            Valid native reference tape.
+        temperature : float
+            Requested temperature in kelvin.
+        """
+        from endf_parserpy import EndfParserPy
+
+        lines = path.read_bytes().splitlines(keepends=True)
+        index = next(i for i, line in enumerate(lines) if line[70:75] == b" 7  4") + 2
+        damaged = lines.copy()
+        damaged[index] = lines[index][:66] + b" 987" + lines[index][70:]
+        for name, raw in (("control", b"".join(damaged)), ("truncated", b"".join(lines[:index + 1]))):
+            corrupt = path.parent / f"{name}.endf"
+            corrupt.write_bytes(raw)
+            with self.subTest(corruption=name):
+                with self.assertRaises(Exception):
+                    mf7._validate_tape(corrupt, temperature)
+                with patch.object(mf7, "_make_tape_parser", side_effect=EndfParserPy):
+                    with self.assertRaises(Exception):
+                        mf7._validate_tape(corrupt, temperature)
+
     def test_same_input_pairs_at_two_temperatures(self):
         """Verify stock NCrystal and one_pass on held-out published spectra."""
         import tables
@@ -113,6 +181,8 @@ class NativeNCrystalWriterTests(unittest.TestCase):
                 ref_path, _, _ = mf7._export_sample(
                     0, temperature, elastic_mode, ref_source, root / "ref", "native",
                 )
+                if temperature == 293.6:
+                    self._check_corrupt_tapes(ref_path, temperature)
                 template = ReferenceTape.from_file(ref_path).to_payload()
                 for sample_id, spectrum in spectra:
                     with self.subTest(sample=sample_id, temperature=temperature):
@@ -128,6 +198,11 @@ class NativeNCrystalWriterTests(unittest.TestCase):
                         self.assertEqual(native.read_bytes(), candidate.read_bytes())
                         self.assertEqual(comparison["one_pass_sha256"], record["sha256"])
                         self.assertEqual(record["encoded_temperature_k"], temperature)
+                        # The prior full Python parser must recover the same temperature.
+                        from endf_parserpy import EndfParserPy
+                        old_parser = EndfParserPy()
+                        with patch.object(mf7, "_make_tape_parser", return_value=old_parser):
+                            self.assertEqual(mf7._validate_tape(candidate, temperature), temperature)
                         if temperature == 293.6 and sample_id == sample_ids[0]:
                             diagnostic = performance.Report(workers=1, request={"sample_id": sample_id})
                             with diagnostic.capture():
