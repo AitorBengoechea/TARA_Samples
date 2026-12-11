@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,7 +39,7 @@ class NCrystalWriterTests(unittest.TestCase):
             calls = []
 
             def export(sample_id, temperature, elastic_mode, source, work, writer, *,
-                       control=False, reference=None):
+                       control=False, reference=None, worker=None):
                 """Return a staged reference and fail the first stochastic control."""
                 calls.append((sample_id, writer, control, reference))
                 if control:
@@ -53,6 +54,7 @@ class NCrystalWriterTests(unittest.TestCase):
                 patch.object(ReferenceTape, "from_file",
                              return_value=SimpleNamespace(to_payload=lambda: {"fixture": True})) as template,
                 patch.object(mf7, "_export_sample", side_effect=export),
+                patch.object(mf7, "_PersistentWriter") as session,
             ):
                 with self.assertRaisesRegex(ValueError, "failed control"):
                     mf7.export_samples(
@@ -62,6 +64,7 @@ class NCrystalWriterTests(unittest.TestCase):
             self.assertEqual(calls, [(0, "native", False, None),
                                      (9, "one_pass", True, {"fixture": True})])
             template.assert_called_once()
+            session.return_value.__exit__.assert_called_once()
 
     def test_complete_comparison_rejects_one_changed_byte(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -69,7 +72,7 @@ class NCrystalWriterTests(unittest.TestCase):
             source = work / "source.ncmat"
             source.write_bytes(b"fixture")
 
-            def convert(options, *, writer, reference=None):
+            def convert(options, *, writer, reference=None, worker=None):
                 """Simulate a single differing byte in the two complete tapes."""
                 target = Path(options["outdir"]) / "candidate.endf"
                 target.parent.mkdir()
@@ -81,6 +84,52 @@ class NCrystalWriterTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "differs byte-for-byte"):
                     mf7._export_sample(5, 293.6, "mixed", source, work, "one_pass", control=True)
             validate.assert_not_called()
+
+    def test_persistent_worker_protocol_failure_reaps_process(self):
+        """Reject mismatched receipts, worker errors, pipe closure and timeouts."""
+        launch = subprocess.Popen
+        prefix = (
+            "import os,sys,json,time\n"
+            "r=json.loads(sys.stdin.readline())\n"
+            "print(json.dumps(dict(request_id=r['request_id'],pid=os.getpid(),status='ok')),flush=True)\n"
+            "r=json.loads(sys.stdin.readline())\n"
+        )
+        cases = {
+            "identity": "print(json.dumps(dict(request_id=999,pid=os.getpid(),status='ok')),flush=True)",
+            "error": "print(json.dumps(dict(request_id=r['request_id'],pid=os.getpid(),status='error',error='test failure')),flush=True)",
+            "crash": "sys.exit(3)",
+            "timeout": "time.sleep(60)",
+        }
+        for name, suffix in cases.items():
+            with self.subTest(case=name):
+                def fake_launch(args, **kwargs):
+                    """Launch a real short-lived test process with arbitrary receipts."""
+                    return launch([sys.executable, "-u", "-c", prefix + suffix], **kwargs)
+
+                session = mf7._PersistentWriter({}, timeout=1.0)
+                with patch.object(mf7.subprocess, "Popen", side_effect=fake_launch):
+                    with self.assertRaises(RuntimeError):
+                        with session:
+                            session.convert({})
+                self.assertIsNotNone(session.process.poll())
+                self.assertTrue(session.process.stdin.closed)
+                self.assertTrue(session.process.stdout.closed)
+
+    def test_persistent_worker_parent_failure_reaps_process(self):
+        """Abort a live worker when a parent-side validation fails."""
+        launch = subprocess.Popen
+        code = ("import os,sys,json,time\n"
+                "r=json.loads(sys.stdin.readline())\n"
+                "print(json.dumps(dict(request_id=r['request_id'],pid=os.getpid(),status='ok')),flush=True)\n"
+                "time.sleep(60)")
+        session = mf7._PersistentWriter({}, timeout=2.0)
+        with patch.object(mf7.subprocess, "Popen", side_effect=lambda args, **kw: launch([sys.executable,"-u","-c",code],**kw)):
+            with self.assertRaisesRegex(ValueError, "validation"):
+                with session:
+                    raise ValueError("validation failed")
+        self.assertIsNotNone(session.process.poll())
+        self.assertTrue(session.process.stdin.closed)
+        self.assertTrue(session.process.stdout.closed)
 
     def test_wrong_encoded_temperature_is_rejected(self):
         parser = SimpleNamespace(parsefile=lambda path: {7: {4: {"T0": 600.0}}})
@@ -184,45 +233,44 @@ class NativeNCrystalWriterTests(unittest.TestCase):
                 if temperature == 293.6:
                     self._check_corrupt_tapes(ref_path, temperature)
                 template = ReferenceTape.from_file(ref_path).to_payload()
-                for sample_id, spectrum in spectra:
-                    with self.subTest(sample=sample_id, temperature=temperature):
-                        work = root / f"sample-{sample_id}"
-                        work.mkdir()
-                        source = work / "sample.ncmat"
-                        mf7._prepare_ncmat(spectrum, parameters, section, source)
-                        candidate, record, comparison = mf7._export_sample(
-                            sample_id, temperature, elastic_mode, source, work, "one_pass",
-                            control=True, reference=template,
-                        )
-                        native, = (work / "native").glob("*.endf")
-                        self.assertEqual(native.read_bytes(), candidate.read_bytes())
-                        self.assertEqual(comparison["one_pass_sha256"], record["sha256"])
-                        self.assertEqual(record["encoded_temperature_k"], temperature)
-                        # The prior full Python parser must recover the same temperature.
-                        from endf_parserpy import EndfParserPy
-                        old_parser = EndfParserPy()
-                        with patch.object(mf7, "_make_tape_parser", return_value=old_parser):
-                            self.assertEqual(mf7._validate_tape(candidate, temperature), temperature)
-                        if temperature == 293.6 and sample_id == sample_ids[0]:
-                            diagnostic = performance.Report(workers=1, request={"sample_id": sample_id})
-                            with diagnostic.capture():
-                                profiled, profiled_record, profiled_control = mf7._export_sample(
-                                    sample_id, temperature, elastic_mode, source, work / "profiled",
-                                    "one_pass", control=True, reference=template,
-                                )
-                            self.assertEqual(profiled.read_bytes(), candidate.read_bytes())
-                            self.assertEqual(profiled_record["sha256"], record["sha256"])
-                            self.assertEqual(profiled_control, comparison)
-                            for stage in (
-                                "ncrystal_child_compiled_full_serialization",
-                                "ncrystal_child_compiled_directory_serialization",
-                                "ncrystal_child_directory_refresh",
-                                "ncrystal_child_evaluation_before_writer",
-                                "ncrystal_child_reference_assembly",
-                                "ncrystal_full_tape_validation",
-                                "ncrystal_first_native_control",
-                            ):
-                                self.assertEqual(diagnostic.stages[stage]["calls"], 1)
-                            self.assertEqual(len(diagnostic.tasks["ncrystal_writer_child"]), 1)
+                diagnostic = performance.Report(workers=1, request={"temperature": temperature})
+                with diagnostic.capture(), mf7._PersistentWriter(template) as worker:
+                    for sample_id, spectrum in spectra:
+                        with self.subTest(sample=sample_id, temperature=temperature):
+                            work = root / f"sample-{sample_id}"
+                            work.mkdir()
+                            source = work / "sample.ncmat"
+                            mf7._prepare_ncmat(spectrum, parameters, section, source)
+                            candidate, record, comparison = mf7._export_sample(
+                                sample_id, temperature, elastic_mode, source, work, "one_pass",
+                                control=True, reference=template, worker=worker,
+                            )
+                            native, = (work / "native").glob("*.endf")
+                            self.assertEqual(native.read_bytes(), candidate.read_bytes())
+                            self.assertEqual(comparison["one_pass_sha256"], record["sha256"])
+                            self.assertEqual(record["encoded_temperature_k"], temperature)
+                            # The prior full Python parser must recover the same temperature.
+                            from endf_parserpy import EndfParserPy
+                            old_parser = EndfParserPy()
+                            with patch.object(mf7, "_make_tape_parser", return_value=old_parser):
+                                self.assertEqual(mf7._validate_tape(candidate, temperature), temperature)
+                            if sample_id == sample_ids[0]:
+                                first_input = source
+                                first_bytes = candidate.read_bytes()
+                    repeat_work = root / "repeat-a"
+                    repeated, _, _ = mf7._export_sample(
+                        sample_ids[0], temperature, elastic_mode, first_input, repeat_work,
+                        "one_pass", control=True, reference=template, worker=worker,
+                    )
+                    self.assertEqual(repeated.read_bytes(), first_bytes)
+                self.assertEqual(diagnostic.stages["ncrystal_child_native_imports"]["calls"], 1)
+                self.assertEqual(diagnostic.stages["ncrystal_child_worker_initialization"]["calls"], 1)
+                self.assertEqual(diagnostic.stages["ncrystal_persistent_shutdown"]["calls"], 1)
+                self.assertEqual(diagnostic.stages["ncrystal_child_evaluation_before_writer"]["calls"], 3)
+                self.assertEqual(diagnostic.stages["ncrystal_full_tape_validation"]["calls"], 5)
+                tasks = diagnostic.tasks["ncrystal_writer_child"]
+                self.assertEqual(len(tasks), 1)
+                self.assertEqual(next(iter(tasks.values()))["tasks"], 3)
+                self.assertEqual(worker.process.returncode, 0)
 
         self.assertIs(EndfFile.write, writer)

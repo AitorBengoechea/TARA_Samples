@@ -83,8 +83,12 @@ reference and stochastic conversion, full-tape validation, the first native
 control, hashing and publication stages. The `ncrystal_child_*` stages aggregate
 the isolated converter's imports, initialization, evaluation before the writer
 hook, compiled serialization, directory refresh, assembly and file writing.
-`ncrystal_child_launch_exit_and_receipt` is the residual outside the measured
-child script interval, including interpreter launch, receipt transfer and exit.
+The persistent writer reports `ncrystal_persistent_startup` and
+`ncrystal_persistent_shutdown` once per export. `ncrystal_isolated_subprocess`
+aggregates elapsed request/response times, excluding those separate lifecycle
+stages. The child initialization and import stages occur once; the request
+receipt overhead and conversion stages occur once per sample. The standalone
+single-request control retains `ncrystal_child_launch_exit_and_receipt`.
 Child process CPU and wall durations are collected under
 `worker_tasks_by_pid.ncrystal_writer_child`. The parent samples the process tree;
 child stages and parent subprocess timings overlap and must not be added.

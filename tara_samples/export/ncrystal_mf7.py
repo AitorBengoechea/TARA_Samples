@@ -12,6 +12,9 @@ import subprocess
 import sys
 from filecmp import cmp
 from pathlib import Path
+from contextlib import nullcontext
+from queue import Empty, Queue
+from threading import Thread
 
 # Preserve the isolated direct-script entry point and resolve project profiling.
 if not __package__:
@@ -53,8 +56,19 @@ def _write_once(self, endf_fn, *, force, outdir, serializer):
             stream.write(payload)
 
 
-def _worker(request):
-    """Install the compiler-backed hook inside this dedicated interpreter."""
+def _initialize_writer(payload):
+    """Initialize the reference serializer and return a fresh-evaluation callable.
+
+    Parameters
+    ----------
+    payload : dict
+        Compact reference template.
+
+    Returns
+    -------
+    callable
+        One-request NCrystal conversion within the isolated interpreter.
+    """
     with performance.measure("native_imports"):
         from NCrystal import _ncmat2endf_impl, ncmat2endf
 
@@ -66,24 +80,35 @@ def _worker(request):
 
     with performance.measure("worker_initialization"):
         writer_runtime("one_pass")
-        reference = ReferenceTape.from_payload(request["reference"])
+        reference = ReferenceTape.from_payload(payload)
         serializer = ReferenceWriter(reference)
 
-    report = performance.current()
     started = None
 
     def write(self, endf_fn, *, force, outdir):
         """Serialize the independently evaluated NCrystal dictionary."""
+        report = performance.current()
         if report is not None:
             report.add("evaluation_before_writer", perf_counter() - started)
         with performance.measure("writer_inclusive"):
             _write_once(self, endf_fn, force=force, outdir=outdir, serializer=serializer)
 
     _ncmat2endf_impl.EndfFile.write = write
-    with performance.measure("conversion_inclusive"):
-        if report is not None:
-            started = perf_counter()
-        ncmat2endf.ncmat2endf(**request["options"])
+
+    def convert(options):
+        """Create a new evaluation dictionary for every prepared NCMAT input."""
+        nonlocal started
+        with performance.measure("conversion_inclusive"):
+            started = perf_counter() if performance.current() is not None else None
+            ncmat2endf.ncmat2endf(**options)
+
+    return convert
+
+
+def _worker(request):
+    """Retain the original single-request interface for standalone controls."""
+    convert = _initialize_writer(request["reference"])
+    convert(request["options"])
 
 
 def _run_isolated(request, options):
@@ -119,7 +144,189 @@ def _run_isolated(request, options):
         })
 
 
-def _convert(options, *, writer, reference=None):
+class _PersistentWriter:
+    """Own one isolated, serial writer process for one export batch.
+
+    Parameters
+    ----------
+    reference : dict
+        Compact native reference template, transferred once.
+    timeout : float, optional
+        Maximum seconds per protocol exchange, including blocked pipe I/O.
+    """
+
+    def __init__(self, reference, timeout=600.0):
+        self.reference = reference
+        self.timeout = timeout
+        self.process = None
+        self.sequence = 0
+        self.thread = None
+        self.report = performance.current()
+
+    def __enter__(self):
+        """Start the isolated interpreter and require an initialization receipt."""
+        try:
+            with performance.measure("ncrystal_persistent_startup"):
+                self.process = subprocess.Popen(
+                    [sys.executable, str(Path(__file__).resolve()), "--persistent"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                )
+                self._exchange("init", reference=self.reference, profile=self.report is not None)
+        except BaseException:
+            self._abort()
+            raise
+        return self
+
+    def _exchange(self, command, **payload):
+        """Send one framed request and return its matching completion receipt."""
+        self.sequence += 1
+        request = {"command": command, "request_id": self.sequence, **payload}
+        result = Queue(maxsize=1)
+
+        def exchange():
+            """Perform pipe I/O outside the caller's bounded wait."""
+            try:
+                self.process.stdin.write(json.dumps(request) + "\n")
+                self.process.stdin.flush()
+                line = self.process.stdout.readline(1024 * 1024)
+                if not line.endswith("\n"):
+                    raise RuntimeError("Missing or oversized isolated writer receipt.")
+                result.put(json.loads(line))
+            except Exception as error:
+                result.put(error)
+
+        started = perf_counter()
+        self.thread = Thread(target=exchange, daemon=True)
+        self.thread.start()
+        try:
+            receipt = result.get(timeout=min(self.timeout, 5.0) if command == "close" else self.timeout)
+        except Empty as error:
+            raise RuntimeError(f"Persistent writer timed out during {command}.") from error
+        self.thread.join()
+        if isinstance(receipt, Exception):
+            raise RuntimeError(f"Persistent writer failed during {command}: {receipt}") from receipt
+        if not isinstance(receipt, dict) or receipt.get("request_id") != self.sequence:
+            raise RuntimeError("Unexpected persistent writer receipt identity.")
+        if receipt.get("status") != "ok":
+            raise RuntimeError(f"Persistent writer failed during {command}: {receipt.get('error', 'invalid status')}")
+        if receipt.get("pid") != self.process.pid:
+            raise RuntimeError("Unexpected persistent writer process identity.")
+        if self.report is not None and command != "close":
+            self._record(receipt, command, perf_counter() - started)
+        return receipt
+
+    def _record(self, receipt, command, elapsed):
+        """Merge child stage timings and distinguish startup from sample requests."""
+        data = receipt["profile"]
+        for name, stage in data["stages"].items():
+            self.report.add("ncrystal_child_" + name, stage["wall_seconds"], stage["calls"])
+        residual = max(0.0, elapsed - data["wall_seconds"])
+        stage = "ncrystal_child_startup_receipt" if command == "init" else "ncrystal_child_request_receipt"
+        self.report.add(stage, residual)
+        if command == "convert":
+            self.report.task("ncrystal_writer_child", {
+                "pid": receipt["pid"], "wall_seconds": data["wall_seconds"],
+                "process_cpu_seconds": data["cpu_seconds"], "child_cpu_seconds": None,
+            })
+
+    def convert(self, options):
+        """Evaluate and write one fresh input, waiting for its completion."""
+        with performance.measure("ncrystal_isolated_subprocess"):
+            self._exchange("convert", options=options)
+
+    def _abort(self):
+        """Reap the process and close its communication handles on every path."""
+        if self.process is None:
+            return
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=5)
+        if self.thread is not None:
+            self.thread.join(timeout=5)
+        for stream in (self.process.stdin, self.process.stdout):
+            try:
+                stream.close()
+            except OSError:
+                # A broken pipe is already represented by the request failure.
+                pass
+
+    def __exit__(self, exc_type, exc, traceback):
+        """Require orderly close on success; abort immediately on any failure."""
+        try:
+            if exc_type is None:
+                with performance.measure("ncrystal_persistent_shutdown"):
+                    self._exchange("close")
+                    if self.process.wait(timeout=5) != 0:
+                        raise RuntimeError("Persistent writer exited unsuccessfully.")
+        finally:
+            self._abort()
+
+
+def _child_call(action, profile, startup=False):
+    """Execute one action and return per-request, non-overlapping CPU/wall data."""
+    if not profile:
+        return action(), None
+    report = performance.Report(workers=1, request={})
+    started, cpu = perf_counter(), process_time()
+    if startup:
+        report.add("script_bootstrap", started - _SCRIPT_STARTED)
+    with report.capture(sample_memory=False):
+        result = action()
+    return result, {"stages": report.stages,
+                    "wall_seconds": perf_counter() - (_SCRIPT_STARTED if startup else started),
+                    "cpu_seconds": process_time() if startup else process_time() - cpu}
+
+
+def _serve_persistent(stream):
+    """Serve exactly one initialized batch through a dedicated JSON channel."""
+    convert = None
+    profile = False
+    sequence = 0
+    for line in sys.stdin:
+        request = json.loads(line)
+        sequence += 1
+        response = {"request_id": sequence, "pid": os.getpid(), "status": "ok"}
+        try:
+            if request["request_id"] != sequence:
+                raise ValueError("Out-of-order writer request.")
+            command = request["command"]
+            if command == "init" and convert is None:
+                profile = request["profile"]
+                convert, metrics = _child_call(lambda: _initialize_writer(request["reference"]), profile, startup=True)
+            elif command == "convert" and convert is not None:
+                _, metrics = _child_call(lambda: convert(request["options"]), profile)
+            elif command == "close" and convert is not None:
+                stream.write(json.dumps(response) + "\n")
+                stream.flush()
+                return 0
+            else:
+                raise ValueError("Invalid persistent writer lifecycle request.")
+            if profile:
+                response["profile"] = metrics
+        except Exception as error:
+            response.update(status="error", error=f"{type(error).__name__}: {error}"[:8192])
+        stream.write(json.dumps(response, allow_nan=False) + "\n")
+        stream.flush()
+        if response["status"] != "ok":
+            return 1
+    return 1
+
+
+def _persistent_main():
+    """Redirect native diagnostics away from the framed protocol pipe."""
+    with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as stream:
+        with open(os.devnull, "w") as quiet:
+            os.dup2(quiet.fileno(), sys.stdout.fileno())
+            os.dup2(quiet.fileno(), sys.stderr.fileno())
+        return _serve_persistent(stream)
+
+
+def _convert(options, *, writer, reference=None, worker=None):
     """Convert one prepared material and return its sole staged ENDF tape."""
     if writer == "native":
         from NCrystal import ncmat2endf
@@ -129,7 +336,10 @@ def _convert(options, *, writer, reference=None):
     else:
         if reference is None:
             raise ValueError("one_pass requires a native reference template.")
-        _run_isolated({"options": options, "reference": reference}, options)
+        if worker is None:
+            _run_isolated({"options": options, "reference": reference}, options)
+        else:
+            worker.convert(options)
     outputs = list(Path(options["outdir"]).glob("*.endf"))
     if len(outputs) != 1:
         raise ValueError(f"Expected one NCrystal ENDF tape, found {len(outputs)}.")
@@ -230,7 +440,7 @@ def _digest(path):
 
 
 def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *,
-                   control=False, reference=None):
+                   control=False, reference=None, worker=None):
     """Convert one stable NCMAT input and require complete byte equality for the control."""
     started = perf_counter()
     options = dict(
@@ -239,7 +449,7 @@ def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *
     )
     ncmat_sha256 = _digest(source)
     with performance.measure("ncrystal_reference_conversion" if sample_id == 0 else "ncrystal_stochastic_conversion"):
-        candidate = _convert(options, writer=writer, reference=reference)
+        candidate = _convert(options, writer=writer, reference=reference, worker=worker)
     digest = _digest(candidate)
     comparison = None
     if control:
@@ -276,7 +486,7 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
     if ";" in str(work):
         raise ValueError("NCrystal workspace paths must not contain semicolons.")
 
-    def export_one(sample_id, spectrum, mode, control=False, template=None):
+    def export_one(sample_id, spectrum, mode, control=False, template=None, worker=None):
         """Prepare the sample once and give both writers the same NCMAT path."""
         stage = work / f"ncrystal-{sample_id}"
         stage.mkdir()
@@ -287,7 +497,7 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
         preparation_seconds = perf_counter() - preparation_start
         candidate, record, comparison = _export_sample(
             sample_id, temperature, elastic_mode, source, stage, mode,
-            control=control, reference=template,
+            control=control, reference=template, worker=worker,
         )
         record["prepare_seconds"] = preparation_seconds
         target = work / source.with_suffix(".endf").name
@@ -304,17 +514,19 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
             template = ReferenceTape.from_file(ref_path).to_payload()
     files, records, native_control = {}, {}, None
     spectra = performance.timed_iter("ncrystal_spectrum_reconstruction", spectra)
-    for index, (expected, (sample_id, spectrum)) in enumerate(zip(sample_ids, spectra, strict=True)):
-        if sample_id != expected:
-            raise ValueError(f"Expected stored sample {expected}, reconstructed {sample_id}.")
-        path, record, comparison = export_one(
-            sample_id, spectrum, writer, control=writer == "one_pass" and index == 0,
-            template=template,
-        )
-        files[sample_id] = (path, record["encoded_temperature_k"])
-        records[sample_id] = record
-        if comparison is not None:
-            native_control = comparison
+    session = _PersistentWriter(template) if writer == "one_pass" else nullcontext()
+    with session as worker:
+        for index, (expected, (sample_id, spectrum)) in enumerate(zip(sample_ids, spectra, strict=True)):
+            if sample_id != expected:
+                raise ValueError(f"Expected stored sample {expected}, reconstructed {sample_id}.")
+            path, record, comparison = export_one(
+                sample_id, spectrum, writer, control=writer == "one_pass" and index == 0,
+                template=template, worker=worker,
+            )
+            files[sample_id] = (path, record["encoded_temperature_k"])
+            records[sample_id] = record
+            if comparison is not None:
+                native_control = comparison
     if writer_runtime(writer) != runtime:
         raise ValueError("NCrystal writer runtime changed during execution.")
     return files, (ref_path, ref_record), records, {
@@ -344,4 +556,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--persistent"]:
+        raise SystemExit(_persistent_main())
     main()
