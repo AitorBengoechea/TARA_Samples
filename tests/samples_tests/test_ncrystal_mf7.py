@@ -37,6 +37,8 @@ class NCrystalWriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             calls = []
+            from unittest.mock import Mock
+            callback = Mock()
 
             def export(sample_id, temperature, elastic_mode, source, work, writer, *,
                        control=False, reference=None, worker=None):
@@ -59,12 +61,13 @@ class NCrystalWriterTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "failed control"):
                     mf7.export_samples(
                         PARAMETERS, object(), [(9, object()), (12, object())],
-                        [9, 12], 293.6, root, "one_pass", "mixed",
+                        [9, 12], 293.6, root, "one_pass", "mixed", on_sample=callback,
                     )
             self.assertEqual(calls, [(0, "native", False, None),
                                      (9, "one_pass", True, {"fixture": True})])
             template.assert_called_once()
             session.return_value.__exit__.assert_called_once()
+            callback.assert_not_called()
 
     def test_complete_comparison_rejects_one_changed_byte(self):
         with tempfile.TemporaryDirectory() as directory:

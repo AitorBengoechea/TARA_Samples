@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -63,7 +64,19 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
         metadata = {"nuclear_data_library": "fixture", "n_samples": 100, "state": "solid"}
         data = SimpleNamespace(get_node=lambda path: object())
 
-        def fake_export(_parameters, _reference, _spectra, ids, temp, work, writer, _mode):
+        started, release = Event(), Event()
+        scenario = "success"
+
+        def fake_ace(_path, _base, _temperature, _njoy, _work):
+            """Require the auxiliary task to overlap later sample export."""
+            started.set()
+            if not release.wait(5):
+                raise RuntimeError("No overlapping sample was generated")
+            if scenario == "ace_failure":
+                raise RuntimeError("ACE failed")
+            return "ace"
+
+        def fake_export(_parameters, _reference, _spectra, ids, temp, work, writer, _mode, *, on_sample=None):
             files, records = {}, {}
             for sample_id in [0, *ids]:
                 path = work / f"sample_{sample_id:06d}.endf"
@@ -72,6 +85,19 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 records[sample_id] = {"sample_id": sample_id, "encoded_temperature_k": temp,
                     "backend": "ncrystal", "role": "reference" if sample_id == 0 else "stochastic",
                     "writer": "native" if sample_id == 0 else writer, "sha256": pipeline._sha256(path)}
+                if sample_id == ids[0]:
+                    self.assertIsNotNone(on_sample)
+                    on_sample(sample_id, path)
+                    self.assertTrue(started.wait(5))
+                elif sample_id == ids[1]:
+                    self.assertFalse(release.is_set())
+                    release.set()
+                    if scenario == "sample_failure":
+                        raise ValueError("Later sample failed")
+                    if scenario == "mutated_receipt":
+                        on_sample.__self__.future.result(timeout=5)
+                        files[ids[0]][0].write_bytes(b"changed")
+                    on_sample(sample_id, path)
             ref = files.pop(0)[0], records.pop(0)
             return files, ref, records, {"sample_writer": writer}
 
@@ -91,9 +117,23 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                   patch.object(pipeline.ncrystal_mf7, "export_samples", side_effect=fake_export),
                   patch.object(pipeline, "_runtime_provenance", return_value={}),
                   patch.object(pipeline.portable_ensemble, "write_ensemble", side_effect=write_ensemble_fixture),
-                  patch.object(pipeline, "_validate_ace", return_value="ace")):
+                  patch.object(pipeline, "_can_overlap_ncrystal_ace", return_value=True),
+                  patch.object(pipeline, "_validate_ace", side_effect=fake_ace) as validate):
                 pipeline.generate_bundle("graphite", 293.6, 2, output, seed=42, base_endf=base,
                     njoy_exec="fake", backend="ncrystal", sample_writer="one_pass", n_jobs=1)
+                validate.assert_called_once()
+                for scenario, error in (("ace_failure", "ACE failed"),
+                                        ("sample_failure", "Later sample failed"),
+                                        ("mutated_receipt", "receipt does not match")):
+                    with self.subTest(scenario=scenario):
+                        started.clear()
+                        release.clear()
+                        bad_output = root / f"{scenario}.zip"
+                        with self.assertRaisesRegex((ValueError, RuntimeError), error):
+                            pipeline.generate_bundle("graphite", 293.6, 2, bad_output, seed=42, base_endf=base,
+                                njoy_exec="fake", backend="ncrystal", sample_writer="one_pass", n_jobs=1)
+                        self.assertFalse(bad_output.exists())
+                self.assertEqual(validate.call_count, 4)
             with ZipFile(output) as archive:
                 manifest = json.loads(archive.read("manifest.json"))
                 self.assertEqual(archive.namelist(), ["report.html", "manifest.json", "ensemble.h5", "export_ensemble", "samples/sample_0.endf", "samples/sample_1.endf", "samples/sample_2.endf"])
@@ -107,6 +147,16 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 self.assertTrue(manifest["ncrystal"]["complete"])
                 self.assertEqual(manifest["engine_roles"],
                                  {"endf_generation": "ncrystal", "ace_validation": "njoy"})
+
+    def test_early_ace_respects_cpu_allocation_and_request(self):
+        """Keep native, singleton and single-CPU requests sequential."""
+        for cpus in (1, 2, 8):
+            with self.subTest(cpus=cpus), patch.dict(sys.modules, {
+                "parallel_execution": SimpleNamespace(get_n_cores=lambda reserve_cores: cpus)
+            }):
+                self.assertFalse(pipeline._can_overlap_ncrystal_ace("native", 10))
+                self.assertFalse(pipeline._can_overlap_ncrystal_ace("one_pass", 1))
+                self.assertEqual(pipeline._can_overlap_ncrystal_ace("one_pass", 10), cpus >= 2)
 
     def test_ace_spot_check_gates_zip_publication(self):
         metadata = {

@@ -89,6 +89,12 @@ aggregates elapsed request/response times, excluding those separate lifecycle
 stages. The child initialization and import stages occur once; the request
 receipt overhead and conversion stages occur once per sample. The standalone
 single-request control retains `ncrystal_child_launch_exit_and_receipt`.
+For one-pass requests with at least two samples and two allocated CPUs, the
+first validated stochastic tape starts one auxiliary ACE check while the serial
+writer continues. `ace_conversion_and_hash` records the full ACE duration,
+including its overlap with `generation_and_validation`; `ncrystal_ace_wait`
+records only the remaining blocking wait after generation. These inclusive
+stages must not be summed. The NCrystal writer itself remains serial.
 Child process CPU and wall durations are collected under
 `worker_tasks_by_pid.ncrystal_writer_child`. The parent samples the process tree;
 child stages and parent subprocess timings overlap and must not be added.

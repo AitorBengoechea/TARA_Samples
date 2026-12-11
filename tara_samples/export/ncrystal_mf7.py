@@ -478,8 +478,16 @@ def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *
     return candidate, record, comparison
 
 
-def export_samples(parameters, reference, spectra, sample_ids, temperature, work, writer, elastic_mode):
-    """Stage a native reference, then ordered stochastic tapes with a first-sample control."""
+def export_samples(parameters, reference, spectra, sample_ids, temperature, work, writer, elastic_mode, *, on_sample=None):
+    """Stage the native reference and ordered, fully validated stochastic tapes.
+
+    Parameters
+    ----------
+    on_sample : callable, optional
+        Parent-side callback accepting a stochastic sample ID and final staged
+        path, called only after native comparison (when required), validation,
+        artifact checks and rename. Never invoked for the reference.
+    """
     runtime = writer_runtime(writer)
     sampled_section = _template(parameters)
     work = work.resolve()
@@ -527,6 +535,8 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
             records[sample_id] = record
             if comparison is not None:
                 native_control = comparison
+            if on_sample is not None:
+                on_sample(sample_id, path)
     if writer_runtime(writer) != runtime:
         raise ValueError("NCrystal writer runtime changed during execution.")
     return files, (ref_path, ref_record), records, {

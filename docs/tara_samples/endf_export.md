@@ -67,6 +67,8 @@ The manifest records the requested and encoded temperatures, selected IDs, refer
 
 With TARA 1.1.17 or later exposing `make_endf_parser`, every staged NCrystal tape is fully parsed using TARA's shared strict parser. TARA selects the compiled parser with control-record validation when supported and the Python parser otherwise. Older TARA revisions retain the original Python parser. A parsing failure is never retried. The existing MF7/MT4 single-temperature check and native same-input gate remain unchanged.
 
+For one-pass exports with at least two stochastic samples and two allocated CPUs, the mandatory ACE check starts as soon as the first stochastic tape has passed the native same-input comparison and full validation. The serial writer continues with the remaining samples while the auxiliary native NJOY operation runs. A single CPU, singleton request or native writer retains the sequential check. The first sample and input digests are verified again before publication; a failed conversion or later sample failure prevents publication, and the workspace remains available until the auxiliary task finishes.
+
 Use `--profile PATH` to record opt-in stage timings for either NCrystal writer without changing the scientific archive. See [performance profiling](performance.md).
 
 See [native qualification](validation.md#ncrystal-writer-comparison).
