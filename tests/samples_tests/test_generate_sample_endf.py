@@ -158,6 +158,42 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 self.assertFalse(pipeline._can_overlap_ncrystal_ace("one_pass", 1))
                 self.assertEqual(pipeline._can_overlap_ncrystal_ace("one_pass", 10), cpus >= 2)
 
+    def test_njoy_validation_reuses_actual_encoded_temperature(self):
+        """Reuse the validated tuple and never read the temperature a second time."""
+        from unittest.mock import Mock
+
+        validator = Mock()
+        validator.validate_sab_tape.return_value = True
+        validator.validate_tsl_temperature.return_value = (293.601,)
+        second_read = Mock(side_effect=AssertionError("redundant read"))
+        with patch.dict(sys.modules, {
+            "processing.validators.tsl_temperature": SimpleNamespace(read_tsl_temperatures=second_read)
+        }):
+            self.assertEqual(pipeline._validate_endf_file(validator, 7, Path("sample.endf"), 293.6), 293.601)
+        validator.validate_sab_tape.assert_called_once_with("sample.endf")
+        validator.validate_tsl_temperature.assert_called_once_with("sample.endf", 293.6, sample_id="7")
+        second_read.assert_not_called()
+
+    def test_njoy_validation_preserves_rejection_and_singleton_contract(self):
+        """Preserve full-tape failure, temperature mismatches and tuple cardinality."""
+        from unittest.mock import Mock
+
+        validator = Mock()
+        validator.validate_sab_tape.return_value = False
+        with self.assertRaisesRegex(ValueError, "MF 7 / MT 4"):
+            pipeline._validate_endf_file(validator, 7, Path("sample.endf"), 293.6)
+        validator.validate_tsl_temperature.assert_not_called()
+        validator.validate_sab_tape.return_value = True
+        validator.validate_tsl_temperature.side_effect = ValueError("temperature mismatch")
+        with self.assertRaisesRegex(ValueError, "temperature mismatch"):
+            pipeline._validate_endf_file(validator, 7, Path("sample.endf"), 293.6)
+        validator.validate_tsl_temperature.side_effect = None
+        for temperatures in ((), (293.6, 600.0)):
+            with self.subTest(temperatures=temperatures):
+                validator.validate_tsl_temperature.return_value = temperatures
+                with self.assertRaises(ValueError):
+                    pipeline._validate_endf_file(validator, 7, Path("sample.endf"), 293.6)
+
     def test_ace_spot_check_gates_zip_publication(self):
         metadata = {
             "material": "graphite", "state": "solid", "temperature_k": 293.6,

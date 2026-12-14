@@ -4,6 +4,8 @@
 
 NJOY is the default backend for local and hosted export. The [command-line guide](command_line.md) gives the NJOY command, input immutability and ZIP contract. Both routes require successful file validation and the mandatory first-stochastic-sample NJOY ACE check; the check is not a full physics validation of every tape.
 
+For local and hosted NJOY exports, full-tape validation and the requested-temperature check remain mandatory. The encoded temperature is obtained from the tuple returned by TARA's validation interface (rather than rereading the file); exactly one encoded temperature is still required.
+
 ## Execution provenance
 
 The ZIP manifest identifies the engines that actually ran in `engine_roles`:

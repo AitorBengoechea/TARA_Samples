@@ -126,13 +126,28 @@ def _generate_raw_endf(data, metadata, sample_ids, temperature, njoy_exec, work,
 
 
 def _validate_endf_file(validator, sample_id, path, temperature):
-    """Return the encoded temperature after the existing MF7 and temperature checks."""
-    from processing.validators.tsl_temperature import read_tsl_temperatures
+    """Return the sole encoded temperature after full-tape and temperature checks.
 
+    Parameters
+    ----------
+    validator : EndfValidator
+        TARA validator returning the validated encoded temperature tuple.
+    sample_id : int
+        Original dataset sample identifier.
+    path : pathlib.Path
+        Staged ENDF tape, unchanged during validation.
+    temperature : float
+        Requested temperature in kelvin.
+
+    Returns
+    -------
+    float
+        The actual encoded temperature in kelvin, not the requested value.
+    """
     if not validator.validate_sab_tape(str(path)):
         raise ValueError(f"Sample {sample_id} failed MF 7 / MT 4 validation.")
-    validator.validate_tsl_temperature(str(path), temperature, sample_id=str(sample_id))
-    encoded, = read_tsl_temperatures(path)
+    # TARA has already read and validated this tuple; retain exact singleton unpacking.
+    encoded, = validator.validate_tsl_temperature(str(path), temperature, sample_id=str(sample_id))
     return encoded
 
 
