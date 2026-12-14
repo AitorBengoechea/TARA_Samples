@@ -4,6 +4,8 @@
 
 NJOY is the default backend for local and hosted export. The [command-line guide](command_line.md) gives the NJOY command, input immutability and ZIP contract. Both routes require successful file validation and the mandatory first-stochastic-sample NJOY ACE check; the check is not a full physics validation of every tape.
 
+For local and hosted NJOY exports, full-tape validation and the requested-temperature check remain mandatory. The encoded temperature is obtained from the tuple returned by TARA's validation interface (rather than rereading the file); exactly one encoded temperature is still required.
+
 ## Execution provenance
 
 The ZIP manifest identifies the engines that actually ran in `engine_roles`:
@@ -64,10 +66,18 @@ By default NCrystal writes the ENDF files with its native writer. The archive co
 
 ## Experimental one-pass writer
 
-The optional one-pass writer requires **NCrystal 4.4.6** and **endf-parserpy 0.19.0**. Use a separate qualified environment and a new ZIP filename; add `--sample-writer one_pass` to the NCrystal command. This writer is qualified for the graphite development fixture. The default elastic mode is `mixed`. Use `--elastic-mode` to request `greater` or `scaled`.
+The optional one-pass writer requires **NCrystal 4.4.6** and **endf-parserpy 0.19.0** with its compiled C++ serializer available. Use a separate qualified environment and a new ZIP filename; add `--sample-writer one_pass` to the NCrystal command. This writer is qualified for the graphite development fixture. The default elastic mode is `mixed`. Use `--elastic-mode` to request `greater` or `scaled`.
 
-The first stochastic sample goes through both writers using the same prepared NCMAT path and converter options. The files must match byte for byte before the remaining samples are written. A separate process installs the private writer hook. NCrystal still calculates the evaluation for each sample. The experimental writer reuses the already formatted MF7 records and replaces the MF1 directory span with the corrected records.
+The first stochastic sample goes through both writers using the same prepared NCMAT path and converter options. The files must match byte for byte before the remaining samples are written. One batch-scoped isolated process installs the private writer hook and initializes the reference serializer once. Each stochastic spectrum still receives a fresh independent evaluation; no sample-dependent scientific data is reused. On the first mismatch, malformed reply, child error, timeout or parent-side failure, the worker is closed and publication stops. NCrystal still calculates the evaluation for each sample. Writer version 2 extracts the native reference's section identities and empty control records once, then transfers a compact template once to the isolated worker. The compiled serializer calculates the complete sample-specific records in one pass and updates the MF1 directory. It accepts variable section lengths and preserves the native reference's control formatting. The native writer remains the default. The common serializer can also accept independently evaluated ENDF data from other backends, while the current NJOY route continues to execute native LEAPR for every sample.
 
 The manifest records the requested and encoded temperatures, selected IDs, reference and sample roles, runtime versions, elastic mode, NCMAT and ENDF digests, and the two control digests. A runtime mismatch, failed comparison, invalid tape, or failed ACE conversion stops the job before the ZIP becomes available. The comparison and extra process startup add overhead, especially for small requests.
+
+With TARA 1.1.17 or later exposing `make_endf_parser`, every staged NCrystal tape is fully parsed using TARA's shared strict parser. TARA selects the compiled parser with control-record validation when supported and the Python parser otherwise. Older TARA revisions retain the original Python parser. A parsing failure is never retried. The existing MF7/MT4 single-temperature check and native same-input gate remain unchanged.
+
+For one-pass exports with at least two stochastic samples and two allocated CPUs, the mandatory ACE check starts as soon as the first stochastic tape has passed the native same-input comparison and full validation. The serial writer continues with the remaining samples while the auxiliary native NJOY operation runs. A single CPU, singleton request or native writer retains the sequential check. The first sample and input digests are verified again before publication; a failed conversion or later sample failure prevents publication, and the workspace remains available until the auxiliary task finishes.
+
+The default NCrystal writer allocation remains one. With `--sample-writer one_pass`, a positive explicit `--n-jobs N` requests up to N persistent writer processes after the first native control passes. Allocation is bounded by the remaining sample count and available CPU capacity, reserving one logical CPU for the auxiliary ACE check where available. The native writer remains serial; automatic `-1` is not supported for NCrystal. The parent prepares, validates and stages each sample, retaining deterministic archive order; only one conversion per writer is outstanding. NCrystal statistical selection remains serial.
+
+Use `--profile PATH` to record opt-in stage timings for either NCrystal writer without changing the scientific archive. See [performance profiling](performance.md).
 
 See [native qualification](validation.md#ncrystal-writer-comparison).

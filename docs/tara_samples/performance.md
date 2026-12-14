@@ -44,7 +44,7 @@ separate GitHub Actions pilot retains its seeded random selection.
 
 ## Performance profiling and exact-output comparison
 
-Use `--profile PATH` on the NJOY export CLI to record a JSON sidecar after
+Use `--profile PATH` on the NJOY or NCrystal export CLI to record a JSON sidecar after
 successful export. Both the profile and ZIP must be new paths. Profiling is
 opt-in and is not included in the ZIP or the GUI. Compare worker counts with
 identical seeds, inputs and runtime, without running benchmarks concurrently:
@@ -75,6 +75,29 @@ observed descendants; shared pages may be counted multiple times and short
 peaks may be missed. These are diagnostic measurements, not exact aggregate
 physical-memory or CPU-utilization measurements. Timing excludes Python
 startup and report serialization. Profiling introduces some overhead.
+
+For NCrystal, the serial export can use the same profile option with
+`--backend ncrystal`. To profile the experimental writer, add
+`--sample-writer one_pass`. The parent records NCMAT preparation, reconstruction,
+reference and stochastic conversion, full-tape validation, the first native
+control, hashing and publication stages. The `ncrystal_child_*` stages aggregate
+the isolated converter's imports, initialization, evaluation before the writer
+hook, compiled serialization, directory refresh, assembly and file writing.
+The persistent writer reports `ncrystal_persistent_startup` and
+`ncrystal_persistent_shutdown` once per export. `ncrystal_isolated_subprocess`
+aggregates elapsed request/response times, excluding those separate lifecycle
+stages. The child initialization and import stages occur once; the request
+receipt overhead and conversion stages occur once per sample. The standalone
+single-request control retains `ncrystal_child_launch_exit_and_receipt`.
+For one-pass requests with at least two samples and two allocated CPUs, the
+first validated stochastic tape starts one auxiliary ACE check while the serial
+writer continues. `ace_conversion_and_hash` records the full ACE duration,
+including its overlap with `generation_and_validation`; `ncrystal_ace_wait`
+records only the remaining blocking wait after generation. These inclusive
+stages must not be summed. The default NCrystal writer remains serial. For an explicit one-pass `--n-jobs N` request, `ncrystal_parallel_sample_pipeline` measures the wall interval after the first native control, including additional worker startup/shutdown, preparation and validation. Individual request, conversion and child stage timings can overlap and must not be summed as wall time. Per-sample elapsed times include the interval from prepared request to parent acceptance, and are not an aggregate throughput metric.
+Child process CPU and wall durations are collected under
+`worker_tasks_by_pid.ncrystal_writer_child`. The parent samples the process tree;
+child stages and parent subprocess timings overlap and must not be added.
 
 Compare the existing benchmark archives without regenerating them:
 

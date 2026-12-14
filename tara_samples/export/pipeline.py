@@ -126,13 +126,28 @@ def _generate_raw_endf(data, metadata, sample_ids, temperature, njoy_exec, work,
 
 
 def _validate_endf_file(validator, sample_id, path, temperature):
-    """Return the encoded temperature after the existing MF7 and temperature checks."""
-    from processing.validators.tsl_temperature import read_tsl_temperatures
+    """Return the sole encoded temperature after full-tape and temperature checks.
 
+    Parameters
+    ----------
+    validator : EndfValidator
+        TARA validator returning the validated encoded temperature tuple.
+    sample_id : int
+        Original dataset sample identifier.
+    path : pathlib.Path
+        Staged ENDF tape, unchanged during validation.
+    temperature : float
+        Requested temperature in kelvin.
+
+    Returns
+    -------
+    float
+        The actual encoded temperature in kelvin, not the requested value.
+    """
     if not validator.validate_sab_tape(str(path)):
         raise ValueError(f"Sample {sample_id} failed MF 7 / MT 4 validation.")
-    validator.validate_tsl_temperature(str(path), temperature, sample_id=str(sample_id))
-    encoded, = read_tsl_temperatures(path)
+    # TARA has already read and validated this tuple; retain exact singleton unpacking.
+    encoded, = validator.validate_tsl_temperature(str(path), temperature, sample_id=str(sample_id))
     return encoded
 
 
@@ -298,6 +313,75 @@ def _checked_ace(sample_id, path, base_endf, temperature, njoy_exec, work):
             "base_endf_sha256": base_hash, "ace_sha256": ace_hash}
 
 
+def _can_overlap_ncrystal_ace(writer, count):
+    """Allow one auxiliary native check only when at least two CPUs are allocated.
+
+    Returns
+    -------
+    bool
+        Whether a one-pass ensemble has work to overlap and CPU capacity.
+    """
+    if writer != "one_pass" or count < 2:
+        return False
+    from parallel_execution import get_n_cores
+
+    return get_n_cores(reserve_cores=0) >= 2
+
+
+class _EarlyAce:
+    """Own one asynchronous ACE receipt for the first validated sample.
+
+    Parameters
+    ----------
+    executor : concurrent.futures.ThreadPoolExecutor
+        Single auxiliary executor, owned by the export workspace.
+    sample_id : int
+        Deterministic first stochastic sample ID.
+    base_endf : pathlib.Path
+        Resolved, immutable base evaluation path.
+    temperature : float
+        Requested processing temperature in kelvin.
+    njoy_exec : str
+        NJOY executable.
+    work : pathlib.Path
+        Export workspace kept alive until the future completes.
+    """
+
+    def __init__(self, executor, sample_id, base_endf, temperature, njoy_exec, work):
+        self.executor = executor
+        self.sample_id = sample_id
+        self.args = (base_endf, temperature, njoy_exec, work)
+        self.future = None
+
+    def _run(self, path):
+        """Return the existing hash-bound ACE receipt and full elapsed seconds."""
+        started = perf_counter()
+        receipt = _checked_ace(self.sample_id, path, *self.args)
+        return receipt, perf_counter() - started
+
+    def on_sample(self, sample_id, path):
+        """Submit once after validation; surface completed failures promptly."""
+        if self.future is None:
+            if sample_id != self.sample_id:
+                raise ValueError("Unexpected first sample for early ACE.")
+            self.future = self.executor.submit(self._run, path)
+        elif sample_id == self.sample_id:
+            raise ValueError("Duplicate early ACE sample.")
+        elif self.future.done():
+            self.future.result()
+
+    def finish(self):
+        """Join the mandatory native check before publication; never retry it."""
+        if self.future is None:
+            raise ValueError("The early ACE check was not submitted.")
+        with performance.measure("ncrystal_ace_wait"):
+            receipt, seconds = self.future.result()
+        profile = performance.current()
+        if profile is not None:
+            profile.add("ace_conversion_and_hash", seconds)
+        return receipt, seconds
+
+
 def _accept_ace_receipt(receipt, sample_id, path, base_endf):
     """Recheck ACE inputs at the acceptance gate, never rerun on mismatch."""
     if (receipt["sample_id"] != sample_id or receipt["endf_sha256"] != _sha256(path)
@@ -360,18 +444,20 @@ def _publish_zip(output, archive, files, manifest, *, reference=None, characteri
         script = Path(__file__).with_name("export_ensemble")
         descriptor["export_script"] = {"file": "export_ensemble", "sha256": _sha256(script)}
         manifest = {**manifest, "ensemble": descriptor}
-    html_report = (report.render_report(manifest) if characterization is None else
-                   report.render_report(manifest, characterization=characterization))
-    with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
-        bundle.writestr("report.html", html_report, compresslevel=9)
-        bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
-        if ensemble_path is not None:
-            bundle.write(ensemble_path, arcname="ensemble.h5")
-            bundle.write(script, arcname="export_ensemble")
-        for record in records:
-            path, _ = files[record["sample_id"]]
-            bundle.write(path, arcname=record["file"])
-    output.hardlink_to(archive)
+    with performance.measure("html_report"):
+        html_report = (report.render_report(manifest) if characterization is None else
+                       report.render_report(manifest, characterization=characterization))
+    with performance.measure("zip_write_and_publication"):
+        with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
+            bundle.writestr("report.html", html_report, compresslevel=9)
+            bundle.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
+            if ensemble_path is not None:
+                bundle.write(ensemble_path, arcname="ensemble.h5")
+                bundle.write(script, arcname="export_ensemble")
+            for record in records:
+                path, _ = files[record["sample_id"]]
+                bundle.write(path, arcname=record["file"])
+        output.hardlink_to(archive)
 
 
 def _check_writer(backend, writer, elastic_mode):
@@ -436,13 +522,16 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
     _check_writer(backend, sample_writer, elastic_mode)
     if n_jobs is None:
         n_jobs = -1 if backend == "njoy" else 1
-    if backend != "njoy" and n_jobs != 1:
-        raise ValueError("Parallel execution is currently supported only for NJOY.")
     if count < 1:
         raise ValueError("At least one stochastic sample is required.")
-    workers = parallel_tasks.worker_count(n_jobs, count + 1)
-    if n_jobs != 1:
-        print(f"NJOY worker allocation: {workers}", flush=True)
+    if backend == "ncrystal":
+        workers = ncrystal_mf7.resolve_workers(sample_writer, n_jobs, count)
+        if n_jobs != 1:
+            print(f"NCrystal writer allocation: {workers}", flush=True)
+    else:
+        workers = parallel_tasks.worker_count(n_jobs, count + 1)
+        if n_jobs != 1:
+            print(f"NJOY worker allocation: {workers}", flush=True)
     if sample_writer == "one_pass" and material != "graphite":
         raise ValueError("one_pass is qualified for the solid graphite dataset. Choose the native writer.")
     import tables
@@ -454,11 +543,12 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
         work = Path(directory)
         reference = None
         ace_results = []
+        early_ace = None
         plan = None
         if statistical:
             with performance.measure("statistical_selection"):
                 plan = selection_plan.build_statistical_plan(
-                    material, temperature, count, seed, backend=backend, n_jobs=n_jobs,
+                    material, temperature, count, seed, backend=backend, n_jobs=1 if backend == "ncrystal" else n_jobs,
                 )
         with performance.measure("dataset_checksum"):
             dataset_sha256 = _sha256(dataset)
@@ -489,22 +579,34 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
                     else:
                         files = _generate_endf(data, metadata, export_ids, temperature, njoy_exec, work, n_jobs=n_jobs)
             else:
-                parameters = _read_json(data.get_node(parameters_path))
-                spectrum = _read_reference(data, metadata)
-                files, reference, records, writer_info = ncrystal_mf7.export_samples(
-                    parameters, spectrum, _reconstruct(data, metadata, sample_ids, reference=spectrum),
-                    sample_ids, temperature, work, sample_writer, elastic_mode or "mixed",
-                )
+                with performance.measure("ncrystal_reference_reconstruction"):
+                    parameters = _read_json(data.get_node(parameters_path))
+                    spectrum = _read_reference(data, metadata)
+                callbacks = {"workers": workers} if workers > 1 else {}
+                if _can_overlap_ncrystal_ace(sample_writer, count):
+                    from concurrent.futures import ThreadPoolExecutor
+
+                    executor = source_stack.enter_context(ThreadPoolExecutor(max_workers=1))
+                    early_ace = _EarlyAce(executor, sample_ids[0], base_endf, temperature, njoy_exec, work)
+                    callbacks["on_sample"] = early_ace.on_sample
+                with performance.measure("generation_and_validation"):
+                    files, reference, records, writer_info = ncrystal_mf7.export_samples(
+                        parameters, spectrum, _reconstruct(data, metadata, sample_ids, reference=spectrum),
+                        sample_ids, temperature, work, sample_writer, elastic_mode or "mixed", **callbacks,
+                    )
                 reference_path, ref_record = reference
                 files[0] = (reference_path, ref_record["encoded_temperature_k"])
         ace_id = sample_ids[0]
         ace_start = perf_counter()
-        if ace_results:
+        if early_ace is not None:
+            ace_receipt, ace_seconds = early_ace.finish()
+        elif ace_results:
             ace_receipt = ace_results[0]
+            ace_seconds = perf_counter() - ace_start
         else:
             with performance.measure("ace_conversion_and_hash"):
                 ace_receipt = _checked_ace(ace_id, files[ace_id][0], base_endf, temperature, njoy_exec, work)
-        ace_seconds = perf_counter() - ace_start
+            ace_seconds = perf_counter() - ace_start
         with performance.measure("dataset_checksum"):
             if _sha256(dataset) != dataset_sha256:
                 raise ValueError("The dataset changed during export.")

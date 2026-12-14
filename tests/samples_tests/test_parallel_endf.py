@@ -124,7 +124,7 @@ class ParallelExportTests(unittest.TestCase):
             "class EndfValidator:\n"
             "    def validate_sab_tape(self, path):\n"
             "        return Path(path).read_text(encoding='utf-8') != 'invalid'\n"
-            "    def validate_tsl_temperature(self, path, temperature, sample_id): pass\n",
+            "    def validate_tsl_temperature(self, path, temperature, sample_id): return (293.6,)\n",
             encoding="utf-8")
         (self.root / "processing/validators/tsl_temperature.py").write_text(
             "def read_tsl_temperatures(path): return (293.6,)\n", encoding="utf-8")
