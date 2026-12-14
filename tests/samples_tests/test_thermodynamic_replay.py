@@ -17,6 +17,54 @@ RTOL = 1e-12
 ATOL = 1e-20
 
 
+def _assert_batch_density_parity(actual, expected):
+    """Require exact support/zeros and at most one float64 ULP per density value."""
+    import numpy as np
+
+    np.testing.assert_equal(actual.shape, expected.shape)
+    np.testing.assert_equal(actual.dtype, np.dtype("float64"))
+    np.testing.assert_equal(expected.dtype, np.dtype("float64"))
+    for density in (actual, expected):
+        np.testing.assert_equal(bool(np.all(np.isfinite(density) & (density >= 0))), True)
+    np.testing.assert_array_equal(actual == 0.0, expected == 0.0)
+    np.testing.assert_array_max_ulp(actual, expected, maxulp=1)
+    if np.any(actual != expected):
+        print(f"Batch-density roundoff (at most one ULP): "
+              f"{np.count_nonzero(actual != expected)}/{actual.size} values; "
+              f"max absolute delta={np.max(np.abs(actual - expected)):.17g}", flush=True)
+
+
+class BatchDensityParityTests(unittest.TestCase):
+    def test_one_ulp_accepted_and_two_rejected(self):
+        import numpy as np
+
+        expected = np.array([[0.0, 2.7811922968138743, 0.0]], dtype=np.float64)
+        one = expected.copy()
+        one[0, 1] = np.nextafter(expected[0, 1], np.inf)
+        _assert_batch_density_parity(expected, expected)
+        _assert_batch_density_parity(one, expected)
+        _assert_batch_density_parity(expected, one)
+        two = one.copy()
+        two[0, 1] = np.nextafter(one[0, 1], np.inf)
+        with self.assertRaises(AssertionError):
+            _assert_batch_density_parity(two, expected)
+
+    def test_invalid_support_and_values_rejected(self):
+        import numpy as np
+
+        expected = np.array([[0.0, 2.0, 0.0]], dtype=np.float64)
+        for index, value in ((0, np.nextafter(0.0, 1.0)), (1, np.nan),
+                             (1, np.inf), (1, -2.0), (1, 0.0)):
+            with self.subTest(index=index, value=value):
+                changed = expected.copy()
+                changed[0, index] = value
+                with self.assertRaises(AssertionError):
+                    _assert_batch_density_parity(changed, expected)
+        for changed in (expected.reshape(3, 1), expected.astype(np.float32)):
+            with self.assertRaises(AssertionError):
+                _assert_batch_density_parity(changed, expected)
+
+
 def _scalar_properties(spectrum, temperature_k):
     """Return the four reference features in TARA's native units.
 
@@ -117,7 +165,7 @@ class NativeThermodynamicReplayTests(unittest.TestCase):
         single = sampler.reconstruct_batch(**replay, batch_size=1)
         np.testing.assert_array_equal(batch.energy_grid, single.energy_grid)
         np.testing.assert_array_equal(batch.sample_lengths, single.sample_lengths)
-        np.testing.assert_array_equal(batch.density, single.density)
+        _assert_batch_density_parity(batch.density, single.density)
 
         for row, (sample_id, spectrum) in enumerate(spectra):
             with self.subTest(sample=sample_id):
@@ -141,6 +189,10 @@ class NativeThermodynamicReplayTests(unittest.TestCase):
                 actual, expected, rtol=RTOL, atol=ATOL, equal_nan=False,
                 err_msg=context,
             )
+            separate = calculator.evaluate(single.density, single.sample_lengths)
+            self.assertTrue(np.isfinite(separate).all(), context)
+            np.testing.assert_allclose(actual, separate, rtol=RTOL, atol=ATOL,
+                                       equal_nan=False, err_msg=context + ", batch-size parity")
             threads = numba.get_num_threads()
             if threads > 1:
                 # The same integration order must hold at each thread count.

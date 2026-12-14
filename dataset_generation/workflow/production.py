@@ -272,7 +272,8 @@ def _generate_and_publish(performance: RunPerformance, output_root: Path,
                          report_dir=dataset.DATASET_ROOT / "validation_report",
                          validation_temperature_k=validation_temperature_k,
                          require_reference_thermodynamics=True,
-                         require_ensemble_thermodynamics=True)
+                         require_ensemble_thermodynamics=True,
+                         require_ensemble_vdos=True)
         for _, _, templates, _ in runs:
             if isinstance(templates, PreparedTemplates):
                 templates.verify()

@@ -150,6 +150,7 @@ _MATERIAL_STAGES = (
     "thermodynamics_with_preparation", "duplicate_index", "hdf5_multiplier_write",
     "ensemble_thermodynamics", "ensemble_property_store", "ensemble_statistics",
     "ensemble_histograms", "ensemble_characterization_write",
+    "ensemble_vdos_accumulator", "ensemble_vdos_statistics", "ensemble_vdos_write",
     "acceptance", "endf_generation_njoy", "endf_generation_ncrystal",
     "endf_check_njoy", "endf_check_ncrystal",
 )

@@ -10,6 +10,7 @@ import json
 import re
 
 from tara_samples._shared.relative_statistics import format_relative_statistics
+from tools import ensemble_vdos_documentation as vdos
 
 
 def applies(metadata):
@@ -147,7 +148,14 @@ def render_page(path, identifier, name, meta, count, energy, cases, configs, row
         ('Stochastic candidates','candidate_samples'),('Accepted stochastic spectra','accepted_samples'),('Rejected duplicates','rejected_duplicates'),
         ('Reference included','includes_reference'),('MSD descriptor mass [amu]','msd_mass_amu'),('Policy','policy'),('Descriptors','properties')]]) if validation else '<p>No stored thermodynamic duplicate-verification record is available.</p>'
     construction.append(details('Numerical uniqueness and stored verification', verification + '<p>Descriptor mass and tolerance are numerical conventions, not physical uncertainty bounds. Numerical uniqueness does not establish experimental agreement or validate all possible ENDF exports.</p>'))
-    construction.append(details('Energy-resolved VDOS characterization — pending', '<p>No verified ensemble VDOS envelope or energy-resolved variability is supplied. Intended characterization includes the reference, median and central 90% pointwise interval, low-energy detail and absolute or relative differences. These are not simultaneous confidence bands; the population, grid, interpolation and invalid-spectrum treatment must be specified. Ratios near zero reference density are unreliable.</p>'))
+    if vdos.FILENAME in figures:
+        content = (f'<p>{escape(vdos.description(count))}</p>' +
+                   figure(f'{name} ensemble VDOS variability',
+                          f'figures/{identifier}/{vdos.FILENAME}', vdos.CAPTION))
+        construction.append(details('Energy-resolved VDOS characterization', content))
+    else:
+        construction.append(details('Energy-resolved VDOS characterization — pending',
+                                    f'<p>{escape(vdos.PENDING)}</p>'))
     download = f'<a href="../../materials/{identifier}.h5">Download {identifier}.h5</a>'
     versions = table(['Software','Recorded version at generation'], [(label, meta.get(key) or 'Not reported') for label,key in [('Dataset generator','generator_version'),('TARA','tara_version')]])
     fragment = '\n\n'.join([

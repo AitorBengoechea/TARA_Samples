@@ -25,6 +25,8 @@ from dataset_generation.persistence.reconstruction import write_parameters
 from dataset_generation.sampling_engine.selection import acceptance_sample_id
 from dataset_generation.sampling_engine.duplicate_index import ThermodynamicDuplicateIndex
 from dataset_generation.persistence.ensemble_property_store import EnsemblePropertyStore
+from dataset_generation.analysis.ensemble_vdos import EnsembleVDOSAccumulator
+from dataset_generation.persistence.ensemble_vdos import write_ensemble_vdos
 from dataset_generation.analysis.ensemble_statistics import summarize_ensemble, histogram_ensemble
 from dataset_generation.analysis.ensemble_thermodynamics import EnsembleThermodynamicCalculator, PROPERTY_COLUMNS
 from dataset_generation.persistence.ensemble_thermodynamics import write_ensemble_thermodynamics
@@ -96,7 +98,7 @@ def _write_cases(
     cases: list[TaraConfig],
     selected_ids: set[int],
     *, duplicate_index=None, validation=None,
-    ensemble_calculator=None, property_store=None,
+    ensemble_calculator=None, property_store=None, vdos_accumulator=None,
 ) -> dict:
     """Stream candidates once, discarding duplicates before compressing multipliers.
 
@@ -108,6 +110,8 @@ def _write_cases(
     if ((ensemble_calculator is None) != (property_store is None)
             or (property_store is not None and duplicate_index is None)):
         raise ValueError("Ensemble characterization requires duplicate detection and temporary storage.")
+    if vdos_accumulator is not None and duplicate_index is None:
+        raise ValueError("VDOS characterization requires accepted stochastic rows.")
     groups = dataset.create_group("/", "samples")
     expected_spectra = {}
     pending = deque(sorted(selected_ids))
@@ -147,8 +151,9 @@ def _write_cases(
             elif (block.start_index, block.end_index) != (block_start, block_stop):
                 raise ValueError("Streamed topology changed within a block.")
             # Keep the actual normalized arrays used for the descriptors,
-            # only for this batch and only when zero-origin reuse is possible.
-            prepared = ([] if property_store is not None and spectra.energy_grid[0] == 0.0
+            # only for this batch. VDOS also uses the native noncanonical preparation.
+            prepared = ([] if vdos_accumulator is not None or
+                        (property_store is not None and spectra.energy_grid[0] == 0.0)
                         else None)
             if duplicate_index is not None:
                 properties = np.empty((count, len(PROPERTY_NAMES)), dtype=np.float64)
@@ -172,6 +177,9 @@ def _write_cases(
                         raise ValueError("Ensemble thermodynamic rows do not match accepted samples.")
                 with measure("ensemble_property_store"):
                     property_store.append(values)
+            if vdos_accumulator is not None and len(accepted_rows):
+                with measure("ensemble_vdos_accumulator"):
+                    vdos_accumulator.append(prepared[row] for row in accepted_rows)
             for row in accepted_rows:
                 candidate_id = candidate_first + start_index + int(row)
                 accepted_mask[start_index + row - block_start] = True
@@ -286,7 +294,7 @@ def write_dataset(
             _write_json(dataset, dataset.root, "tara_source_manifest_json", manifest)
         write_parameters(dataset, reconstruction)
         _write_reference(dataset, reference)
-        ensemble_calculator = property_store = None
+        ensemble_calculator = property_store = vdos_accumulator = None
         if reference_characterization is not None:
             from dataset_generation.persistence.reference_thermodynamics import write_reference_thermodynamics
             with measure("reference_characterization_write"):
@@ -298,6 +306,9 @@ def write_dataset(
                 property_store = stack.enter_context(EnsemblePropertyStore(
                     max_samples=settings.n_samples, n_properties=len(PROPERTY_COLUMNS),
                     directory=destination.parent))
+            with measure("ensemble_vdos_accumulator"):
+                vdos_accumulator = EnsembleVDOSAccumulator(
+                    settings.n_samples, reference.energy_grid)
         index = ThermodynamicDuplicateIndex()
         with measure("reference_thermodynamic_index"):
             index.add_if_unique(thermodynamic_properties(reference.energy_grid, reference.density_values))
@@ -307,7 +318,8 @@ def write_dataset(
                           includes_reference=True)
         expected = _write_cases(settings, dataset, reference, cases, selected_ids,
                                 duplicate_index=index, validation=validation,
-                                ensemble_calculator=ensemble_calculator, property_store=property_store)
+                                ensemble_calculator=ensemble_calculator, property_store=property_store,
+                                vdos_accumulator=vdos_accumulator)
         if property_store is not None:
             count = validation["accepted_samples"]
             if property_store.count != count:
@@ -322,6 +334,15 @@ def write_dataset(
             with measure("ensemble_characterization_write"):
                 write_ensemble_thermodynamics(dataset, statistics, histograms, accepted_samples=count)
             metadata["has_ensemble_thermodynamics"] = True
+        if vdos_accumulator is not None:
+            count = validation["accepted_samples"]
+            if vdos_accumulator.count != count:
+                raise ValueError("Ensemble VDOS population does not match stored samples.")
+            with measure("ensemble_vdos_statistics"):
+                arrays = vdos_accumulator.summarize()
+            with measure("ensemble_vdos_write"):
+                write_ensemble_vdos(dataset, arrays, accepted_samples=count)
+            metadata["has_ensemble_vdos"] = True
         selection = validation.pop("acceptance_selection")
         candidate_cases = validation.pop("candidate_cases")
         record_dataset(stored_cases=sum(case["stored_case_id"] is not None for case in candidate_cases))

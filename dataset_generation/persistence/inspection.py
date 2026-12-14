@@ -109,6 +109,8 @@ def inspect_dataset(path: Path, material: str, *, for_publication: bool = False)
                 or len(info.root.samples._v_groups) != expected_case - 1):
             raise ValueError("Stored sample or case counts do not match.")
 
+        from tara_samples._shared.ensemble_vdos import read_optional_ensemble_vdos
+        read_optional_ensemble_vdos(info, meta, accepted_samples=n_samples)
         parameters = read_parameters(info)
         reference_format = meta["reference_format"]
         sources = meta["sources"]

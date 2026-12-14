@@ -40,7 +40,7 @@ def _manifest(plan, files, version):
 
 @unittest.skipUnless(find_spec('numpy') and find_spec('scipy'), 'Scientific summary tests require NumPy/SciPy')
 class CharacterizationTests(unittest.TestCase):
-    def test_exact_support_quantiles_and_disk_spill(self):
+    def test_population_moments_and_variable_support(self):
         import numpy as np
         from tara_samples.selection import characterization as science
 
@@ -48,22 +48,26 @@ class CharacterizationTests(unittest.TestCase):
         ids = [3, 8, 19]
         spectra = [(3, reference), (8, _spectrum([0., .1, .2, .3], [0., 5., 4., 1.])),
                    (19, _spectrum([0., .1], [0., 20.]))]
-        expected = np.percentile([[0, 10, 0, 0], [0, 5, 4, 1], [0, 20, 0, 0]], [5, 50, 95], axis=0)
+        matrix = np.array([[0, 10, 0, 0], [0, 5, 4, 1], [0, 20, 0, 0]], dtype=float)
+        expected = [matrix.mean(axis=0), matrix.std(axis=0), matrix.min(axis=0), matrix.max(axis=0)]
         normal = science.summarize_spectra(reference, iter(spectra), ids)
-        with patch.object(science, '_MEMORY_BYTES', 8), patch.object(science, '_PERCENTILE_BYTES', 24):
-            spilled = science.summarize_spectra(reference, iter(spectra), ids)
-        self.assertEqual(normal, spilled)
-        np.testing.assert_array_equal([normal[k] for k in ('p5_per_ev', 'median_per_ev', 'p95_per_ev')], expected)
+        from tara_samples.selection import spectral_summary
+        with patch.object(spectral_summary, '_BATCH_SIZE', 1):
+            incremental = science.summarize_spectra(reference, iter(spectra), ids)
+        keys = ('mean_per_ev', 'std_per_ev', 'min_per_ev', 'max_per_ev')
+        np.testing.assert_allclose([normal[k] for k in keys], expected, rtol=1e-14, atol=1e-14)
+        np.testing.assert_allclose([incremental[k] for k in keys], expected, rtol=1e-14, atol=1e-14)
+        self.assertEqual(normal['source_sample_ids'], ids)
         self.assertEqual(normal['previews'][-1]['density_per_ev'], [0., 20.])
         self.assertEqual(normal['reference_per_ev'], [0., 10., 0.])
-        with self.assertRaisesRegex(ValueError, 'share the TARA reference grid'):
+        with self.assertRaisesRegex(ValueError, 'share the reference energy grid'):
             science.summarize_spectra(reference, iter([(3, _spectrum([0., .12], [0., 1.]))]), [3])
         with self.assertRaisesRegex(ValueError, 'ID differs'):
             science.summarize_spectra(reference, iter([(4, reference)]), [3])
         with self.assertRaises(ValueError):
             science.summarize_spectra(reference, iter(spectra[:1]), ids)
 
-    def test_preview_budget_preserves_all_selected_quantiles(self):
+    def test_preview_budget_preserves_all_selected_moments(self):
         import numpy as np
         from tara_samples.selection import characterization as science
 
@@ -73,8 +77,8 @@ class CharacterizationTests(unittest.TestCase):
         self.assertEqual(len(summary['previews']), 12)
         self.assertEqual(summary['previews'][0]['sample_id'], 1)
         self.assertEqual(summary['previews'][-1]['sample_id'], 1000)
-        np.testing.assert_array_equal([summary[k][1] for k in ('p5_per_ev', 'median_per_ev', 'p95_per_ev')],
-                                      np.percentile(ids, [5, 50, 95]))
+        np.testing.assert_allclose([summary[k][1] for k in ('mean_per_ev', 'std_per_ev', 'min_per_ev', 'max_per_ev')],
+                                   [np.mean(ids), np.std(ids), min(ids), max(ids)], rtol=1e-14)
 
     def test_thermodynamic_population_statistics_and_units(self):
         import numpy as np
@@ -184,6 +188,10 @@ class CharacterizationTests(unittest.TestCase):
                                 '<h2 id="provenance">Scientific and software provenance</h2>'):
                     self.assertIn(heading, html)
                 self.assertIn('sample_2 (dataset ID 5)', html)
+                self.assertIn('mean ± population SD', html)
+                self.assertIn('min–max of all 2 selected spectra', html)
+                self.assertIn('id="vdos-range-band"', html)
+                self.assertNotIn('median and pointwise P5–P95', html)
                 self.assertIn('id="report-disclosures"', html)
                 self.assertNotIn('data-mode="single"', html)
                 self.assertNotIn('sample-picker', html)

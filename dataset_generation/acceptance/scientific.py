@@ -56,7 +56,8 @@ def check_endf(path: Path) -> None:
 def validate_all(root, materials, seed, expected, *, report_dir: Path | None = None,
                  validation_temperature_k: float = 293.6,
                  require_reference_thermodynamics: bool = False,
-                 require_ensemble_thermodynamics: bool = False):
+                 require_ensemble_thermodynamics: bool = False,
+                 require_ensemble_vdos: bool = False):
     """Run reference and sample integrity checks, case replay and ENDF acceptance.
 
     Parameters
@@ -84,6 +85,8 @@ def validate_all(root, materials, seed, expected, *, report_dir: Path | None = N
     require_ensemble_thermodynamics : bool
         Require the new ensemble characterization for solid production.
         Default False allows explicit validation of legacy schema-6 files.
+    require_ensemble_vdos : bool
+        Require the accepted-population VDOS summary for new production files.
 
     Raises
     ------
@@ -124,7 +127,8 @@ def validate_all(root, materials, seed, expected, *, report_dir: Path | None = N
                     root, material, material_seed, expected, backend, emit, validation_temperature_k,
                     require_recorded_seed=isinstance(seed, Mapping),
                     require_reference_thermodynamics=require_reference_thermodynamics,
-                    require_ensemble_thermodynamics=require_ensemble_thermodynamics)
+                    require_ensemble_thermodynamics=require_ensemble_thermodynamics,
+                    require_ensemble_vdos=require_ensemble_vdos)
                 if performance is not None:
                     performance.acceptance_checks_passed = material_passed
                     performance.acceptance_checks_attempted = material_attempted
@@ -144,7 +148,7 @@ def validate_all(root, materials, seed, expected, *, report_dir: Path | None = N
 
 def _validate_material(root, material, seed, expected, backend, emit, validation_temperature_k,
                        *, require_recorded_seed=False, require_reference_thermodynamics=False,
-                       require_ensemble_thermodynamics=False):
+                       require_ensemble_thermodynamics=False, require_ensemble_vdos=False):
     """Run the existing scientific checks for one material and return its results."""
     failures = []
     passed = attempted = 0
@@ -174,6 +178,9 @@ def _validate_material(root, material, seed, expected, backend, emit, validation
             from dataset_generation.persistence.ensemble_thermodynamics import validate_stored_ensemble
             validate_stored_ensemble(info, metadata, emit, accepted_samples=summary["n_samples"],
                                      required=require_ensemble_thermodynamics)
+            from dataset_generation.persistence.ensemble_vdos import validate_stored_vdos
+            validate_stored_vdos(info, metadata, emit, accepted_samples=summary["n_samples"],
+                                 required=require_ensemble_vdos)
             _check_sample_ids(info)
             emit(f"{material} | sample identifier integrity PASSED | {summary['n_samples']} IDs checked")
             multiplier_count = _check_multipliers(info)

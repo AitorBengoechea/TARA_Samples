@@ -20,22 +20,24 @@ def worker_count(n_jobs, count):
     return min(count, resolve_n_jobs(n_jobs))
 
 
-def configure_sample_worker_threads():
-    """Only in dedicated sample workers: override inherited numerical thread limits."""
+def configure_sample_worker_threads(numba_threads=1):
+    """Set dedicated worker limits; only Numba may use more than one thread."""
     for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                  "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS"):
         os.environ[name] = "1"
     # Numba cannot change its initialized maximum; its active limit is set below.
     if "numba" not in sys.modules:
-        os.environ["NUMBA_NUM_THREADS"] = "1"
+        os.environ["NUMBA_NUM_THREADS"] = str(numba_threads)
 
 
-def limit_loaded_python_pools():
+def limit_loaded_python_pools(numba_threads=1):
     """Limit numerical runtimes not covered by threadpoolctl, if initialized."""
     for name in ("numba", "numexpr"):
         module = sys.modules.get(name)
         if module is not None:
-            module.set_num_threads(1)
+            limit = (min(numba_threads, module.config.NUMBA_NUM_THREADS)
+                     if name == "numba" and numba_threads > 1 else 1)
+            module.set_num_threads(limit)
 
 
 def completed_calls(worker, calls, workers, *, stage="tasks"):
