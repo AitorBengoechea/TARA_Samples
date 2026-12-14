@@ -14,6 +14,7 @@ NATIVE_TESTS = (
     'tests.samples_tests.test_ensemble_export.NativeEnsembleExportTests',
     'tests.samples_tests.test_selected_vdos.NativeSelectedVDOSTests',
     'tests.samples_tests.test_generated_graphite_fixture.NativeGeneratedGraphiteTests',
+    'tests.samples_tests.test_cross_sections.NativeCrossSectionTests',
 )
 
 
