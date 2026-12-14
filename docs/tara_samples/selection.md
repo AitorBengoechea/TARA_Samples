@@ -56,7 +56,22 @@ mkdir -p output
 
 Create the profile's parent directory before the run and use a new filename.
 Omit `--profile` for unprofiled wall time. Use `--n-jobs 1` for the one-worker
-reference. `--first-id` changes the first candidate; the positional count
+reference. Explicit positive worker requests retain one Numba thread per process.
+Automatic scanning (`--n-jobs -1`) uses TARA's reserved CPU allocation: up to
+20 actual topology-aware batches use one process with at most five active
+Numba threads; larger scans use up to four processes and two Numba threads
+per process. With fewer allocated CPUs, the process count and thread limit
+are reduced so their product does not exceed TARA's automatic CPU budget.
+The planned Numba limit is reported by the scan diagnostic; an already
+initialized Numba runtime with a smaller maximum can further reduce it.
+BLAS remains limited to one thread during the scan, and the in-process Numba
+limit is restored after each batch. This bounded policy is a portable starting
+point, not a guarantee of optimal performance. It does not change the separate
+ENDF export worker allocation.
+See the [INT-11d worker-resource benchmark](worker_resources.md) for the
+measurements, scientific equivalence evidence, and limitations.
+
+`--first-id` changes the first candidate; the positional count
 specifies the number of consecutive candidates to evaluate. The default
 qualification features are `cv`, `teff`, `entropy`, and `zero_point_energy`.
 Native `cv` is a dimensionless VDOS-weighted integral. For unit-normalized

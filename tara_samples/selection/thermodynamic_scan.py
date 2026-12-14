@@ -20,6 +20,26 @@ from .._shared.thermodynamics import checked_native_values
 
 QUALIFICATION_PROPERTIES = ("cv", "teff", "entropy", "zero_point_energy")
 _BATCH_STAGES = ("hdf5_read", "reconstruction", "thermodynamics")
+# INT-11d: 20 batches were the measured small workload; 196 and 1,957
+# favored moderate concurrent pools. This is a conservative transition,
+# not a fitted crossover or a machine-specific optimum.
+_SMALL_SCAN_BATCHES = 20
+
+
+def _scan_layout(n_jobs, batch_count):
+    """Return the process count and planned Numba threads per scan process."""
+    if type(n_jobs) is not int or n_jobs != -1:
+        return parallel_tasks.worker_count(n_jobs, batch_count), 1
+    if batch_count < 1:
+        raise ValueError("At least one task is required.")
+    from parallel_execution import resolve_n_jobs
+
+    # Retain TARA's automatic CPU reservation, affinity and scheduler policy.
+    budget = resolve_n_jobs(-1)
+    if batch_count <= _SMALL_SCAN_BATCHES:
+        return 1, min(5, budget)
+    workers = min(4, budget, batch_count)
+    return workers, min(2, budget // workers)
 
 
 @dataclass(frozen=True)
@@ -186,7 +206,7 @@ def _validate_batch(ids, values, start, stop, columns):
     return ids, values
 
 
-def _evaluate(calculation, block_range, start, stop, parallel, profile):
+def _evaluate(calculation, block_range, start, stop, parallel, numba_threads, profile):
     """Evaluate one batch and return only IDs, features and optional timings.
 
     Parameters
@@ -199,6 +219,8 @@ def _evaluate(calculation, block_range, start, stop, parallel, profile):
         Half-open candidate ID range.
     parallel : bool
         True in a dedicated worker process.
+    numba_threads : int
+        Planned active Numba thread limit, subject to the initialized maximum.
     profile : bool
         Collect diagnostics by stage.
 
@@ -208,7 +230,7 @@ def _evaluate(calculation, block_range, start, stop, parallel, profile):
         Sample IDs, float64 property rows and optional stage wall times.
     """
     if parallel:
-        parallel_tasks.configure_sample_worker_threads()
+        parallel_tasks.configure_sample_worker_threads(numba_threads)
 
     import numba
     from core.config import TaraConfig
@@ -221,9 +243,9 @@ def _evaluate(calculation, block_range, start, stop, parallel, profile):
     with threadpool_limits(limits=1):
         try:
             if parallel:
-                parallel_tasks.limit_loaded_python_pools()
+                parallel_tasks.limit_loaded_python_pools(numba_threads)
             else:
-                numba.set_num_threads(1)
+                numba.set_num_threads(min(numba_threads, numba.config.NUMBA_NUM_THREADS))
             ids, reference, cfg, generation, replay = _read_replay(calculation, block_range, start, stop)
             if profile:
                 stamps.append(clock())
@@ -320,7 +342,8 @@ class ThermodynamicScan:
     batch_size : int, optional
         Maximum spectra in a single topology-aware batch.
     n_jobs : int, optional
-        TARA worker request. Use -1 for automatic or 1 for the serial reference.
+        Use -1 for bounded automatic scan allocation, or a positive worker
+        count with one numerical thread per process (1 is the serial reference).
     mass_amu : float or None, optional
         Explicit physical atomic mass for the mass-dependent MSD feature.
     """
@@ -361,7 +384,8 @@ class ThermodynamicScan:
         self.batch_size = batch_size
         self.n_jobs = n_jobs
         batch_count = sum(math.ceil((block.stop - block.start) / batch_size) for block in self._ranges)
-        self.workers = parallel_tasks.worker_count(n_jobs, batch_count)
+        self.batch_count = batch_count
+        self.workers, self.numba_threads = _scan_layout(n_jobs, batch_count)
 
     def batches(self):
         """Yield one ID array and float64 feature matrix per ordered batch.
@@ -379,14 +403,14 @@ class ThermodynamicScan:
         report = performance.current()
         calls = (
             (self.calculation, block, start, min(block.stop, start + self.batch_size),
-             self.workers > 1, report is not None)
+             self.workers > 1, self.numba_threads, report is not None)
             for block in self._ranges
             for start in range(block.start, block.stop, self.batch_size)
         )
         # The lead iterator is bounded by the submitted worker slots.
         calls, expected = tee(calls)
         with closing(_ordered_calls(calls, self.workers)) as batches:
-            for (_, _, start, stop, _, _), ((ids, values, timings), process) in zip(
+            for (_, _, start, stop, _, _, _), ((ids, values, timings), process) in zip(
                     expected, batches, strict=True):
                 ids, values = _validate_batch(ids, values, start, stop, len(self.calculation.properties))
                 if report is not None:
@@ -422,6 +446,7 @@ def main():
             "mass_amu": args.mass_amu, "first_sample_id": scan.first_id, "candidates": scan.count,
             "batch_size": scan.batch_size, "requested_workers": scan.n_jobs,
             "max_outstanding_batches": scan.workers, "tara_version": version("tara"),
+            "planned_numba_threads_per_worker": scan.numba_threads,
         }
         report = performance.Report(workers=scan.workers, request=request) if args.profile else None
         start = perf_counter()
