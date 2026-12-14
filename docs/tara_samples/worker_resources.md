@@ -184,3 +184,87 @@ The following diagnostic archives were used to derive this report. Full data and
 | Laptop full-precision feature archive | `56d50a49c3eb07e5b8b47e8bd184c36ddff3492fe037dea8a8af7babeabd74ae` |
 
 Primary source files: `micro.csv`, `micro_sessions.csv`, `summary.csv`, `stages.csv`, `ranking.json`, `shortlist.json`, `plan.json`, metadata and execution log. Laptop source files: `compact/summary.csv`, `alternatives/summary.csv`, `comparison.csv`, trial receipts, original and qualified references/plans, qualification JSON, metadata and execution log. Diagnostic driver SHA-256: `3d1fac7a29d15d168ef1f5068c718a84623f62a542283d4ced51528d00274f43`.
+
+## Optional local calibration (INT-11e)
+
+The INT-11d defaults remain the portable fallback. Installation, setup, the
+first scientific request, and explicit positive `n_jobs` never run a tuning
+benchmark. To measure a short representative request explicitly, use the
+existing scientific environment from the repository root:
+
+```bash
+python -m tara_samples.selection.optimize_workers graphite 293.6 \
+  --candidates 5000 --batch-size 512
+```
+
+For the managed runtime use `.tara-local/venv/bin/python` instead of `python`.
+The command is local, needs the accepted material dataset, and does not need
+NJOY, a GUI, Slurm, network access, or a separate installation. Run it on an
+idle computer or inside the compute allocation actually intended for production.
+`--no-save` reports measurements without replacing a local receipt.
+
+Calibration classifies the request using the actual number of topology-aware
+batches, with the same 20-batch boundary as the default policy. For the small
+class the shortlist contains single-process limits of 1, 3, 5 and 7 threads;
+for the larger class it includes 1 × 1, 1 × 5, 2 × 2, 4 × 2, 5 × 2, 6 × 1,
+6 × 2, 8 × 1, 4 × 3 and 8 × 2. The portable layout (bounded by the current
+Numba ceiling for calibration) and serial reference are included, duplicates
+removed, and infeasible pairs excluded using TARA's CPU budget, the Numba
+ceiling and the actual batch count. These are nominal limits, not dedicated
+physical-core reservations. Calibration is unnecessary if only one pair fits.
+
+The command warms the serial reference, screens each eligible layout once,
+then measures the two fastest and the portable comparator twice more. It
+ranks the finalists by median total scan-and-selection wall time, including
+fresh parallel-pool startup and teardown but excluding initial scan planning.
+It chooses the smallest nominal CPU budget within 5% of the fastest median,
+then fewer worker processes, then elapsed time. The serial process and disk
+cache can be warm; parallel workers can still incur first-use compilation.
+This is a short pragmatic measurement, not a fully controlled performance
+experiment or a guaranteed global optimum. Its cost depends on the dataset,
+CPU allocation, storage, cache state and runtime. It is not a fixed-time job.
+The shortlist is CPU-bounded, not a memory-aware allocation rule; a failed
+calibration (including insufficient memory) does not publish a new receipt.
+
+All timed trials must agree exactly with the warmed serial reference in
+ordered sample-ID and feature hashes, inlier-mask hash, selected IDs and
+selection policy. The diagnostic uses the existing four qualification
+properties, 11 representatives, seed 42 and up to 1,024 statistical calibration
+rows; no production statistical policy is changed. The chosen pair and all
+trial times, scientific reference and measurement context are printed as JSON.
+A mismatch or failed run does not replace an existing receipt.
+
+Receipts are stored atomically under
+`$XDG_CACHE_HOME/tara_samples/worker-calibration/` (or
+`~/.cache/tara_samples/worker-calibration/` by default), outside the repository
+in the default configuration. Each is scoped to the current machine, Python
+interpreter, numerical package versions, relevant source-file hashes (including
+editable TARA sources), CPU allocation and affinity, Numba ceiling, relevant
+thread environment and multiprocessing context. A different Slurm node or
+allocation does not silently reuse the login-node receipt. Receipts are local
+performance metadata and should not be committed or shared as scientific
+results. Removing the applicable receipt returns to the portable default.
+
+Only automatic (`n_jobs=-1`) requests for the standard four qualification
+properties may use a valid receipt for the same maximum batch size and the same
+small/large class. The existing headless scan diagnostic reports
+`worker_layout_source` (`explicit`, `portable` or `calibrated`) and planned
+workers/threads. Missing, invalid, stale or ineligible receipts fall back to the
+portable defaults without running a benchmark. ENDF worker allocation remains
+unchanged. The choice is a machine-local performance heuristic, not a new
+scientific policy or a guarantee of acceleration for every material.
+
+The public 5,000-candidate graphite fixture may not represent a larger scan
+at batch size 512. A larger-class smoke calibration can be performed at batch
+size 128 (at least 40 batches for 5,000 samples):
+
+```bash
+python -m tara_samples.selection.optimize_workers graphite 293.6 \
+  --candidates 5000 --batch-size 128
+```
+
+That receipt applies only to batch size 128; it is not evidence for the
+million-candidate workload at 512. For an accepted larger dataset, calibrate
+with the desired production batch size and enough representative candidates.
+Recalibrate after significant code, runtime or hardware changes. No automatic
+recalibration is required or triggered by installation or a cache miss.

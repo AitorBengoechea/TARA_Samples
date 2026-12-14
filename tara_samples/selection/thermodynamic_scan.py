@@ -386,6 +386,14 @@ class ThermodynamicScan:
         batch_count = sum(math.ceil((block.stop - block.start) / batch_size) for block in self._ranges)
         self.batch_count = batch_count
         self.workers, self.numba_threads = _scan_layout(n_jobs, batch_count)
+        self.layout_source = "portable" if n_jobs == -1 else "explicit"
+        if n_jobs == -1 and properties == QUALIFICATION_PROPERTIES:
+            from ..execution.worker_calibration import load_layout
+
+            calibrated = load_layout(batch_count, batch_size, batch_count <= _SMALL_SCAN_BATCHES)
+            if calibrated is not None:
+                self.workers, self.numba_threads = calibrated
+                self.layout_source = "calibrated"
 
     def batches(self):
         """Yield one ID array and float64 feature matrix per ordered batch.
@@ -447,6 +455,7 @@ def main():
             "batch_size": scan.batch_size, "requested_workers": scan.n_jobs,
             "max_outstanding_batches": scan.workers, "tara_version": version("tara"),
             "planned_numba_threads_per_worker": scan.numba_threads,
+            "worker_layout_source": scan.layout_source,
         }
         report = performance.Report(workers=scan.workers, request=request) if args.profile else None
         start = perf_counter()
