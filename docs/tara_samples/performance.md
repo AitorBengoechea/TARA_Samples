@@ -94,7 +94,7 @@ first validated stochastic tape starts one auxiliary ACE check while the serial
 writer continues. `ace_conversion_and_hash` records the full ACE duration,
 including its overlap with `generation_and_validation`; `ncrystal_ace_wait`
 records only the remaining blocking wait after generation. These inclusive
-stages must not be summed. The NCrystal writer itself remains serial.
+stages must not be summed. The default NCrystal writer remains serial. For an explicit one-pass `--n-jobs N` request, `ncrystal_parallel_sample_pipeline` measures the wall interval after the first native control, including additional worker startup/shutdown, preparation and validation. Individual request, conversion and child stage timings can overlap and must not be summed as wall time. Per-sample elapsed times include the interval from prepared request to parent acceptance, and are not an aggregate throughput metric.
 Child process CPU and wall durations are collected under
 `worker_tasks_by_pid.ncrystal_writer_child`. The parent samples the process tree;
 child stages and parent subprocess timings overlap and must not be added.

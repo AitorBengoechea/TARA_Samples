@@ -71,6 +71,8 @@ With TARA 1.1.17 or later exposing `make_endf_parser`, every staged NCrystal tap
 
 For one-pass exports with at least two stochastic samples and two allocated CPUs, the mandatory ACE check starts as soon as the first stochastic tape has passed the native same-input comparison and full validation. The serial writer continues with the remaining samples while the auxiliary native NJOY operation runs. A single CPU, singleton request or native writer retains the sequential check. The first sample and input digests are verified again before publication; a failed conversion or later sample failure prevents publication, and the workspace remains available until the auxiliary task finishes.
 
+The default NCrystal writer allocation remains one. With `--sample-writer one_pass`, a positive explicit `--n-jobs N` requests up to N persistent writer processes after the first native control passes. Allocation is bounded by the remaining sample count and available CPU capacity, reserving one logical CPU for the auxiliary ACE check where available. The native writer remains serial; automatic `-1` is not supported for NCrystal. The parent prepares, validates and stages each sample, retaining deterministic archive order; only one conversion per writer is outstanding. NCrystal statistical selection remains serial.
+
 Use `--profile PATH` to record opt-in stage timings for either NCrystal writer without changing the scientific archive. See [performance profiling](performance.md).
 
 See [native qualification](validation.md#ncrystal-writer-comparison).

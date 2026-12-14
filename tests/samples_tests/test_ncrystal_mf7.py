@@ -61,12 +61,13 @@ class NCrystalWriterTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "failed control"):
                     mf7.export_samples(
                         PARAMETERS, object(), [(9, object()), (12, object())],
-                        [9, 12], 293.6, root, "one_pass", "mixed", on_sample=callback,
+                        [9, 12], 293.6, root, "one_pass", "mixed", on_sample=callback, workers=2,
                     )
             self.assertEqual(calls, [(0, "native", False, None),
                                      (9, "one_pass", True, {"fixture": True})])
             template.assert_called_once()
             session.return_value.__exit__.assert_called_once()
+            session.assert_called_once()
             callback.assert_not_called()
 
     def test_complete_comparison_rejects_one_changed_byte(self):
@@ -133,6 +134,92 @@ class NCrystalWriterTests(unittest.TestCase):
         self.assertIsNotNone(session.process.poll())
         self.assertTrue(session.process.stdin.closed)
         self.assertTrue(session.process.stdout.closed)
+
+    def test_explicit_worker_allocation_reserves_ace_slot(self):
+        """Keep the default serial and clamp explicit counts to the CPU allocation."""
+        for cpus, expected in ((1, 1), (2, 1), (3, 2), (8, 4)):
+            with self.subTest(cpus=cpus), patch.dict(sys.modules, {
+                "parallel_execution": SimpleNamespace(get_n_cores=lambda reserve_cores: cpus)
+            }):
+                self.assertEqual(mf7.resolve_workers("one_pass", 4, 100), expected)
+                self.assertEqual(mf7.resolve_workers("one_pass", 1, 100), 1)
+                self.assertEqual(mf7.resolve_workers("one_pass", 4, 2), 1)
+        with self.assertRaisesRegex(ValueError, "positive"):
+            mf7.resolve_workers("one_pass", -1, 10)
+        with self.assertRaisesRegex(ValueError, "one_pass"):
+            mf7.resolve_workers("native", 2, 10)
+
+    def test_dispatch_bounded_and_parent_owned(self):
+        """Verify a single in-flight job per writer and parent-only acceptance."""
+        from threading import Barrier, get_ident
+        from time import sleep
+
+        parent = get_ident()
+        barrier = Barrier(2)
+        class Writer:
+            """Track exclusive requests without performing native conversion."""
+            def __init__(self):
+                self.active = False
+                self.calls = 0
+                self.interrupted = False
+            def request(self, options):
+                self_outer.assertFalse(self.active)
+                self.active = True
+                self.calls += 1
+                try:
+                    if self.calls == 1:
+                        barrier.wait(timeout=5)
+                    sleep(0.003)
+                    return options["id"]
+                finally:
+                    self.active = False
+            def interrupt(self):
+                self.interrupted = True
+
+        self_outer = self
+        writers = [Writer(), Writer()]
+        accepted = []
+        def accept(writer, job, result):
+            """Check each result in the same thread that prepared its request."""
+            self.assertEqual(get_ident(), parent)
+            self.assertEqual(job["options"]["id"], result)
+            accepted.append(result)
+        jobs = ({"options": {"id": n}} for n in range(7))
+        mf7._dispatch_writer_requests(writers, jobs, accept)
+        self.assertEqual(sorted(accepted), list(range(7)))
+        self.assertTrue(all(w.calls > 0 and not w.interrupted for w in writers))
+
+    def test_parallel_failure_interrupts_writers_without_more_submissions(self):
+        """Stop both writer sessions if a conversion or parent acceptance fails."""
+        from threading import Barrier
+        from time import sleep
+        from unittest.mock import Mock
+        for failure in ("conversion", "acceptance"):
+            with self.subTest(failure=failure):
+                writers = [Mock(), Mock()]
+                first = Barrier(2)
+                submitted = []
+                def request(options):
+                    first.wait(timeout=5)
+                    if failure == "conversion":
+                        if options["id"] == 0:
+                            raise RuntimeError("conversion failure")
+                        sleep(0.05)  # Give the failed request the first completion.
+                    return options["id"]
+                for writer in writers:
+                    writer.request.side_effect = request
+                def jobs():
+                    for i in range(6):
+                        submitted.append(i)
+                        yield {"options": {"id": i}}
+                def accept(*args):
+                    if failure == "acceptance":
+                        raise ValueError("acceptance failure")
+                with self.assertRaises((RuntimeError, ValueError)):
+                    mf7._dispatch_writer_requests(writers, jobs(), accept)
+                self.assertEqual(submitted, [0, 1])
+                for writer in writers:
+                    writer.interrupt.assert_called_once()
 
     def test_wrong_encoded_temperature_is_rejected(self):
         parser = SimpleNamespace(parsefile=lambda path: {7: {4: {"T0": 600.0}}})
@@ -210,6 +297,44 @@ class NativeNCrystalWriterTests(unittest.TestCase):
                 with patch.object(mf7, "_make_tape_parser", side_effect=EndfParserPy):
                     with self.assertRaises(Exception):
                         mf7._validate_tape(corrupt, temperature)
+
+    def test_parallel_exports_match_individual_native_controls(self):
+        """Check concurrent writers at both temperatures and all qualified elastic modes."""
+        import tables
+        from NCrystal._ncmat2endf_impl import EndfFile
+
+        native_writer = EndfFile.write
+        with tables.open_file(pipeline._dataset_path("graphite"), "r") as data:
+            metadata = json.loads(data.root._v_attrs.metadata_json)
+            parameters = pipeline._read_json(data.root.reconstruction.ncrystal.parameters_json)
+            ids = [metadata["n_samples"] // 4, metadata["n_samples"] // 2, metadata["n_samples"] * 3 // 4]
+            spectra = list(pipeline._reconstruct(data, metadata, ids))
+            reference = pipeline._read_reference(data, metadata)
+        for temperature, mode in ((293.6, "mixed"), (600.0, "scaled"), (600.0, "greater")):
+            with self.subTest(temperature=temperature, mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                diagnostic = performance.Report(workers=2, request={"temperature": temperature})
+                accepted = []
+                with diagnostic.capture():
+                    files, _, records, provenance = mf7.export_samples(
+                        parameters, reference, iter(spectra), ids, temperature, root, "one_pass", mode,
+                        workers=2, on_sample=lambda sample_id, path: accepted.append(sample_id),
+                    )
+                self.assertEqual(list(files), ids)
+                self.assertEqual(list(records), ids)
+                self.assertEqual(accepted[0], ids[0])
+                self.assertEqual(sorted(accepted), ids)
+                self.assertTrue(provenance["same_sample_control"]["byte_identical"])
+                self.assertEqual(len(diagnostic.tasks["ncrystal_writer_child"]), 2)
+                self.assertEqual(sum(x["tasks"] for x in diagnostic.tasks["ncrystal_writer_child"].values()), 3)
+                self.assertEqual(diagnostic.stages["ncrystal_full_tape_validation"]["calls"], 4)
+                self.assertEqual(diagnostic.stages["ncrystal_persistent_shutdown"]["calls"], 2)
+                for sample_id in ids:
+                    source = root / f"ncrystal-{sample_id}" / f"sample_{sample_id:06d}.ncmat"
+                    native, _, _ = mf7._export_sample(sample_id, temperature, mode, source,
+                                                        root / f"native-{sample_id}", "native")
+                    self.assertEqual(files[sample_id][0].read_bytes(), native.read_bytes())
+        self.assertIs(EndfFile.write, native_writer)
 
     def test_same_input_pairs_at_two_temperatures(self):
         """Verify stock NCrystal and one_pass on held-out published spectra."""

@@ -518,13 +518,16 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
     _check_writer(backend, sample_writer, elastic_mode)
     if n_jobs is None:
         n_jobs = -1 if backend == "njoy" else 1
-    if backend != "njoy" and n_jobs != 1:
-        raise ValueError("Parallel execution is currently supported only for NJOY.")
     if count < 1:
         raise ValueError("At least one stochastic sample is required.")
-    workers = parallel_tasks.worker_count(n_jobs, count + 1)
-    if n_jobs != 1:
-        print(f"NJOY worker allocation: {workers}", flush=True)
+    if backend == "ncrystal":
+        workers = ncrystal_mf7.resolve_workers(sample_writer, n_jobs, count)
+        if n_jobs != 1:
+            print(f"NCrystal writer allocation: {workers}", flush=True)
+    else:
+        workers = parallel_tasks.worker_count(n_jobs, count + 1)
+        if n_jobs != 1:
+            print(f"NJOY worker allocation: {workers}", flush=True)
     if sample_writer == "one_pass" and material != "graphite":
         raise ValueError("one_pass is qualified for the solid graphite dataset. Choose the native writer.")
     import tables
@@ -541,7 +544,7 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
         if statistical:
             with performance.measure("statistical_selection"):
                 plan = selection_plan.build_statistical_plan(
-                    material, temperature, count, seed, backend=backend, n_jobs=n_jobs,
+                    material, temperature, count, seed, backend=backend, n_jobs=1 if backend == "ncrystal" else n_jobs,
                 )
         with performance.measure("dataset_checksum"):
             dataset_sha256 = _sha256(dataset)
@@ -575,7 +578,7 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
                 with performance.measure("ncrystal_reference_reconstruction"):
                     parameters = _read_json(data.get_node(parameters_path))
                     spectrum = _read_reference(data, metadata)
-                callbacks = {}
+                callbacks = {"workers": workers} if workers > 1 else {}
                 if _can_overlap_ncrystal_ace(sample_writer, count):
                     from concurrent.futures import ThreadPoolExecutor
 

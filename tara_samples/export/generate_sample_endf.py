@@ -36,7 +36,7 @@ def main() -> None:
     parser.add_argument("--njoy", default="njoy", help="NJOY executable name or path")
     parser.add_argument("--seed", type=int, help="Seed for sample selection")
     parser.add_argument("--n-jobs", type=int,
-                        help="NJOY workers: -1 (default, TARA automatic), 1 (serial), or a positive count; NCrystal defaults to 1")
+                        help="NJOY: -1 (automatic), or a positive count; NCrystal one_pass: positive writer count (default 1)")
     parser.add_argument("--profile", type=Path, help="Write an opt-in JSON performance report to a new file")
     parser.add_argument("--backend", choices=("njoy", "ncrystal"), default="njoy")
     parser.add_argument("--sample-writer", choices=("native", "one_pass"), default="native")
@@ -61,7 +61,9 @@ def main() -> None:
         else:
             if args.profile.resolve() == args.output.resolve():
                 raise ValueError("The profile and ZIP must be different files.")
-            report = performance.Report(workers=parallel_tasks.worker_count(args.n_jobs, args.count + 1),
+            workers = (ncrystal_mf7.resolve_workers(args.sample_writer, args.n_jobs, args.count)
+                       if args.backend == "ncrystal" else parallel_tasks.worker_count(args.n_jobs, args.count + 1))
+            report = performance.Report(workers=workers,
                 request={"material": args.material, "temperature_k": args.temperature,
                          "count": args.count, "seed": seed, "n_jobs": args.n_jobs,
                          "backend": args.backend, "sample_writer": args.sample_writer,

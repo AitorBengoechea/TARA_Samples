@@ -12,7 +12,7 @@ import subprocess
 import sys
 from filecmp import cmp
 from pathlib import Path
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from queue import Empty, Queue
 from threading import Thread
 
@@ -25,6 +25,34 @@ from tara_samples.execution import performance
 NCRYSTAL_VERSION = "4.4.6"
 PARSER_VERSION = "0.19.0"
 WRITER_VERSION = 2
+
+
+def resolve_workers(writer, requested, count):
+    """Bound explicit NCrystal writers while reserving the concurrent ACE slot.
+
+    Parameters
+    ----------
+    writer : str
+        Native or experimental one-pass writer.
+    requested : int
+        Positive explicit writer count; the default is one.
+    count : int
+        Number of stochastic samples, including the first controlled sample.
+
+    Returns
+    -------
+    int
+        Maximum simultaneous writer processes after the first control.
+    """
+    if isinstance(requested, bool) or not isinstance(requested, int) or requested < 1:
+        raise ValueError("NCrystal requires a positive explicit worker count.")
+    if writer != "one_pass" and requested != 1:
+        raise ValueError("Parallel NCrystal export requires the one_pass writer.")
+    if requested == 1 or count <= 2:
+        return 1
+    from parallel_execution import get_n_cores
+
+    return min(requested, count - 1, max(1, get_n_cores(reserve_cores=0) - 1))
 
 
 def writer_runtime(writer):
@@ -153,11 +181,14 @@ class _PersistentWriter:
         Compact native reference template, transferred once.
     timeout : float, optional
         Maximum seconds per protocol exchange, including blocked pipe I/O.
+    limit_threads : bool, optional
+        Limit numerical pools in explicitly parallel child interpreters only.
     """
 
-    def __init__(self, reference, timeout=600.0):
+    def __init__(self, reference, timeout=600.0, *, limit_threads=False):
         self.reference = reference
         self.timeout = timeout
+        self.limit_threads = limit_threads
         self.process = None
         self.sequence = 0
         self.thread = None
@@ -167,10 +198,15 @@ class _PersistentWriter:
         """Start the isolated interpreter and require an initialization receipt."""
         try:
             with performance.measure("ncrystal_persistent_startup"):
+                env = None
+                if self.limit_threads:
+                    env = {**os.environ, **dict.fromkeys(("OMP_NUM_THREADS", "MKL_NUM_THREADS",
+                        "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS",
+                        "BLIS_NUM_THREADS", "NUMBA_NUM_THREADS"), "1")}
                 self.process = subprocess.Popen(
                     [sys.executable, str(Path(__file__).resolve()), "--persistent"],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                    stderr=subprocess.DEVNULL, text=True, encoding="utf-8", env=env,
                 )
                 self._exchange("init", reference=self.reference, profile=self.report is not None)
         except BaseException:
@@ -178,7 +214,7 @@ class _PersistentWriter:
             raise
         return self
 
-    def _exchange(self, command, **payload):
+    def _exchange(self, command, *, record=True, **payload):
         """Send one framed request and return its matching completion receipt."""
         self.sequence += 1
         request = {"command": command, "request_id": self.sequence, **payload}
@@ -212,7 +248,7 @@ class _PersistentWriter:
             raise RuntimeError(f"Persistent writer failed during {command}: {receipt.get('error', 'invalid status')}")
         if receipt.get("pid") != self.process.pid:
             raise RuntimeError("Unexpected persistent writer process identity.")
-        if self.report is not None and command != "close":
+        if record and self.report is not None and command != "close":
             self._record(receipt, command, perf_counter() - started)
         return receipt
 
@@ -234,6 +270,30 @@ class _PersistentWriter:
         """Evaluate and write one fresh input, waiting for its completion."""
         with performance.measure("ncrystal_isolated_subprocess"):
             self._exchange("convert", options=options)
+
+    def request(self, options):
+        """Send one request from a scheduler thread without mutating the parent report."""
+        started = perf_counter()
+        receipt = self._exchange("convert", record=False, options=options)
+        return receipt, perf_counter() - started
+
+    def accept_request(self, result):
+        """Merge the finished request's metrics only from the owning parent."""
+        receipt, elapsed = result
+        if self.report is not None:
+            self.report.add("ncrystal_isolated_subprocess", elapsed)
+            self.report.add("ncrystal_stochastic_conversion", elapsed)
+            self._record(receipt, "convert", elapsed)
+
+    def interrupt(self):
+        """Stop a failed batch's interpreter to unblock request I/O before joining."""
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=5)
 
     def _abort(self):
         """Reap the process and close its communication handles on every path."""
@@ -340,6 +400,11 @@ def _convert(options, *, writer, reference=None, worker=None):
             _run_isolated({"options": options, "reference": reference}, options)
         else:
             worker.convert(options)
+    return _single_output(options)
+
+
+def _single_output(options):
+    """Return the sole generated tape after a successful writer receipt."""
     outputs = list(Path(options["outdir"]).glob("*.endf"))
     if len(outputs) != 1:
         raise ValueError(f"Expected one NCrystal ENDF tape, found {len(outputs)}.")
@@ -439,28 +504,14 @@ def _digest(path):
             return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *,
-                   control=False, reference=None, worker=None):
-    """Convert one stable NCMAT input and require complete byte equality for the control."""
-    started = perf_counter()
-    options = dict(
-        ncmat_cfg=f"{source};temp={temperature!r}K", material_name=f"sample_{sample_id:06d}",
-        elastic_mode=elastic_mode, force=False, outdir=str(work / "candidate"), verbosity=0,
-    )
-    ncmat_sha256 = _digest(source)
-    with performance.measure("ncrystal_reference_conversion" if sample_id == 0 else "ncrystal_stochastic_conversion"):
-        candidate = _convert(options, writer=writer, reference=reference, worker=worker)
-    digest = _digest(candidate)
-    comparison = None
-    if control:
-        with performance.measure("ncrystal_first_native_control"):
-            native = _convert({**options, "outdir": str(work / "native")}, writer="native")
-            native_digest = _digest(native)
-            if digest != native_digest or not cmp(candidate, native, shallow=False):
-                raise ValueError(f"Sample {sample_id} differs byte-for-byte from its native control.")
-            comparison = {"sample_id": sample_id, "byte_identical": True,
-                          "native_sha256": native_digest,
-                          "one_pass_sha256": digest}
+def _conversion_options(sample_id, temperature, elastic_mode, source, work):
+    """Build the unchanged native options for one prepared spectrum."""
+    return dict(ncmat_cfg=f"{source};temp={temperature!r}K", material_name=f"sample_{sample_id:06d}",
+                elastic_mode=elastic_mode, force=False, outdir=str(work / "candidate"), verbosity=0)
+
+
+def _validated_record(sample_id, temperature, source, candidate, writer, ncmat_sha256, digest, started):
+    """Fully validate the written tape and bind it to the original prepared input."""
     with performance.measure("ncrystal_validation_inclusive"):
         encoded = _validate_tape(candidate, temperature)
     if _digest(source) != ncmat_sha256:
@@ -475,10 +526,78 @@ def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *
         "sha256": digest,
         "elapsed_seconds": perf_counter() - started,
     }
+    return record
+
+
+def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *,
+                   control=False, reference=None, worker=None):
+    """Convert one stable NCMAT input and require complete byte equality for the control."""
+    started = perf_counter()
+    options = _conversion_options(sample_id, temperature, elastic_mode, source, work)
+    ncmat_sha256 = _digest(source)
+    with performance.measure("ncrystal_reference_conversion" if sample_id == 0 else "ncrystal_stochastic_conversion"):
+        candidate = _convert(options, writer=writer, reference=reference, worker=worker)
+    digest = _digest(candidate)
+    comparison = None
+    if control:
+        with performance.measure("ncrystal_first_native_control"):
+            native = _convert({**options, "outdir": str(work / "native")}, writer="native")
+            native_digest = _digest(native)
+            if digest != native_digest or not cmp(candidate, native, shallow=False):
+                raise ValueError(f"Sample {sample_id} differs byte-for-byte from its native control.")
+            comparison = {"sample_id": sample_id, "byte_identical": True,
+                          "native_sha256": native_digest,
+                          "one_pass_sha256": digest}
+    record = _validated_record(sample_id, temperature, source, candidate, writer,
+                               ncmat_sha256, digest, started)
     return candidate, record, comparison
 
 
-def export_samples(parameters, reference, spectra, sample_ids, temperature, work, writer, elastic_mode, *, on_sample=None):
+def _dispatch_writer_requests(writers, jobs, accept):
+    """Run at most one pending conversion per initialized writer.
+
+    Parameters
+    ----------
+    writers : sequence of _PersistentWriter
+        Dedicated interpreters initialized after the native control passes.
+    jobs : iterable of dict
+        Parent-prepared immutable request descriptions, in sample order.
+    accept : callable
+        Parent-only callback for validating and staging each completed tape.
+    """
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+    jobs = iter(jobs)
+    pending = {}
+    with ThreadPoolExecutor(max_workers=len(writers)) as executor:
+        def submit(writer):
+            """Admit one prepared sample into the newly available slot."""
+            job = next(jobs, None)
+            if job is not None:
+                pending[executor.submit(writer.request, job["options"])] = (writer, job)
+
+        try:
+            for writer in writers:
+                submit(writer)
+            while pending:
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                completed = [(pending.pop(future), future.result()) for future in done]
+                # Resolve every completed failure before submitting fresh work.
+                for (writer, job), receipt in completed:
+                    accept(writer, job, receipt)
+                for (writer, _), _receipt in completed:
+                    submit(writer)
+        except BaseException:
+            for future in pending:
+                future.cancel()
+            # Break blocked pipe reads before the executor joins its threads.
+            for writer in writers:
+                writer.interrupt()
+            raise
+
+
+
+def export_samples(parameters, reference, spectra, sample_ids, temperature, work, writer, elastic_mode, *, on_sample=None, workers=1):
     """Stage the native reference and ordered, fully validated stochastic tapes.
 
     Parameters
@@ -487,22 +606,31 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
         Parent-side callback accepting a stochastic sample ID and final staged
         path, called only after native comparison (when required), validation,
         artifact checks and rename. Never invoked for the reference.
+    workers : int, optional
+        Effective writer process count, with one preserving serial execution.
     """
+    if workers < 1 or (workers > 1 and writer != "one_pass"):
+        raise ValueError("Invalid NCrystal writer allocation.")
+    sample_ids = tuple(sample_ids)
     runtime = writer_runtime(writer)
     sampled_section = _template(parameters)
     work = work.resolve()
     if ";" in str(work):
         raise ValueError("NCrystal workspace paths must not contain semicolons.")
 
-    def export_one(sample_id, spectrum, mode, control=False, template=None, worker=None):
-        """Prepare the sample once and give both writers the same NCMAT path."""
+    def prepare(sample_id, spectrum):
+        """Prepare a unique immutable input path in the owning parent."""
         stage = work / f"ncrystal-{sample_id}"
         stage.mkdir()
         source = stage / f"sample_{sample_id:06d}.ncmat"
         preparation_start = perf_counter()
         with performance.measure("ncrystal_ncmat_preparation"):
             _prepare_ncmat(spectrum, parameters, sampled_section, source)
-        preparation_seconds = perf_counter() - preparation_start
+        return stage, source, perf_counter() - preparation_start
+
+    def export_one(sample_id, spectrum, mode, control=False, template=None, worker=None):
+        """Prepare the sample once and give both writers the same NCMAT path."""
+        stage, source, preparation_seconds = prepare(sample_id, spectrum)
         candidate, record, comparison = _export_sample(
             sample_id, temperature, elastic_mode, source, stage, mode,
             control=control, reference=template, worker=worker,
@@ -521,22 +649,70 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
         with performance.measure("ncrystal_reference_template"):
             template = ReferenceTape.from_file(ref_path).to_payload()
     files, records, native_control = {}, {}, None
-    spectra = performance.timed_iter("ncrystal_spectrum_reconstruction", spectra)
-    session = _PersistentWriter(template) if writer == "one_pass" else nullcontext()
-    with session as worker:
-        for index, (expected, (sample_id, spectrum)) in enumerate(zip(sample_ids, spectra, strict=True)):
+    def record_result(sample_id, path, record, comparison=None):
+        """Retain sample identity and notify the parent-side acceptance callback."""
+        nonlocal native_control
+        if sample_id in files:
+            raise ValueError(f"Duplicate generated sample ID {sample_id}.")
+        files[sample_id] = (path, record["encoded_temperature_k"])
+        records[sample_id] = record
+        if comparison is not None:
+            native_control = comparison
+        if on_sample is not None:
+            on_sample(sample_id, path)
+
+    def checked_pairs():
+        """Reconstruct in original sample order and reject missing or unexpected IDs."""
+        for expected, (sample_id, spectrum) in zip(sample_ids, spectra, strict=True):
             if sample_id != expected:
                 raise ValueError(f"Expected stored sample {expected}, reconstructed {sample_id}.")
+            yield sample_id, spectrum
+
+    def jobs(pairs):
+        """Prepare no more than the scheduler's available writer slots."""
+        for sample_id, spectrum in pairs:
+            stage, source, preparation = prepare(sample_id, spectrum)
+            started = perf_counter()
+            yield dict(sample_id=sample_id, source=source, preparation=preparation, started=started,
+                       options=_conversion_options(sample_id, temperature, elastic_mode, source, stage),
+                       ncmat_sha256=_digest(source))
+
+    def accept(writer_process, job, receipt):
+        """Validate and stage a completed concurrent conversion in the parent."""
+        writer_process.accept_request(receipt)
+        sample_id, source = job["sample_id"], job["source"]
+        candidate = _single_output(job["options"])
+        digest = _digest(candidate)
+        record = _validated_record(sample_id, temperature, source, candidate, writer,
+                                   job["ncmat_sha256"], digest, job["started"])
+        record["prepare_seconds"] = job["preparation"]
+        target = work / source.with_suffix(".endf").name
+        candidate.rename(target)
+        record_result(sample_id, target, record)
+
+    spectra = performance.timed_iter("ncrystal_spectrum_reconstruction", spectra)
+    pairs = checked_pairs()
+    session = _PersistentWriter(template, limit_threads=workers > 1) if writer == "one_pass" else nullcontext()
+    with session as worker:
+        for index, (sample_id, spectrum) in enumerate(pairs):
             path, record, comparison = export_one(
                 sample_id, spectrum, writer, control=writer == "one_pass" and index == 0,
                 template=template, worker=worker,
             )
-            files[sample_id] = (path, record["encoded_temperature_k"])
-            records[sample_id] = record
-            if comparison is not None:
-                native_control = comparison
-            if on_sample is not None:
-                on_sample(sample_id, path)
+            record_result(sample_id, path, record, comparison)
+            if workers > 1:
+                # Only the first accepted sample can unlock additional interpreters.
+                if comparison is None or not comparison["byte_identical"]:
+                    raise ValueError("Parallel export requires the accepted native control.")
+                with performance.measure("ncrystal_parallel_sample_pipeline"), ExitStack() as stack:
+                    writers = [worker] + [stack.enter_context(_PersistentWriter(template, limit_threads=True))
+                                          for _ in range(workers - 1)]
+                    _dispatch_writer_requests(writers, jobs(pairs), accept)
+                break
+    if set(files) != set(sample_ids):
+        raise ValueError("One or more selected NCrystal samples were not generated and validated.")
+    files = {sample_id: files[sample_id] for sample_id in sample_ids}
+    records = {sample_id: records[sample_id] for sample_id in sample_ids}
     if writer_runtime(writer) != runtime:
         raise ValueError("NCrystal writer runtime changed during execution.")
     return files, (ref_path, ref_record), records, {
