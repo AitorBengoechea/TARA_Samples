@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import mean, median, pstdev, quantiles
 from string import Template
 
-from tara_samples.export import report_science
+from tara_samples.export import report_science, report_xs
 
 
 TEMPLATE = Path(__file__).resolve().parents[1] / 'tara_samples/export/report_template.html'
@@ -40,9 +40,31 @@ def _synthetic_spectra(records):
             'reference_per_ev': reference, 'mean_per_ev': [mean(column) for column in columns],
             'std_per_ev': [pstdev(column) for column in columns],
             'min_per_ev': [min(column) for column in columns],
-            'max_per_ev': [max(column) for column in columns],
-            'previews': [dict(record, density_per_ev=values)
-                         for record, values in zip(records, curves, strict=True)]}
+            'max_per_ev': [max(column) for column in columns]}
+
+
+def _synthetic_xs(manifest):
+    """Illustrative curves only; no native processing or ENDF provenance."""
+    ids = [0, *(r['sample_id'] for r in manifest['samples'])]
+    grid = [10.**(-5 + 5*i/999) for i in range(1000)]
+    def channel(elastic):
+        reference = [(1. + elastic) + 2. * exp(-x / .1) for x in grid]
+        curves = [[v * (1. + (i-5.5) * .012 * exp(-x / .3))
+                   for x, v in zip(grid, reference, strict=True)] for i in range(1, len(ids))]
+        columns = list(zip(*curves))
+        return {'reference': reference, 'mean': [mean(c) for c in columns],
+                'std': [pstdev(c) for c in columns], 'min': [min(c) for c in columns],
+                'max': [max(c) for c in columns]}
+    return {'dataset_id': manifest['dataset_id'], 'dataset_sha256': manifest['dataset_sha256'],
+            'source_sample_ids': ids, 'endf_sha256': ['0'*64 for _ in ids], 'energy_ev': grid,
+            'total': channel(2.), 'inelastic': channel(0.),
+            'provenance': {'engine': 'njoy', 'temperature_k': manifest['temperature_k'],
+                           'population': 'selected_stochastic_samples', 'selected_count': len(ids)-1,
+                           'std_ddof': 0, 'unit': 'barn', 'principal_atom_count': 1,
+                           'energy_grid': {'spacing': 'logarithmic', 'min_ev': 1e-5, 'max_ev': 1., 'points': 1000},
+                           'processing_emax_ev': 5., 'nbin': 16, 'tolerance': .001,
+                           'base_endf_sha256': manifest['ace_validation']['base_endf_sha256'],
+                           'runtime': manifest['runtime']}}
 
 
 def _synthetic_property(name, unit, reference, step):
@@ -78,6 +100,11 @@ def render_example():
                             thermodynamics={'candidate_count': 5000, 'inlier_count': 4000,
                                             'selected_count': 10, 'properties': properties})
     science = report_science.render_sections(manifest, characterization)
+    manifest.update(dataset_sha256='illustrative-only', reference={'sample_id': 0},
+                    ace_validation={'base_endf_sha256': 'illustrative-only'})
+    xs = report_xs.render_section(manifest, _synthetic_xs(manifest))
+    science += _replace_once(xs, 'Evaluated from the delivered ENDF files using NJOY THERMR.',
+                             'Synthetic example only; no ENDF or NJOY calculation was performed.')
     science = _replace_once(science,
         'Compare the unperturbed reference with the variability of the requested ensemble.',
         'Synthetic example: compare an illustrative reference with invented selected spectra.')
@@ -125,4 +152,4 @@ def render_example():
                    'Production records the verified managed release and revision when available, '
                    'and the executed binary SHA-256. No runtime identity exists for this example.'),
         ncrystal_role='Alternative ENDF backend; not run.', samples_logo='./logo/logo_mod.png',
-        tara_logo='./logo/logo_2.jpg', aprende_logo='./logo/aprende_logo.png', report_script=report_science.SCRIPT)
+        tara_logo='./logo/logo_2.jpg', aprende_logo='./logo/aprende_logo.png')

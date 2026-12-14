@@ -186,6 +186,8 @@ class NeutronInputTests(unittest.TestCase):
         stack.enter_context(patch.object(pipeline, "_generate_raw_endf", side_effect=raw))
         stack.enter_context(patch.object(pipeline, "_validated_files", side_effect=lambda files, temperature, **kwargs:
                                         ((i, (p, temperature)) for i, p in files.items())))
+        from .test_report_xs import fixture_report_xs
+        stack.enter_context(patch.object(pipeline.report_xs, "calculate", side_effect=fixture_report_xs))
         stack.enter_context(patch.object(pipeline, "_validate_ace", side_effect=ace))
         stack.enter_context(patch.object(pipeline, "_runtime_provenance", return_value={}))
         stack.enter_context(patch.object(pipeline, "_publish_zip", side_effect=package))

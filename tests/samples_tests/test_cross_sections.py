@@ -257,7 +257,7 @@ class NativeCrossSectionTests(unittest.TestCase):
 
     def test_native_both_backends_and_parallel_parity(self):
         from tara_samples import dataset
-        from tara_samples.export import neutron_input, pipeline
+        from tara_samples.export import neutron_input, pipeline, report_xs
         import tables
 
         source = dataset._dataset_path("graphite")
@@ -283,6 +283,8 @@ class NativeCrossSectionTests(unittest.TestCase):
                     files = {}
                     with ZipFile(bundle) as archive:
                         manifest = json.loads(archive.read("manifest.json"))
+                        html = archive.read("report.html").decode("utf-8")
+                        self.assertNotIn("report-xs.json", archive.namelist())
                         self.assertEqual(manifest["dataset_sha256"], source_hash)
                         self.assertEqual(manifest["ace_validation"]["base_endf_sha256"], xs._digest(base))
                         records = [manifest["reference"], *manifest["samples"]]
@@ -324,6 +326,11 @@ class NativeCrossSectionTests(unittest.TestCase):
                                      (result.inelastic_barn, control[:, 1, :report_grid.size])):
                             self.assertEqual(a.dtype, b.dtype)
                             self.assertEqual(a.tobytes(), b.tobytes())
+                    summary = report_xs.summarize(manifest, serial)
+                    self.assertEqual(manifest["xs_report"], summary["provenance"])
+                    self.assertIn(report_xs.render_section(manifest, summary), html)
+                    self.assertNotIn("data-mode=", html)
+                    self.assertNotIn("curves-layer", html)
                     print("XS_NATIVE_PARITY=" + json.dumps({"backend": backend, "source_sample_ids": list(files),
                           "report_emax_ev": serial.processing_emax_ev, "explicit_emax_ev": explicit.processing_emax_ev,
                           "serial_workers": serial.workers, "parallel_workers": parallel.workers,

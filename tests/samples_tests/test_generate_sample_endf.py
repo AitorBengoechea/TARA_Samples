@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 from tara_samples.export import generate_sample_endf as cli, pipeline
 from .test_portable_ensemble import write_ensemble_fixture
+from .test_report_xs import fixture_report_xs
 
 
 class GenerateSampleEndfTests(unittest.TestCase):
@@ -117,6 +118,7 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                   patch.object(pipeline.ncrystal_mf7, "export_samples", side_effect=fake_export),
                   patch.object(pipeline, "_runtime_provenance", return_value={}),
                   patch.object(pipeline.portable_ensemble, "write_ensemble", side_effect=write_ensemble_fixture),
+                  patch.object(pipeline.report_xs, "calculate", side_effect=fixture_report_xs),
                   patch.object(pipeline, "_can_overlap_ncrystal_ace", return_value=True),
                   patch.object(pipeline, "_validate_ace", side_effect=fake_ace) as validate):
                 pipeline.generate_bundle("graphite", 293.6, 2, output, seed=42, base_endf=base,
@@ -231,6 +233,7 @@ assert 'tara_samples.export.generate_sample_endf' not in sys.modules
                 patch.object(pipeline, "_generate_endf", side_effect=fake_endf),
                 patch.object(pipeline, "_runtime_provenance", return_value={}),
                 patch.object(pipeline.portable_ensemble, "write_ensemble", side_effect=write_ensemble_fixture) as portable_writer,
+                patch.object(pipeline.report_xs, "calculate", side_effect=fixture_report_xs),
                 patch.object(pipeline, "_validate_ace") as validate,
             ):
                 request = ("graphite", 293.6, 10, output)

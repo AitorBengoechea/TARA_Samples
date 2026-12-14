@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from . import ncrystal_mf7, report, portable_ensemble
+from . import ncrystal_mf7, report, report_xs, portable_ensemble
 from .._shared.format_records import LEAPR_CARD_FIELDS
 from ..dataset import (
     ROOT, _sha256, _validate_temperature, _read_json, _ids_in_range,
@@ -415,7 +415,7 @@ def _export_filename(index):
 
 
 def _publish_zip(output, archive, files, manifest, *, reference=None, characterization=None,
-                 source_dataset=None):
+                 source_dataset=None, xs_summary=None):
     """Write a staged archive and publish it without replacing an existing ZIP."""
     records = [manifest["reference"], *manifest["samples"]]
     ids = [record["sample_id"] for record in records]
@@ -444,9 +444,11 @@ def _publish_zip(output, archive, files, manifest, *, reference=None, characteri
         script = Path(__file__).with_name("export_ensemble")
         descriptor["export_script"] = {"file": "export_ensemble", "sha256": _sha256(script)}
         manifest = {**manifest, "ensemble": descriptor}
+    if xs_summary is not None:
+        report_xs.validate(manifest, xs_summary, files)
+        manifest = {**manifest, "xs_report": xs_summary["provenance"]}
     with performance.measure("html_report"):
-        html_report = (report.render_report(manifest) if characterization is None else
-                       report.render_report(manifest, characterization=characterization))
+        html_report = report.render_report(manifest, characterization=characterization, xs_summary=xs_summary)
     with performance.measure("zip_write_and_publication"):
         with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as bundle:
             bundle.writestr("report.html", html_report, compresslevel=9)
@@ -628,8 +630,9 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
             manifest["ace_validation"]["elapsed_seconds"] = ace_seconds
             for record in manifest["samples"]:
                 record.update(records[record["sample_id"]])
+        xs_summary = report_xs.calculate(manifest, files, base_endf, njoy_exec, work, n_jobs=n_jobs)
         with performance.measure("zip_packaging"):
-            options = {"reference": reference_path, "source_dataset": dataset}
+            options = {"reference": reference_path, "source_dataset": dataset, "xs_summary": xs_summary}
             characterization = selection_plan.report_data(plan)
             if characterization is not None:
                 options["characterization"] = characterization

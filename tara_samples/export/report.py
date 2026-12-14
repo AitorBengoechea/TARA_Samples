@@ -7,7 +7,7 @@ from pathlib import Path
 from string import Template
 
 from ..dataset import ROOT
-from . import report_science
+from . import report_science, report_xs
 
 
 _PROPERTY_NAMES = {
@@ -50,7 +50,7 @@ def _selection(manifest):
             _population(len(manifest["samples"]), "Selected spectra") + '</div>')
 
 
-def render_report(manifest, *, characterization=None):
+def render_report(manifest, *, characterization=None, xs_summary=None):
     """Render after all ENDF and ACE checks have passed; not a new physics check."""
     reference, samples = manifest["reference"], manifest["samples"]
     count = len(samples)
@@ -95,12 +95,13 @@ def render_report(manifest, *, characterization=None):
     tara_version = f" Version {_text(version)}." if version else ""
     template = Template(Path(__file__).with_name("report_template.html").read_text(encoding="utf-8"))
     science = "" if characterization is None else report_science.render_sections(manifest, characterization)
+    if xs_summary is not None:
+        science += report_xs.render_section(manifest, xs_summary)
     return template.substitute(
         material=_text(manifest["material"].capitalize()), state=_text(manifest["material_state"]),
         temperature=_text(temperature), encoded=encoded, library=_text(manifest["reference_library"]),
         deliverable=f'{count:,} stochastic {"evaluation" if count == 1 else "evaluations"} + 1 unperturbed reference',
         selection=_selection(manifest), science=science,
-        report_script=report_science.SCRIPT if science else "",
         ace_file=_text(ace_file), writer_check=writer_check, base_evaluation=base_evaluation,
         tara_version=tara_version, njoy_role=njoy_role, ncrystal_role=ncrystal_role,
         samples_logo=_logo("logo_mod.png", "image/png"), tara_logo=_logo("logo_2.jpg", "image/jpeg"),

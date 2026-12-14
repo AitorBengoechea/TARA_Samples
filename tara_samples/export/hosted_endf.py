@@ -1,6 +1,7 @@
 """Run the NJOY export as reproducible workflow stages."""
 
 import argparse
+import hashlib
 import json
 import os
 import secrets
@@ -8,7 +9,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import pipeline as export, neutron_input
+from . import pipeline as export, neutron_input, report_xs
 from .. import dataset as dataset_access
 from ..execution import parallel_tasks
 from ..selection import selection_plan
@@ -180,7 +181,13 @@ def _validate(plan, work, resolved, njoy_exec, record, raw_files, *, progress, n
         files, ace_hash, ace_receipt["base_endf_sha256"],
         plan=plan, base_endf_source=resolved.provenance,
     )
-    return {"manifest": manifest, "generation_sha256": dataset_access._sha256(work / "generation.json")}
+    print("Selected thermal scattering XS report: running", flush=True)
+    summary = report_xs.calculate(manifest, files, base_endf, njoy_exec, work, n_jobs=n_jobs)
+    _read_generation(work, plan)
+    payload = json.dumps(summary, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    (work / "report-xs.json").write_bytes(payload)
+    return {"manifest": manifest, "generation_sha256": dataset_access._sha256(work / "generation.json"),
+            "xs_report_sha256": hashlib.sha256(payload).hexdigest()}
 
 
 def publish(plan, work, receipt, output):
@@ -213,10 +220,15 @@ def publish(plan, work, receipt, output):
         raise ValueError("Validation receipt does not match sequential ENDF filenames.")
     checked = {item["sample_id"]: (files[item["sample_id"]], item["encoded_temperature_k"])
                for item in records}
+    payload = (work / "report-xs.json").read_bytes()
+    if hashlib.sha256(payload).hexdigest() != receipt.get("xs_report_sha256"):
+        raise ValueError("XS report checksum does not match the validation receipt.")
+    summary = json.loads(payload)
+    report_xs.validate(manifest, summary, checked)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as directory:
         characterization = selection_plan.report_data(plan)
-        options = {"source_dataset": dataset_access._dataset_path(plan["material"])}
+        options = {"source_dataset": dataset_access._dataset_path(plan["material"]), "xs_summary": summary}
         if characterization is not None:
             options["characterization"] = characterization
         export._publish_zip(output, Path(directory) / "samples.zip", checked, manifest, **options)
