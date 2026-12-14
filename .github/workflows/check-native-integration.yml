@@ -43,9 +43,10 @@ jobs:
           path: |
             .tara-local/venv
             .tara-local/njoy-build/njoy
+            .tara-local/njoy-build/libnjoy.so
             .tara-local/installed.json
             .tara-local/requirements-installed.txt
-          key: graphite-runtime-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.python.outputs.python-version }}-${{ steps.abi.outputs.fingerprint }}-${{ env.TARA_COMMIT }}-${{ hashFiles('tara_samples/local/setup_local.py', 'tara_samples/local/numerical_cache.py', '.github/workflows/check-native-integration.yml') }}
+          key: graphite-runtime-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.python.outputs.python-version }}-${{ steps.abi.outputs.fingerprint }}-${{ env.TARA_COMMIT }}-${{ hashFiles('tara_samples/local/setup_local.py', 'tara_samples/local/numerical_cache.py', '.github/workflows/check-native-integration.yml') }}
       - name: Install only on a runtime cache miss
         if: steps.runtime.outputs.cache-hit != 'true'
         run: |
@@ -70,6 +71,24 @@ jobs:
           print('VERIFIED_RUNTIME', record)
           PY
           .tara-local/venv/bin/python -m pip check
+      - name: Verify NJOY shared library resolution
+        run: |
+          set -euo pipefail
+          njoy=.tara-local/njoy-build/njoy
+          library=.tara-local/njoy-build/libnjoy.so
+          # The default NJOY2016 build links against this separate library.
+          test -s "$library" || { echo "Missing NJOY library: $library" >&2; exit 1; }
+          dependencies="$(LC_ALL=C ldd "$njoy")"
+          printf '%s\n' "$dependencies"
+          if grep -Fq 'not found' <<< "$dependencies"; then
+            echo 'Unresolved NJOY runtime dependencies' >&2
+            exit 1
+          fi
+          resolved="$(awk '$1 == "libnjoy.so" && $2 == "=>" {print $3}' <<< "$dependencies")"
+          if [[ -z "$resolved" || ! "$resolved" -ef "$library" ]]; then
+            echo 'NJOY did not resolve its cached libnjoy.so' >&2
+            exit 1
+          fi
       - name: Save reusable runtime only (never fixture data)
         if: steps.runtime.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -77,6 +96,7 @@ jobs:
           path: |
             .tara-local/venv
             .tara-local/njoy-build/njoy
+            .tara-local/njoy-build/libnjoy.so
             .tara-local/installed.json
             .tara-local/requirements-installed.txt
           key: ${{ steps.runtime.outputs.cache-primary-key }}
