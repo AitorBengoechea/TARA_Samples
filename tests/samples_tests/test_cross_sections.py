@@ -256,8 +256,9 @@ class NativeCrossSectionTests(unittest.TestCase):
         return result
 
     def test_native_both_backends_and_parallel_parity(self):
-        from tara_samples import dataset
-        from tara_samples.export import neutron_input, pipeline, report_xs
+        from tara_samples import Ensemble, dataset
+        from tara_samples.export import ensemble_xs, neutron_input, pipeline, report_xs
+        import csv
         import tables
 
         source = dataset._dataset_path("graphite")
@@ -281,8 +282,12 @@ class NativeCrossSectionTests(unittest.TestCase):
                                              sample_writer="one_pass" if backend == "ncrystal" else "native",
                                              statistical=False)
                     files = {}
+                    extracted = scratch / "extracted"
+                    (extracted / "samples").mkdir(parents=True)
                     with ZipFile(bundle) as archive:
                         manifest = json.loads(archive.read("manifest.json"))
+                        for member in ("ensemble.h5", "manifest.json", "export_ensemble"):
+                            (extracted / member).write_bytes(archive.read(member))
                         html = archive.read("report.html").decode("utf-8")
                         self.assertNotIn("report-xs.json", archive.namelist())
                         self.assertEqual(manifest["dataset_sha256"], source_hash)
@@ -292,7 +297,7 @@ class NativeCrossSectionTests(unittest.TestCase):
                         for index, record in enumerate(records):
                             name = f"samples/sample_{index}.endf"
                             self.assertEqual(record["file"], name)
-                            path = scratch / f"sample_{index}.endf"
+                            path = extracted / name
                             path.write_bytes(archive.read(name))
                             if backend == "ncrystal":
                                 self.assertEqual(xs._digest(path), record["sha256"])
@@ -300,8 +305,37 @@ class NativeCrossSectionTests(unittest.TestCase):
                     start = perf_counter()
                     control = self._reference(files, base, executable, custom, scratch)
                     print(f"XS_ORIGINAL_REFERENCE_SECONDS backend={backend} seconds={perf_counter()-start:.9f}", flush=True)
-                    explicit = self._timed(backend, "explicit_parallel", 2, lambda: xs.calculate_cross_sections(
-                        files, base, 293.6, custom, njoy_exec=executable, n_jobs=2))
+                    self.assertEqual(manifest["xs_endf_set_sha256"], ensemble_xs.endf_set_digest(
+                        list(files), [xs._digest(path) for path in files.values()]))
+                    ensemble = Ensemble(extracted / "ensemble.h5")
+
+                    def export_explicit():
+                        # Record the actual API result while exporting; no duplicate native run.
+                        captured = []
+                        calculate = ensemble.cross_sections
+                        def record(*args, **kwargs):
+                            result = calculate(*args, **kwargs)
+                            captured.append(result)
+                            return result
+                        with patch.object(ensemble, "cross_sections", side_effect=record):
+                            outputs = ensemble.export_xs(extracted, custom, base_endf=base,
+                                                         njoy_exec=executable, n_jobs=2)
+                        self.assertEqual(len(captured), 1)
+                        result = captured[0]
+                        for name, matrix in (("xs_total", result.total_barn),
+                                             ("xs_inelastic", result.inelastic_barn)):
+                            with outputs[name].open(newline="", encoding="utf-8") as stream:
+                                rows = list(csv.reader(stream))
+                            self.assertEqual(rows[0], ["energy_ev", "sample_0", "sample_1", "sample_2"])
+                            actual = np.array([[float(v) for v in row] for row in rows[1:]], dtype=np.float64)
+                            self.assertEqual(actual[:, 0].tobytes(), custom.tobytes())
+                            self.assertEqual(actual[:, 1:].T.tobytes(), matrix.tobytes())
+                        self.assertIn("bash export_ensemble xs --base-endf", html)
+                        self.assertFalse(list(extracted.glob(".tara-export-*")))
+                        print(f"XS_CSV_NATIVE_PARITY={backend} PASS", flush=True)
+                        return result
+
+                    explicit = self._timed(backend, "explicit_export_parallel", 2, export_explicit)
                     self.assertEqual(explicit.processing_emax_ev, 5.)
                     self.assertEqual(explicit.source_sample_ids, tuple(files))
                     self.assertEqual(explicit.workers, 2)

@@ -446,7 +446,10 @@ def _publish_zip(output, archive, files, manifest, *, reference=None, characteri
         manifest = {**manifest, "ensemble": descriptor}
     if xs_summary is not None:
         report_xs.validate(manifest, xs_summary, files)
-        manifest = {**manifest, "xs_report": xs_summary["provenance"]}
+        from .ensemble_xs import endf_set_digest
+
+        manifest = {**manifest, "xs_report": xs_summary["provenance"],
+                    "xs_endf_set_sha256": endf_set_digest(ids, xs_summary["endf_sha256"])}
     with performance.measure("html_report"):
         html_report = report.render_report(manifest, characterization=characterization, xs_summary=xs_summary)
     with performance.measure("zip_write_and_publication"):

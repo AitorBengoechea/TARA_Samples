@@ -187,6 +187,9 @@ def render_section(manifest, summary):
     p = summary["provenance"]
     count = p["selected_count"]
     grid = summary["energy_ev"]
+    access = (' Extract the archive and run <code>bash export_ensemble xs --base-endf /path/to/neutron.endf</code> '
+              'with the recorded runtime and exact neutron input to obtain both full-precision CSV matrices.'
+              if manifest.get("ensemble") and manifest.get("xs_endf_set_sha256") else '')
     return (f'<section class="section science" aria-labelledby="xs-heading"><h2 id="xs-heading">Thermal neutron scattering cross sections at {p["temperature_k"]:g} K</h2>'
             f'<p>Compare the unperturbed reference with the variability of the {count:,} selected stochastic evaluations.</p>'
             f'<p class="detail">{escape(str(manifest["material"]).capitalize())} · Incident energy: 10⁻⁵–1 eV (1,000 logarithmically spaced points) · Evaluated from the delivered ENDF files using NJOY THERMR.</p>'
@@ -195,4 +198,5 @@ def render_section(manifest, summary):
             + _chart(grid, summary["inelastic"], "inelastic", "Inelastic scattering") + '</div>'
             f'<p class="figure-caption">Black dashed: reference. Blue line: mean; dark band: mean ± population SD; light band: min–max of all {count:,} selected evaluations.</p>'
             '<p class="checknote">All selected stochastic evaluations are equally weighted, excluding the reference. Total thermal scattering includes elastic and inelastic scattering, not absorption. Cross sections are in barns in the native THERMR principal-scatterer convention. The lower SD display bound is clipped at zero. Pointwise bands are descriptive, not confidence or experimentally qualified uncertainty intervals.</p>'
-            '<p class="checknote">The report grid is a default for visualization. User-defined incident-energy arrays are supported independently by the XS calculation interface within its qualified domain. Complete numerical XS matrices are not embedded in the report.</p></section>')
+            '<p class="checknote">The report grid is a default for visualization. User-defined incident-energy arrays are supported independently by the XS calculation interface within its qualified domain. Complete numerical XS matrices are not embedded in the report.'
+            + access + '</p></section>')

@@ -6,7 +6,7 @@ usage() {
     cat <<'HELP'
 TARA Samples — portable ensemble exports
 
-Usage: bash export_ensemble COMMAND [--output-dir EXISTING_DIRECTORY]
+Usage: bash export_ensemble COMMAND [--output-dir EXISTING_DIRECTORY] [XS options]
   --help          Show these instructions (no Python required)
   info            Material, temperature, provenance, available formats
   vdos            vdos.csv (energy eV, density 1/eV; sample_0 to sample_N;
@@ -15,13 +15,34 @@ Usage: bash export_ensemble COMMAND [--output-dir EXISTING_DIRECTORY]
                   otherwise explicitly native TARA units)
   leapr           leapr/sample_0.leapr ... sample_N.leapr (NJOY input decks)
   ncmat           ncmat/sample_0.ncmat ... sample_N.ncmat (NCrystal inputs)
-  all             Export all available formats; skip absent LEAPR/NCMAT records
+  xs              xs_total.csv and xs_inelastic.csv (energy eV, XS barn;
+                  sample_0 to sample_N; exact delivered ENDF evaluations)
+  all             Export all reconstruction/stored formats; skip absent
+                  LEAPR/NCMAT records. XS is calculated separately on demand.
 
 Extract the ZIP first. Keep ensemble.h5 and manifest.json together with this
 script. Outputs default to the directory containing ensemble.h5. Index 0 is
 the unperturbed reference; indices 1 to N match the original ENDF files.
-Existing exports are never overwritten. No NJOY executable, original dataset,
-GUI or statistical selection is required.
+Existing exports are never overwritten. No original dataset, GUI or
+statistical selection is required. Only xs requires native NJOY processing.
+
+XS options (xs only):
+  --base-endf FILE    Exact base neutron ENDF used for archived ACE processing
+                      (or set TARA_SAMPLES_BASE_ENDF)
+  --energy-file FILE  One energy in eV per line, no header; preserves order
+                      and duplicates. Default: 1000 log-spaced points 1e-5–1 eV.
+  --njoy-exec FILE    Recorded NJOY binary (or TARA_NJOY_EXEC, then PATH)
+  --n-jobs N          -1 (default) or positive number of workers
+XS requires the original manifest.json and samples/ directory from a bundle
+with ordered ENDF checksums, and the recorded TARA/NJOY/ENDF parser runtime.
+The base ENDF SHA-256 must match the archived ACE input; no automatic download.
+See ace_validation.base_endf_source in manifest.json when source provenance
+is available.
+Native supported energies are positive and at most 5 eV; unsupported inputs
+fail explicitly. Full 5 eV processing is independent of the report policy.
+Total XS is thermal elastic + inelastic (no absorption), in the native THERMR
+principal-scatterer convention. Example:
+  bash export_ensemble xs --base-endf /path/to/neutron.endf --energy-file energies.txt
 
 Requirements: Python 3.13+ and the compatible TARA Samples source/modules.
 For reconstruction, activate the TARA version/revision recorded in the manifest.
@@ -42,7 +63,7 @@ if [[ $# -eq 0 || "$1" == --help || "$1" == -h ]]; then
     exit 0
 fi
 case "$1" in
-    info|vdos|thermodynamics|leapr|ncmat|all) ;;
+    info|vdos|thermodynamics|leapr|ncmat|xs|all) ;;
     *) printf 'ERROR: Unknown command: %s\n' "$1" >&2; usage >&2; exit 2 ;;
 esac
 

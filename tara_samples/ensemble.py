@@ -99,8 +99,11 @@ class Ensemble:
         self._digest = published._sha256(self.path)
         manifest_path = self.path.with_name("manifest.json")
         manifest = None
+        self._manifest_sha256 = None
         if manifest_path.exists():
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            payload = manifest_path.read_bytes()
+            self._manifest_sha256 = hashlib.sha256(payload).hexdigest()
+            manifest = json.loads(payload.decode("utf-8"))
             desc = manifest.get("ensemble", {})
             if desc.get("sha256") != self._digest:
                 raise ValueError("Portable ensemble checksum differs from manifest.json.")
@@ -347,17 +350,77 @@ class Ensemble:
         """Write native NCMAT inputs (no ENDF processing)."""
         return self._export({"ncmat": directory})["ncmat"]
 
+    def _xs_manifest(self):
+        """Require the same adjacent manifest verified when opening the ensemble."""
+        self._unchanged()
+        if self._manifest_sha256 is None:
+            raise ValueError("XS export requires the original adjacent manifest.json and samples/ files.")
+        payload = self.path.with_name("manifest.json").read_bytes()
+        if hashlib.sha256(payload).hexdigest() != self._manifest_sha256:
+            raise ValueError("Manifest changed after opening the ensemble.")
+        return json.loads(payload.decode("utf-8"))
+
+    def cross_sections(self, energy_ev=None, *, base_endf, njoy_exec=None, n_jobs=-1):
+        """Return CrossSections in ENDF export-index row order, energy in eV, XS in barns.
+
+        Use the extracted, checksum-bound ENDF files and the exact local base
+        neutron evaluation. The default array is 1000 log-spaced points from
+        1e-5 to 1 eV; custom coordinates retain order and repeats. All use the
+        explicit 5 eV THERMR policy, independently of the report optimization.
+        No original dataset, ENDF regeneration or persistent XS storage is needed.
+        """
+        from .export import ensemble_xs
+
+        manifest = self._xs_manifest()
+        result = ensemble_xs.calculate(manifest, self.path.parent,
+                                       self._thermo["source_sample_id"].tolist(), energy_ev,
+                                       base_endf=base_endf, njoy_exec=njoy_exec, n_jobs=n_jobs)
+        self._xs_manifest()
+        return result
+
+    def export_xs(self, directory, energy_ev=None, *, base_endf, njoy_exec=None, n_jobs=-1):
+        """Export both full-precision XS CSVs together, without overwriting."""
+        from .export import ensemble_xs
+
+        directory = Path(directory).resolve(strict=True)
+        if not directory.is_dir():
+            raise ValueError("XS output directory must already exist.")
+        targets = {name: directory / f"{name}.csv" for name in ("xs_total", "xs_inelastic")}
+        for path in targets.values():
+            _absent(path)
+        with TemporaryDirectory(dir=directory, prefix=".tara-export-") as temporary:
+            result = self.cross_sections(energy_ev, base_endf=base_endf,
+                                         njoy_exec=njoy_exec, n_jobs=n_jobs)
+            staged = {name: Path(temporary) / path.name for name, path in targets.items()}
+            ensemble_xs.write_csv(staged["xs_total"], result.energy_ev, result.total_barn)
+            ensemble_xs.write_csv(staged["xs_inelastic"], result.energy_ev, result.inelastic_barn)
+            self._xs_manifest()
+            _publish_outputs(staged, targets)
+        return targets
+
     def export_all(self, directory):
-        """Write all available formats, or leave no outputs on failure."""
+        """Write all available reconstruction/stored formats; XS is explicitly on demand."""
         return self._export({name: Path(directory) / _FORMATS[name] for name in self._info["available_formats"]})
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ensemble", type=Path, help="Path to extracted ensemble.h5")
-    parser.add_argument("command", choices=("info", *_FORMATS, "all"))
+    parser.add_argument("command", choices=("info", *_FORMATS, "all", "xs"))
     parser.add_argument("--output-dir", type=Path, help="Existing output directory; defaults to the HDF5 directory")
+    parser.add_argument("--base-endf", type=Path, help="XS only: exact local neutron ENDF used for ACE")
+    parser.add_argument("--energy-file", type=Path, help="XS only: one incident energy in eV per line, no header")
+    parser.add_argument("--njoy-exec", help="XS only: recorded NJOY executable (default: TARA_NJOY_EXEC or njoy)")
+    parser.add_argument("--n-jobs", type=int, help="XS only: -1 or a positive worker count (default: -1)")
     args = parser.parse_args(argv)
+    if args.command != "xs" and any(value is not None for value in (
+            args.base_endf, args.energy_file, args.njoy_exec, args.n_jobs)):
+        parser.error("XS processing options require the xs command.")
+    if args.command == "xs" and args.base_endf is None:
+        base = os.environ.get("TARA_SAMPLES_BASE_ENDF")
+        if not base:
+            parser.error("xs requires --base-endf or TARA_SAMPLES_BASE_ENDF (exact archived neutron evaluation).")
+        args.base_endf = Path(base)
     if sys.version_info < (3, 13):
         parser.exit(1, "ERROR: Python 3.13 or newer is required. Activate a compatible Python environment.\n")
     try:
@@ -372,6 +435,12 @@ def main(argv=None):
             print("Unavailable formats (skipped): " + ", ".join(missing) if missing
                   else "All reconstruction formats available.")
             outputs = ensemble.export_all(directory)
+        elif args.command == "xs":
+            from .export.ensemble_xs import read_energy_file
+
+            energy = None if args.energy_file is None else read_energy_file(args.energy_file)
+            outputs = ensemble.export_xs(directory, energy, base_endf=args.base_endf,
+                                         njoy_exec=args.njoy_exec, n_jobs=-1 if args.n_jobs is None else args.n_jobs)
         else:
             outputs = {args.command: getattr(ensemble, "export_" + args.command)(directory / _FORMATS[args.command])}
         for name, path in outputs.items():
