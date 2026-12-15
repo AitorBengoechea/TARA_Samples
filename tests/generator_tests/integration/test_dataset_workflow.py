@@ -917,10 +917,11 @@ class WorkflowTests(unittest.TestCase):
             return fake_expected(material)[material]
         def acceptance(staging, materials, *args, report_dir, validation_temperature_k,
                        require_reference_thermodynamics, require_ensemble_thermodynamics,
-                       require_ensemble_vdos):
+                       require_ensemble_vdos, require_ensemble_xs):
             self.assertTrue(require_reference_thermodynamics)
             self.assertTrue(require_ensemble_thermodynamics)
             self.assertTrue(require_ensemble_vdos)
+            self.assertTrue(require_ensemble_xs)
             self.assertEqual(validation_temperature_k, 293.6)
             self.assertEqual(report_dir, self.root / "validation_report")
             events.append("acceptance")

@@ -209,3 +209,22 @@ unknown configuration provenance (the field is omitted). The material-specific
 metadata format is provisional and may evolve as knowledge becomes available.
 Effective numerical sampling parameters are still stored in HDF5 case metadata.
 Filenames follow the material identifier.
+
+### Ensemble XS coverage
+
+`dataset_generation.dataset_parameters.XS_CHARACTERIZATION_SAMPLES` defines
+the target stochastic selection count per characterization temperature for
+current flat-source fixed-VDOS solid production (default 1000, valid range
+1–1000). If fewer samples were accepted, all accepted samples are used.
+Production always uses the existing four characterization temperatures.
+Legacy low-level writers and legacy material configuration paths retain
+their pre-existing optional characterization behavior.
+
+The generator prefers direct NCrystal model XS for compatible monoatomic
+solid NCMAT reconstruction and an installed compatible runtime. Otherwise
+it requires NJOY reconstruction parameters and the verified acquired
+neutron evaluation. Native or validation failures do not cause a silent
+engine change. Existing reference preparation and native generation
+acceptance engine requirements remain unchanged. Generation retains only
+per-temperature compact summaries; NJOY fallback uses temporary selected
+MF7 tapes for one temperature at a time.

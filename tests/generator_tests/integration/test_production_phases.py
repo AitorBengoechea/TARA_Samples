@@ -95,7 +95,8 @@ class ProductionPhasesTests(unittest.TestCase):
                                   "validation_temperature_k": 600.0,
                                   "require_reference_thermodynamics": True,
                                   "require_ensemble_thermodynamics": True,
-                                  "require_ensemble_vdos": True})
+                                  "require_ensemble_vdos": True,
+                                  "require_ensemble_xs": True})
         for name in self.materials:
             self.assertEqual((staging / f"{name}.h5").read_bytes(), name.encode())
             path = self.output / f"{name}.h5"

@@ -46,6 +46,14 @@ def _load_validated_reference(settings: RunSettings, source_path: Path):
     return reference, label, selected_temperature
 
 
+def _xs_neutron_source(templates):
+    """Return the acquired neutron source without adding it to reconstruction inputs."""
+    if isinstance(templates, PreparedTemplates):
+        source = templates.acquired.get("neutron_endf")
+        return None if source is None else source.path
+    return None
+
+
 def _check_generation_readiness(settings: RunSettings, templates: dict[str, Path]) -> None:
     """Check one material's native prerequisites before any sampling starts.
 
@@ -68,6 +76,9 @@ def _check_generation_readiness(settings: RunSettings, templates: dict[str, Path
     reference, _, _ = _load_validated_reference(settings, source)
     reconstruction = extract_parameters(settings, templates)
     resolve_reference_mass(settings, source.read_bytes(), reconstruction)
+    if settings.xs_sample_count is not None:
+        from dataset_generation.analysis.ensemble_cross_sections import choose_engine
+        choose_engine(reconstruction, _xs_neutron_source(templates))
     for case in sampling_cases(settings, reference):
         check_batch_matrix_limit(settings, reference, case)
 
@@ -128,8 +139,10 @@ def _generate_dataset(settings: RunSettings, material: str, templates: dict[str,
     }
     if isinstance(templates, PreparedTemplates):
         templates.extend_metadata(run_metadata)
+    xs_options = ({"xs_base_endf": _xs_neutron_source(templates)}
+                  if settings.xs_sample_count is not None else {})
     expected = write_dataset(settings, destination, reference, cases, reconstruction, run_metadata,
-                             reference_characterization=characterization)
+                             reference_characterization=characterization, **xs_options)
     print(f"Staged reference and accepted compact samples in {destination}", flush=True)
     return expected
 
@@ -273,7 +286,8 @@ def _generate_and_publish(performance: RunPerformance, output_root: Path,
                          validation_temperature_k=validation_temperature_k,
                          require_reference_thermodynamics=True,
                          require_ensemble_thermodynamics=True,
-                         require_ensemble_vdos=True)
+                         require_ensemble_vdos=True,
+                         require_ensemble_xs=True)
         for _, _, templates, _ in runs:
             if isinstance(templates, PreparedTemplates):
                 templates.verify()

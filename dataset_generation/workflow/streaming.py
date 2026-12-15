@@ -247,7 +247,7 @@ def write_dataset(
     cases: list[TaraConfig],
     reconstruction: dict,
     metadata: dict,
-    *, reference_characterization: dict | None = None,
+    *, reference_characterization: dict | None = None, xs_base_endf: Path | None = None,
 ) -> dict:
     """Write one schema-6 material file; return temporary acceptance spectra.
 
@@ -268,6 +268,8 @@ def write_dataset(
     reference_characterization : dict or None
         Physical reference properties from the production entry point.
         None supports legacy low-level writers and non-solid materials.
+    xs_base_endf : pathlib.Path or None
+        Verified neutron source snapshot, used only for the NJOY XS fallback.
 
     Returns
     -------
@@ -355,5 +357,25 @@ def write_dataset(
             for engine in reconstruction
         }
         dataset.root._v_attrs.metadata_json = json.dumps(metadata, allow_nan=False)
+        xs_count = getattr(settings, "xs_sample_count", None)
+        if xs_count is not None:
+            if property_store is None:
+                raise ValueError("XS characterization requires the complete accepted thermodynamic matrix.")
+            from dataset_generation.analysis.ensemble_cross_sections import characterize_ensemble_xs
+            from dataset_generation.persistence.ensemble_cross_sections import write_ensemble_xs
+            from dataset_generation.persistence.reconstruction import read_parameters
+
+            # XS replay uses the complete compact staging file, not original
+            # generated spectra. The aligned property store is still open.
+            dataset.flush()
+            with measure("ensemble_xs_characterization"):
+                summary = characterize_ensemble_xs(
+                    dataset, metadata, read_parameters(dataset), property_store.values,
+                    xs_count, base_endf=xs_base_endf,
+                    scratch_parent=destination.parent)
+            with measure("ensemble_xs_write"):
+                write_ensemble_xs(dataset, summary, accepted_samples=metadata["n_samples"], metadata=metadata)
+            metadata["has_ensemble_cross_sections"] = True
+            dataset.root._v_attrs.metadata_json = json.dumps(metadata, allow_nan=False)
         expected[0] = expected_reference
         return expected

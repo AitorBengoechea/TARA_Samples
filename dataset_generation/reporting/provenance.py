@@ -18,6 +18,21 @@ from input_output.leapr.core import LeaprFile
 from dataset_generation import RunSettings, __version__
 from dataset_generation.sampling_engine.cases import origin_settings
 
+# Only the existing low-level XS adapters and their executed replay/worker
+# dependencies enter the generator fingerprint, not public selection, GUI,
+# packaging or report workflows.
+XS_ADAPTER_SOURCE_PATHS = (
+    "tara_samples/dataset.py",
+    "tara_samples/export/__init__.py",
+    "tara_samples/export/cross_sections.py",
+    "tara_samples/export/ncrystal_xs.py",
+    "tara_samples/export/ncrystal_mf7.py",
+    "tara_samples/export/ensemble_xs.py",
+    "tara_samples/execution/__init__.py",
+    "tara_samples/execution/parallel_tasks.py",
+    "tara_samples/execution/performance.py",
+)
+
 
 def _manifest_sha256(hashes: dict) -> str:
     manifest = json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()
@@ -79,13 +94,14 @@ def _generator_sha256() -> str:
     str
         SHA-256 of a deterministic JSON manifest of relative source paths and
         file hashes. It covers entry/settings, generator modules, shared leaf
-        and inert parent, excluding unrelated utilization source.
+        and inert parent, plus the reused native XS adapters, excluding unrelated utilization source.
     """
     root = Path(__file__).resolve().parents[2]
     paths = [
         *sorted((root / "dataset_generation").rglob("*.py")),
         root / "tara_samples/__init__.py",
         *sorted((root / "tara_samples/_shared").rglob("*.py")),
+        *(root / name for name in XS_ADAPTER_SOURCE_PATHS),
     ]
     hashes = {
         path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()

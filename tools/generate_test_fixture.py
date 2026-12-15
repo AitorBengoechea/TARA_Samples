@@ -23,6 +23,7 @@ DEFAULT_WORKSPACE = ROOT / '.tara-local/monoatomic-solid-fixture'
 FIXTURE_ENV = 'TARA_SAMPLES_TEST_MATERIALS'
 SEED = 42
 CANDIDATES = 5000
+XS_SAMPLES = 50
 RECEIPT = 'fixture.json'
 
 
@@ -75,6 +76,7 @@ def identity(njoy):
         'library_registry_sha256': digest(ROOT / 'tara_samples/_shared/nuclear_data_libraries.toml'),
         'random_seed': SEED,
         'candidate_samples': CANDIDATES,
+        'xs_requested_samples': XS_SAMPLES,
     }
 
 
@@ -96,6 +98,10 @@ def _inspect(materials, expected):
         attrs = data.root._v_attrs
         metadata = json.loads(attrs.metadata_json)
         dataset_id = str(attrs.dataset_id)
+        from tara_samples._shared.ensemble_cross_sections import read_optional_ensemble_xs
+        xs = read_optional_ensemble_xs(data, metadata, accepted_samples=entry["n_samples"], required=True)
+        if xs["requested_samples"] != XS_SAMPLES:
+            raise ValueError("Fixture must use exactly 50 XS samples per temperature.")
     validation = entry['thermodynamic_validation']
     if validation['candidate_samples'] != CANDIDATES or metadata['random_seed'] != SEED:
         raise ValueError('Fixture must use exactly 5000 candidates and the fixed seed.')
@@ -144,7 +150,8 @@ def _generate(materials, workspace, njoy):
         stack.enter_context(patch.multiple(dataset_parameters,
             DATASET_ROOT=workspace, MATERIALS_ROOT=materials,
             PUBLIC_MATERIALS_ROOT=ROOT / 'materials',
-            SOURCE_MATERIALS_ROOT=ROOT / 'source_materials', SELECTED_MATERIALS='graphite'))
+            SOURCE_MATERIALS_ROOT=ROOT / 'source_materials', SELECTED_MATERIALS='graphite',
+            XS_CHARACTERIZATION_SAMPLES=XS_SAMPLES))
         stack.enter_context(patch.object(production, 'load_definition', load_fixture))
         stack.enter_context(patch.object(sampling_parameters, 'RANDOM_SEED', SEED))
         stack.enter_context(patch.object(sys, 'argv', ['generate_test_fixture']))

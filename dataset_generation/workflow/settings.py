@@ -116,7 +116,11 @@ def _settings(material: str, templates: dict[str, Path], *, definition=None) -> 
         ]
     if isinstance(effective["freeze_origin"], list):
         effective["freeze_origin"] = tuple(effective["freeze_origin"])
+    xs_count = dataset.XS_CHARACTERIZATION_SAMPLES if definition is not None else None
+    if definition is not None and (type(xs_count) is not int or not 1 <= xs_count <= 1000):
+        raise ValueError("XS_CHARACTERIZATION_SAMPLES must be an integer from 1 to 1000.")
     return RunSettings(
+        xs_sample_count=xs_count,
         **reference,
         **deepcopy(effective),
         sampling_configuration={
@@ -160,6 +164,9 @@ def _validate_run_options(settings: RunSettings) -> None:
         raise ValueError("MATERIAL_STATE must be solid or liquid.")
     if type(settings.n_samples) is not int or settings.n_samples < 1:
         raise ValueError("N_SAMPLES must be a positive integer.")
+    if settings.xs_sample_count is not None and (
+            type(settings.xs_sample_count) is not int or not 1 <= settings.xs_sample_count <= 1000):
+        raise ValueError("XS characterization count must be an integer from 1 to 1000.")
     if type(settings.batch_size) is not int or settings.batch_size < 1:
         raise ValueError("BATCH_SIZE must be a positive integer.")
     effective = {key: getattr(settings, key) for key in dataset.SAMPLING_OVERRIDE_KEYS}

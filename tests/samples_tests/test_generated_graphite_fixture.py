@@ -59,3 +59,60 @@ class NativeGeneratedGraphiteTests(unittest.TestCase):
                     self.assertIsNotNone(ensemble.vdos_statistics())
                     self.assertIsNotNone(ensemble.thermodynamics())
         self.assertEqual(dataset._sha256(source), source_hash)
+
+    def test_stored_xs_coverage_native(self):
+        """Replay reference and one selected ID at each stored characterization temperature."""
+        import numpy as np
+        import tables
+        from tara_samples import dataset
+        from tara_samples._shared.ensemble_cross_sections import read_optional_ensemble_xs
+        from tara_samples.export import ncrystal_xs
+
+        source = dataset._dataset_path("graphite")
+        before = dataset._sha256(source)
+        with tables.open_file(source, "r") as data:
+            metadata = json.loads(data.root._v_attrs.metadata_json)
+            summary = read_optional_ensemble_xs(data, metadata,
+                accepted_samples=metadata["n_samples"], required=True)
+            self.assertEqual(summary["requested_samples"], 50)
+            self.assertEqual(summary["selected_sample_ids"].shape, (4, 50))
+            parameters = ncrystal_xs.parameters_for(data, metadata)
+            self.assertIsNotNone(parameters)
+            for row, temperature in enumerate(summary["temperatures_k"]):
+                ids = [0, int(summary["selected_sample_ids"][row, 0])]
+                result = ncrystal_xs.calculate(data, metadata, parameters, ids, ids,
+                    float(temperature), summary["energy_ev"], n_jobs=1)
+                self.assertEqual(result.source_sample_ids, tuple(ids))
+                self.assertEqual(summary["provenance"][row]["engine"], "ncrystal")
+                self.assertEqual(summary["provenance"][row]["runtime"], result.runtime)
+                for channel, matrix in (("total", result.total_barn), ("inelastic", result.inelastic_barn)):
+                    np.testing.assert_array_equal(matrix[0], summary[channel]["reference"][row])
+                    self.assertTrue(np.all(matrix[1] >= summary[channel]["min"][row]))
+                    self.assertTrue(np.all(matrix[1] <= summary[channel]["max"][row]))
+        self.assertEqual(dataset._sha256(source), before)
+
+    def test_native_njoy_coverage_fallback(self):
+        """Qualify the new MF7-to-XS fallback on a reference and one actual stored ID."""
+        import numpy as np
+        import tables
+        from dataset_generation.analysis.ensemble_cross_sections import _njoy_xs, _native_provenance
+        from dataset_generation.persistence.reconstruction import read_parameters
+        from tara_samples import dataset
+        from tara_samples._shared.ensemble_cross_sections import read_optional_ensemble_xs
+        from tara_samples.export import neutron_input
+
+        source = dataset._dataset_path("graphite")
+        before = dataset._sha256(source)
+        with tempfile.TemporaryDirectory() as directory, tables.open_file(source, "r") as data:
+            metadata = json.loads(data.root._v_attrs.metadata_json)
+            summary = read_optional_ensemble_xs(data, metadata, accepted_samples=metadata["n_samples"], required=True)
+            ids = [0, int(summary["selected_sample_ids"][1, 0])]
+            with neutron_input.resolve(metadata, parent=Path(directory)) as base:
+                result = _njoy_xs(data, metadata, read_parameters(data)["njoy"],
+                    ids, 600.0, summary["energy_ev"], base.path, Path(directory))
+                provenance = _native_provenance(result, ids, "njoy", 600.0, summary["energy_ev"], metadata)
+            self.assertEqual(provenance["engine"], "njoy")
+            self.assertEqual(provenance["processing_emax_ev"], 5.0)
+            self.assertEqual(result.total_barn.shape, (2, 1000))
+            self.assertTrue(np.all(result.total_barn >= result.inelastic_barn))
+        self.assertEqual(dataset._sha256(source), before)

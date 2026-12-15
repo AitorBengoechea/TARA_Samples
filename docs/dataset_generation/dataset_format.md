@@ -164,3 +164,51 @@ The original inputs may be removed after successful generation without
 invalidating the catalog. The manifest is atomically replaced.
 
 See [physical thermodynamics](thermodynamics.md) for all statistical, histogram and unit conventions. The documentation renderer reads stored data; presentation percentages never change the dataset.
+
+## Approximate ensemble cross-section coverage
+
+New current fixed-VDOS solid production files store an additive
+`/ensemble/cross_sections` group and the root metadata flag
+`has_ensemble_cross_sections=true`. Unchanged historical schema-6 files may
+omit both; the current publication storage gate requires both for newly
+published or replaced material files. No material schema version is changed.
+
+The data describe only the Kennard–Stone coverage subset of the accepted
+stochastic population. At each of 293.6, 600, 900 and 1200 K, the generator
+selects up to the configured count (production default 1000) independently
+from the complete temporary thermodynamic matrix. It computes the separate
+reference and selected stochastic XS on the existing 1000-point logarithmic
+incident-energy grid from 1e-5 to 1 eV. Total and inelastic thermal scattering
+are expressed in barns, excluding absorption.
+
+```text
+/ensemble/cross_sections
+  temperatures_k           float64 (4,), K
+  energy_ev                float64 (1000,), eV
+  selected_sample_ids      int64 (4, selected_count), original positive IDs
+  total/
+    reference, mean, std, min, max    float64 (4, 1000), barn
+  inelastic/
+    reference, mean, std, min, max    float64 (4, 1000), barn
+  @accepted_samples
+  @requested_samples
+  @source_dataset_id
+  @provenance_json
+  @selection and population conventions
+```
+
+The reference (sample 0) is excluded from the equal-weighted stochastic
+moments. The standard deviation uses ddof=0. Selected IDs are sorted,
+unique and bound to the original dataset. The recorded engine provenance
+for each temperature includes the TARA and backend runtime, ordered
+selected-input-set SHA-256 (including reference), principal atom count,
+and, for NJOY, the verified neutron evaluation checksum and full 5 eV
+THERMR configuration (nbin=16, tolerance=0.001). Direct NCrystal model
+cross sections are per atom; NJOY uses its native principal-scatterer
+convention. These are different numerical models, not asserted equivalent.
+
+Individual stochastic cross-section curves, temporary property rows,
+prepared NCMAT and MF7 tapes are not published. The stored mean and
+standard deviation describe the selected coverage subset, not an unbiased
+estimate of the complete ensemble distribution; the observed range is
+not a guaranteed bound on all accepted samples.

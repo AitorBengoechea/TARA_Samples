@@ -3,7 +3,9 @@
 This is a development and CI dataset, not a public scientific dataset.
 It uses the current production generator, the registered graphite sources,
 5,000 stochastic candidates (independent of the public generation budget)
-and fixed seed 42. Duplicate rejection and all
+and fixed seed 42. It uses 50 selected stochastic XS samples per
+characterization temperature, rather than the production default of 1000.
+Duplicate rejection and all
 native production acceptance checks remain active. At least 1,000 accepted
 samples are required for the maximum-request integration regression.
 

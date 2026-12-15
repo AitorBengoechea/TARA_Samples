@@ -101,6 +101,9 @@ def validate_current_storage(info, metadata, summary, energy, density):
     _validate_provenance(info, metadata)
     _check_sample_ids(info)
     _check_multipliers(info)
+    from dataset_generation.persistence.ensemble_cross_sections import validate_stored_xs
+    validate_stored_xs(info, metadata, lambda _: None,
+                       accepted_samples=summary["n_samples"], required=True)
 
 
 def validate_publication_dataset(path: Path) -> dict:
