@@ -255,7 +255,16 @@ class NativeCrossSectionTests(unittest.TestCase):
         print("XS_NATIVE_TIMING=" + json.dumps(json.loads(output.getvalue()), sort_keys=True), flush=True)
         return result
 
-    def test_native_both_backends_and_parallel_parity(self):
+    def test_native_njoy_and_parallel_parity(self):
+        """Qualify the NJOY-generated bundle and both XS paths."""
+        self._check_native_xs(("njoy",))
+
+    def test_native_ncrystal_and_parallel_parity(self):
+        """Qualify the NCrystal-generated bundle and both XS paths."""
+        self._check_native_xs(("ncrystal",))
+
+    def _check_native_xs(self, backends):
+        """Apply the original independent controls to each requested backend."""
         from tara_samples import Ensemble, dataset
         from tara_samples.export import ensemble_xs, neutron_input, pipeline, report_xs
         from dataclasses import replace
@@ -276,7 +285,7 @@ class NativeCrossSectionTests(unittest.TestCase):
             root = Path(directory)
             with neutron_input.resolve(metadata, parent=root) as resolved:
                 base = resolved.path
-                for backend in ("njoy", "ncrystal"):
+                for backend in backends:
                     scratch = root / backend
                     scratch.mkdir()
                     bundle = scratch / "request.zip"
