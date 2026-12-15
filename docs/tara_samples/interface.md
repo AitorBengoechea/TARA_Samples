@@ -117,7 +117,8 @@ scientific download; its success means only that the demonstration finished.
 Real adapters must validate inputs server-side, protect request status and
 download access, and publish only after all required validation succeeds.
 The public Pages frontend simulates graphite requests of 1–10 samples. The
-local launcher checks sample availability through the shared selector.
+local launcher accepts 1–1,000 stochastic samples plus the automatic reference
+and checks sample availability through the shared selector.
 
 For development only, run the adapter tests from the managed Python environment:
 

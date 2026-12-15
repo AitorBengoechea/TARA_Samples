@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 45
     env:
       # Update deliberately after qualifying a new common TARA revision.
-      TARA_COMMIT: 9946f6561f85a04e302e58bf131493bfc47a1750
+      TARA_COMMIT: d69fd260c010c20092e70913539fa0770c785974
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
       MKL_NUM_THREADS: '1'

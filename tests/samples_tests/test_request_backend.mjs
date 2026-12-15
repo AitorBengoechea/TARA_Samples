@@ -8,8 +8,9 @@ const input = {material: 'graphite', temperature_k: 293.6, count: 10};
 
 test('input validation preserves the three scientific inputs', () => {
   assert.deepEqual(validateRequest(input), input);
+  assert.deepEqual(validateRequest({...input, count:1000}), {...input, count:1000});
   for (const change of [{material:'liquid'}, {temperature_k:0}, {temperature_k:Infinity},
-    {temperature_k:'293.6'}, {count:0}, {count:Number.MAX_SAFE_INTEGER + 1}, {count:2.5}]) {
+    {temperature_k:'293.6'}, {count:0}, {count:1001}, {count:Number.MAX_SAFE_INTEGER + 1}, {count:2.5}]) {
     assert.throws(() => validateRequest({...input, ...change}));
   }
 });

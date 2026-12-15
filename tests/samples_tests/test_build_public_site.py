@@ -69,6 +69,7 @@ class BuildPublicSiteTests(unittest.TestCase):
                             '<h2 id="selection">Ensemble selection</h2>',
                             '<h2 id="spectra">Vibrational spectra</h2>',
                             '<h2 id="thermo">Thermodynamic properties at 293.6 K</h2>',
+                            '<h2 id="xs-heading">Thermal neutron scattering cross sections at 293.6 K</h2>',
                             '<h2 id="validation">Verification</h2>',
                             '<h2 id="provenance">Scientific and software provenance</h2>'):
                 self.assertIn(heading, example)
@@ -89,9 +90,11 @@ class BuildPublicSiteTests(unittest.TestCase):
             self.assertIn('id="report-disclosures"', example)
             self.assertIn('main > section.section:not([aria-labelledby="evaluation"])', example)
             self.assertIn('@media screen{.section-content.is-collapsed{display:none}}', example)
-            for mode in ('band', 'curves', 'reference'):
-                self.assertIn(f'data-mode="{mode}"', example)
-            self.assertNotIn('data-mode="single"', example)
+            self.assertNotIn('data-mode=', example)
+            self.assertNotIn('curves-layer', example)
+            self.assertIn('id="xs-total-range-band"', example)
+            self.assertIn('id="xs-inelastic-sd-band"', example)
+            self.assertIn('Synthetic example only; no ENDF or NJOY calculation was performed.', example)
             self.assertNotIn('sample-select', example)
             self.assertNotIn('sample-picker', example)
             self.assertIn('bash export_ensemble vdos', example)

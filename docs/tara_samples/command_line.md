@@ -5,8 +5,10 @@
 Direct scientific Python usage and the export CLI require a compatible
 scientific environment using Python 3.13 or newer.
 
-The local interface and CLI both validate the requested count against the
-available candidates and report a shortage if too few samples qualify. For
+The local interface, Python ENDF request API and CLI accept 1–1,000 stochastic
+samples plus the automatic unperturbed reference. The candidate population
+is not limited by this request bound. Counts are also checked against the
+available candidates and a shortage is reported if too few samples qualify. For
 example, after managed installation on Linux/WSL, generate 10 stochastic
 graphite samples from the repository root (dataset with a public source declaration):
 
@@ -53,6 +55,53 @@ The commands above are alternatives: run `all` in a fresh output directory inste
 
 The equivalent Python module is `python -m tara_samples.ensemble /path/to/ensemble.h5 info`. Python callers can use `from tara_samples import Ensemble` to access the extracted portable file; its methods operate on export indices, not original dataset IDs. An adjacent manifest is checked when available. `Ensemble(path).vdos_statistics()` reads the stored selected-only energy grid (eV), mean, population SD and extrema (inverse eV) and selected count without TARA or replay. It returns `None` for historical portable files without these optional statistics. See [native portable ensemble tests](validation.md#portable-ensemble).
 
+## On-demand XS export
+
+Keep the original `samples/` directory and the adjacent `ensemble.h5` and
+`manifest.json` from an archive containing the ordered ENDF checksum.
+Supply the exact base neutron ENDF used for the archived ACE check (its digest
+is in `ace_validation.base_endf_sha256`). Use the recorded TARA version/revision,
+NJOY executable SHA-256 and endf-parserpy version. No automatic download is
+performed for XS replay. Historical archives lacking the ordered checksum
+remain readable for the existing portable exports, but are not eligible for
+verified XS export.
+
+```bash
+bash export_ensemble xs --base-endf /path/to/neutron.endf \
+  --njoy-exec /path/to/njoy
+# Alternatively, on a fresh output directory:
+mkdir xs-custom
+bash export_ensemble xs --base-endf /path/to/neutron.endf \
+  --njoy-exec /path/to/njoy --energy-file energies.txt \
+  --n-jobs 4 --output-dir xs-custom
+```
+
+The default array is 1,000 log-spaced incident energies from 10^-5 to 1 eV.
+The optional energy file contains one energy in eV per line, without a header.
+Custom order and repeated values are preserved. Positive energies must be
+within the qualified native processing support, at most 5 eV. Unsupported
+coordinates fail explicitly. The two CSVs, `xs_total.csv` and `xs_inelastic.csv`,
+contain `energy_ev,sample_0,...,sample_N` with cross sections in barns.
+Both are published together, without overwriting existing files.
+The `all` command deliberately excludes XS. For repeated usage set
+`TARA_SAMPLES_BASE_ENDF` and `TARA_NJOY_EXEC` to the verified local paths.
+
+```python
+import numpy as np
+from tara_samples import Ensemble
+
+ensemble = Ensemble("ensemble.h5")
+energy = np.geomspace(1e-5, 5.0, 2000)
+result = ensemble.cross_sections(energy, base_endf="/path/to/neutron.endf",
+                                 njoy_exec="/path/to/njoy", n_jobs=-1)
+# result.total_barn and result.inelastic_barn: rows are export indices,
+# columns follow result.energy_ev exactly.
+```
+
+Use `ensemble.export_xs(directory, energy, base_endf=..., njoy_exec=...)`
+to write the CSV pair directly. The original source dataset and MF7
+regeneration are not needed. See [scientific XS conventions](endf_export.md#thermal-scattering-cross-sections).
+
 ## Base neutron evaluation
 
 New schema-6 datasets with `external_sources` version 1 identify the exact
@@ -81,9 +130,10 @@ comparator reports this difference rather than silently ignoring it.
 Keep the dataset and base ENDF immutable during each request. New declared
 inputs are snapshotted in a private temporary directory and removed after
 success or ordinary failure. Direct and local execution retain the snapshot
-through packaging. Hosted validation removes the snapshot after creating the
-accepted receipt; the separate packaging stage uses only the validated files
-and receipt and performs no additional ACE conversion. Export compares
+through packaging. Hosted validation removes the snapshot after calculating the report XS
+and creating the accepted receipt; the separate packaging stage uses the
+validated files and checksum-bound temporary summary and performs no
+additional ACE or XS processing. Export compares
 the dataset digest at the start and end of dataset use. The staged route binds
 generation to the selection plan and validation/publication to the generated
 file hashes. ACE checks its first sample and the base ENDF during conversion and

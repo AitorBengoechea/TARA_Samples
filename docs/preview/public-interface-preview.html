@@ -34,7 +34,7 @@ if (local) {
   document.title = 'TARA Samples — Local execution';
   $('mode-label').textContent = 'Local graphical application';
   $('mode-notice').textContent = 'Development dataset — not an officially qualified nuclear data evaluation. Prototype under development.';
-  $('count').removeAttribute('max');
+  $('count').max = '1000';
   closeApp.hidden = false;
 }
 function readRequest() {

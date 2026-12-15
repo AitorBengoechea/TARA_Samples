@@ -29,7 +29,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("material", help="Material ID in materials/manifest.json")
     parser.add_argument("temperature", type=float, help="ENDF calculation temperature in kelvin")
-    parser.add_argument("count", type=int, help="Number of stochastic samples")
+    parser.add_argument("count", type=int, help="Number of stochastic samples (1–1000)")
     parser.add_argument("output", type=Path, help="Path to a new ZIP file")
     parser.add_argument("--base-endf", type=Path,
                         help="Local neutron ENDF override (otherwise use dataset source provenance)")
@@ -56,6 +56,7 @@ def main() -> None:
         )
 
     try:
+        selection_plan.validate_request_count(args.count)
         if args.profile is None:
             run()
         else:

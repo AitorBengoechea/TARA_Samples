@@ -527,8 +527,7 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
     _check_writer(backend, sample_writer, elastic_mode)
     if n_jobs is None:
         n_jobs = -1 if backend == "njoy" else 1
-    if count < 1:
-        raise ValueError("At least one stochastic sample is required.")
+    selection_plan.validate_request_count(count)
     if backend == "ncrystal":
         workers = ncrystal_mf7.resolve_workers(sample_writer, n_jobs, count)
         if n_jobs != 1:

@@ -43,6 +43,7 @@ def select(material, temperature, count, seed, *, statistical=False, n_jobs=1):
 def generate(plan, work, njoy_exec="njoy", *, progress=None, n_jobs=1, combine_validation=False,
              ace_base=None, ace_results=None):
     """Generate files; local execution may validate inside the same worker pool."""
+    selection_plan.validate_request_count(len(plan["sample_ids"]))
     workers = parallel_tasks.worker_count(n_jobs, len(plan["sample_ids"]) + 1)
     if (ace_base is None) != (ace_results is None) or (ace_base is not None and not combine_validation):
         raise ValueError("Overlapping ACE requires combined local generation and validation.")
@@ -107,7 +108,8 @@ def _read_generation(work, plan):
     if record["plan"] != plan:
         raise ValueError("Generation record does not match the selection plan.")
     ids = plan["sample_ids"]
-    if not ids or ids != sorted(set(ids)) or ids[0] <= 0:
+    selection_plan.validate_request_count(len(ids))
+    if ids != sorted(set(ids)) or ids[0] <= 0:
         raise ValueError("Invalid selection plan.")
     ids = [*ids, 0]
     files = {sample_id: work / f"sample_{sample_id:06d}.endf" for sample_id in ids}

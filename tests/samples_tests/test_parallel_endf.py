@@ -18,6 +18,7 @@ from tests.samples_tests import compare_endf_bundles
 from tara_samples.execution import parallel_tasks, performance
 from tara_samples.export import pipeline as export, hosted_endf
 from .test_portable_ensemble import write_ensemble_fixture
+from .test_report_xs import fixture_report_xs
 
 # Load C-extension dependencies before any sys.modules fixture snapshots;
 # re-importing PyTables after a mock restores sys.modules can break Col identity.
@@ -328,16 +329,19 @@ class ParallelExportTests(unittest.TestCase):
         with (patch.object(export, '_dataset_path', return_value=dataset),
               patch.object(export.portable_ensemble, 'write_ensemble', side_effect=write_ensemble_fixture),
               patch.object(export, '_runtime_provenance', return_value={}),
+              patch.object(export.report_xs, 'calculate', side_effect=fixture_report_xs) as xs,
               redirect_stdout(io.StringIO())):
             with self.assertRaisesRegex(RuntimeError, 'ACE failed'):
                 export.generate_bundle('graphite', 293.6, 4, output, seed=42,
                                        base_endf=base, njoy_exec='fake', n_jobs=2)
             self.assertFalse(output.exists())
+            xs.assert_not_called()
             base.write_bytes(b'base')
             serial = self.root / 'serial.zip'
             for jobs, target in ((1, serial), (2, output)):
                 export.generate_bundle('graphite', 293.6, 4, target, seed=42,
                                        base_endf=base, njoy_exec='fake', n_jobs=jobs)
+            self.assertEqual([call.kwargs['n_jobs'] for call in xs.call_args_list], [1, 2])
             self.assertTrue(compare_endf_bundles.compare(serial, output)['exact_match'])
             output.unlink()
             # Successful early ACE must not allow publication if another tape fails.
@@ -350,6 +354,7 @@ class ParallelExportTests(unittest.TestCase):
                 export.generate_bundle('graphite', 293.6, 4, output, seed=42,
                                        base_endf=base, njoy_exec='fake', n_jobs=2)
             self.assertFalse(output.exists())
+            self.assertEqual(xs.call_count, 2)
 
     def test_unified_pool_propagates_failed_validation(self):
         dataset, metadata = self._dataset_fixture()
@@ -389,7 +394,7 @@ class ParallelExportTests(unittest.TestCase):
         work = self.root / "valid"
         raw = self._raw([*ids, 0], work, 2)
         base = self.root / "base.endf"
-        base.touch()
+        base.write_bytes(b"base")
         plan = {"sample_ids": ids, "temperature_k": 293.6, "material": "graphite",
                 "dataset_id": "fixture", "dataset_sha256": "digest", "selection_seed": 42}
         record = {"runtime": {}, "metadata": {"nuclear_data_library": "JEFF-4.0", "state": "solid", "n_samples": 100}}
@@ -399,6 +404,7 @@ class ParallelExportTests(unittest.TestCase):
               patch.object(hosted_endf, "_read_generation", return_value=(record, raw)),
               patch.object(export, "_runtime_provenance", return_value={}),
               patch.object(export, "_validate_ace", return_value="ace") as ace,
+              patch.object(export.report_xs, "calculate", side_effect=fixture_report_xs) as xs,
               redirect_stdout(io.StringIO())):
             receipt = hosted_endf.validate(plan, work, base, n_jobs=2,
                                            progress=lambda *args: updates.append(args))
@@ -406,3 +412,9 @@ class ParallelExportTests(unittest.TestCase):
         self.assertEqual([x["sample_id"] for x in receipt["manifest"]["samples"]], ids)
         ace.assert_called_once()
         self.assertEqual(ace.call_args.args[0], raw[ids[0]])
+        xs.assert_called_once()
+        self.assertEqual(xs.call_args.kwargs["n_jobs"], 2)
+        self.assertEqual(xs.call_args.args[1], {i: (raw[i], 293.6) for i in [0, *ids]})
+        payload = (work / "report-xs.json").read_bytes()
+        self.assertEqual(receipt["xs_report_sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(json.loads(payload)["source_sample_ids"], [0, *ids])

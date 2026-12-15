@@ -14,8 +14,9 @@ The ZIP manifest identifies the engines that actually ran in `engine_roles`:
 TARA and the observed NJOY executable SHA-256. A matching managed installation
 receipt additionally supplies `njoy_release` and `njoy_commit`; an external or
 hosted binary without a verified build receipt has no inferred release or
-source revision. NCrystal and endf-parserpy versions are recorded by the
-NCrystal export route only. Native runtime identity is checked before and after
+source revision. NCrystal generation records NCrystal and endf-parserpy versions;
+the XS report provenance records the parser version for both generation backends.
+Native runtime identity is checked before and after
 processing. Nuclear data library releases remain separate from software versions.
 The portable selected HDF5 dataset records TARA replay provenance without the
 ENDF/ACE engine identity. Historical datasets and bundles remain readable.
@@ -25,16 +26,40 @@ ENDF/ACE engine identity. Historical datasets and bundles remain readable.
 The evaluation summary remains visible. Subsequent sections can be expanded
 independently using their headings. Printing or saving as PDF includes the
 content of all sections; without JavaScript all section content is visible.
-The vibrational spectra section offers variability, overlay and reference
-views for both seeded and statistical selections. Variability describes only
-the selected stochastic spectra: pointwise mean, mean ± population standard
-deviation (ddof=0), and observed minimum–maximum. The reference is excluded
-from these statistics; density outside physical support is zero for this
-summary only. The lower SD display bound is clipped at zero. These bands are
-not percentile intervals or experimentally qualified uncertainty bounds. The
-overlay contains up to 12 previews. To obtain all individual spectra, extract
-the portable archive and run `bash export_ensemble vdos` in a compatible
-environment. The CSV includes the reference and every selected spectrum.
+The vibrational spectra and thermal scattering cross-section sections provide
+static variability indicators for seeded and statistical selections: reference,
+pointwise mean, mean ± population standard deviation (ddof=0), and observed
+minimum–maximum. All selected stochastic evaluations are weighted equally,
+excluding the reference. For VDOS statistics only, density outside physical
+support is zero. The lower SD display bound is clipped at zero. These bands
+are descriptive, not percentile intervals or experimentally qualified
+uncertainty bounds. Individual curves are not embedded. Extract the archive
+and use the numerical exports to produce your own plots.
+
+## Thermal scattering cross sections
+
+After ENDF validation and the ACE spot check, TARA orchestrates NJOY THERMR
+on the exact staged evaluations, regardless of the MF7 generation backend.
+The total thermal scattering cross section is elastic plus inelastic, without
+absorption. Values are in barns in the native THERMR principal-scatterer
+convention. The requested temperature, exact neutron input, actual software
+identity and accepted source sample IDs are preserved. XS calculations do
+not independently qualify the underlying nuclear data.
+
+The report uses 1,000 logarithmically spaced incident energies from 10^-5 to
+1 eV. The native processing controls are nbin=16 and tolerance=0.001, with
+a 5 eV THERMR limit except for the specifically qualified graphite 293.6 K
+source/runtime fingerprint, for which the report uses 1.5 eV. This reduced
+range is not a general material or runtime qualification. Bragg-edge detail
+can be under-resolved by the report grid. Explicit numerical exports use
+5 eV processing; the user's positive energy coordinates within native support
+(up to 5 eV) are preserved without sorting or resampling.
+
+The manifest records `xs_report` processing provenance and
+`xs_endf_set_sha256`, a SHA-256 over the compact JSON array of
+[original sample ID, ENDF SHA-256] pairs in export-index order. No individual
+XS matrices or transient summary JSON are added to the archive or HDF5.
+See the [on-demand XS export instructions](command_line.md#on-demand-xs-export).
 
 ## Thermodynamic report statistics
 
