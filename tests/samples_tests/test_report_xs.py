@@ -72,6 +72,15 @@ class ReportXSRenderingTests(_Fixture, unittest.TestCase):
             self.assertEqual(len(svg.findall('.//{http://www.w3.org/2000/svg}polyline')), 2)
         report_xs.validate(self.manifest, self.summary, self.files)
 
+    def test_shared_plot_preserves_report_svg_and_standalone_dimensions(self):
+        grid, row = self.summary["energy_ev"], self.summary["total"]
+        svg = report_xs.figure_svg(grid, row, "total", "Total")
+        self.assertEqual(report_xs._chart(grid, row, "total", "Total"),
+                         '<div class="figure">' + svg + '</div>')
+        standalone = report_xs.figure_svg(grid, row, "total", "Total", standalone=True)
+        self.assertEqual(standalone.replace(' width="780" height="356"', '', 1), svg)
+        self.assertEqual(ET.fromstring(standalone).attrib['viewBox'], '0 0 780 356')
+
     def test_rejects_mismatched_inputs_and_provenance(self):
         for edit in (lambda s: s.update(dataset_id="wrong"),
                      lambda s: s.update(source_sample_ids=[0, 42, 7]),

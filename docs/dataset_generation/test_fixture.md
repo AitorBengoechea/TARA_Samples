@@ -58,6 +58,34 @@ The normal published catalogue is unchanged and remains the default. Unit and
 historical compatibility tests retain their existing purpose-built inputs;
 public catalogue/documentation validation still checks the public files.
 
+## Preview selected cross-section variability
+
+The material documentation generator reads the stored XS summary without
+recalculating cross sections or modifying the HDF5. Use the verified fixture
+runner to create a private standalone preview alongside the current fixture
+run; the published graphite page and figures are not touched.
+
+```bash
+.tara-local/venv/bin/python -m tools.generate_test_fixture --run -c '
+import os
+from pathlib import Path
+from tools.update_material_documentation import generate
+root = Path(os.environ["TARA_SAMPLES_TEST_MATERIALS"]).parent
+(root / "docs").mkdir(exist_ok=True)
+generate(root, selected="graphite")
+generate(root, selected="graphite", check=True)
+print(root / "docs/materials/graphite.html")
+'
+```
+
+If using a non-default fixture workspace, pass `--workspace PATH` before
+`--run`. Open the printed HTML file locally. It embeds the total and
+inelastic thermal-scattering plots for each of the four temperatures and
+identifies the subset size and recorded backend. The bands characterize
+the selected thermodynamic-coverage subset, not the full stochastic
+population. A historical dataset without a stored XS summary retains the
+existing pending-characterization section. Do not commit private previews.
+
 ## Pull-request integration
 
 The native workflow installs the pinned common TARA revision and qualified

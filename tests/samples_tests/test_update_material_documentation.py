@@ -143,6 +143,126 @@ class MaterialDocumentationTests(unittest.TestCase):
         self.assertIn('Energy-resolved VDOS characterization — pending', page.read_text())
         doc.generate(self.root, check=True)
 
+    def _write_xs(self, *, engine='ncrystal'):
+        """Write a realistic-shape synthetic coverage summary through the production writer."""
+        from dataset_generation.persistence.ensemble_cross_sections import write_ensemble_xs
+        from tests.generator_tests.fixtures.cross_sections import xs_summary
+        self.metadata.update(tara_version='1.1.17', tara_commit='a'*40,
+                             has_ensemble_cross_sections=True)
+        summary = xs_summary(self.metadata, accepted=3, requested=2)
+        profile = .3 + np.sqrt(.01 / summary['energy_ev'])
+        for channel in ('total', 'inelastic'):
+            mean = summary[channel]['mean'] * profile
+            summary[channel].update(reference=1.15*mean, mean=mean,
+                                     std=.09*mean, min=.8*mean, max=1.2*mean)
+        if engine == 'njoy':
+            self.metadata['external_sources'] = {'sources': {'neutron_endf': {'sha256':'b'*64}}}
+            self.entry['available_engines'] = ['ncrystal', 'njoy']
+            self.manifest.write_text(json.dumps({'materials':[self.entry]}))
+            for record in summary['provenance']:
+                record.update(engine='njoy', input_kind='generated_mf7_endf', principal_atom_count=1,
+                              base_endf_sha256='b'*64, processing_emax_ev=5., nbin=16, tolerance=.001,
+                              runtime={'engine':'njoy', 'tara_version':'1.1.17', 'tara_commit':'a'*40,
+                                       'njoy_sha256':'c'*64, 'endf_parserpy_version':'0.19.0',
+                                       'njoy_release':'2016.78'})
+        with tables.open_file(self.path, 'a') as f:
+            if engine == 'njoy':
+                f.create_group(f.root.reconstruction, 'njoy')
+            f.create_array(f.root.reconstruction._f_get_child(engine), 'parameters_json',
+                           np.frombuffer(b'{}', dtype=np.uint8))
+            write_ensemble_xs(f, summary, accepted_samples=3, metadata=self.metadata)
+            f.root._v_attrs.metadata_json = json.dumps(self.metadata)
+        return summary
+
+    def test_stored_xs_all_temperatures_and_standalone_page(self):
+        from base64 import b64encode
+        from tools.build_material_site import build
+        from tools import ensemble_xs_documentation as xs_doc
+
+        doc.generate(self.root)
+        page = self.root/'docs/materials/testium.html'
+        figures = self.root/'docs/materials/figures/testium'
+        reference = (figures/'reference_vdos.svg').read_bytes()
+        self.assertIn('Characterization pending', page.read_text())
+        self.assertNotIn('xs-temperature-panels', page.read_text())
+        summary = self._write_xs()
+        before = self.path.read_bytes(), self.manifest.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            doc.generate(self.root, check=True)
+        outputs = doc.generate(self.root)
+        self.assertEqual(outputs, doc.generate(self.root, check=True))
+        html = page.read_text()
+        self.assertIn('Approximate cross-section variability', html)
+        self.assertIn('2 of 3 accepted stochastic samples', html)
+        self.assertIn('Kennard–Stone coverage', html)
+        self.assertIn('not the complete ensemble XS distribution', html)
+        self.assertIn('not guaranteed to contain all accepted samples', html)
+        self.assertIn('NCrystal 4.4.6', html)
+        self.assertIn('not calculated from delivered ENDF files', html)
+        self.assertIn('barns per atom', html)
+        self.assertIn('Cross-section calculation temperature', html)
+        self.assertIn('temperature-tables', html)  # existing independent selector
+        self.assertEqual(html.count('data:image/svg+xml;base64,'), 9)
+        for index, temperature in enumerate(summary['temperatures_k']):
+            self.assertIn(f'id="xs-temperature-{index}"', html)
+            self.assertIn(f'<summary>{temperature:g} K</summary>', html)
+            for channel, label in xs_doc.CHANNEL_LABELS.items():
+                name = f'ensemble_xs_{channel}_t_{index:04d}.svg'
+                raw = (figures/name).read_bytes()
+                self.assertTrue(raw.startswith(doc.MARKER.encode()))
+                svg = ElementTree.fromstring(raw)
+                self.assertEqual(svg.attrib['width'], '780')
+                self.assertIn(f'{label} — {temperature:g} K', svg.attrib['aria-label'])
+                for field, length in (('reference',1000), ('mean',1000),
+                                      ('range-band',2000), ('sd-band',2000)):
+                    line = svg.find(f'.//*[@id="xs-{channel}-t{index:04d}-{field}"]')
+                    points = line.attrib['points'].split()
+                    self.assertEqual(len(points), length)
+                    self.assertEqual(points[0].split(',')[0], '104.00')
+                    self.assertEqual(points[999].split(',')[0], '750.00')
+                self.assertIn(b64encode(raw).decode('ascii'), html)
+        self.assertEqual((figures/'reference_vdos.svg').read_bytes(), reference)
+        dest = self.root/'site'
+        build(self.root, dest, 'a'*64)
+        self.assertIn('xs-temperature-panels', (dest/'materials/testium.html').read_text())
+        self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+        # Historical replacement removes only generated XS assets.
+        with tables.open_file(self.path, 'a') as f:
+            f.remove_node('/ensemble/cross_sections', recursive=True)
+            self.metadata.pop('has_ensemble_cross_sections')
+            f.root._v_attrs.metadata_json = json.dumps(self.metadata)
+        authored = figures/'authored.svg'
+        authored.write_text('keep')
+        with self.assertRaisesRegex(ValueError,'stale'):
+            doc.generate(self.root, check=True)
+        doc.generate(self.root)
+        self.assertFalse(list(figures.glob('ensemble_xs_*.svg')))
+        self.assertEqual(authored.read_text(), 'keep')
+        self.assertNotIn('xs-temperature-panels', page.read_text())
+        self.assertIn('Characterization pending', page.read_text())
+
+    def test_xs_njoy_provenance_is_displayed_without_ncrystal_claim(self):
+        self._write_xs(engine='njoy')
+        doc.generate(self.root)
+        page=(self.root/'docs/materials/testium.html').read_text()
+        self.assertIn('NJOY 2016.78: generated MF7 and THERMR', page)
+        self.assertIn('native principal-scatterer convention', page)
+        self.assertIn('NATOM = 1', page)
+        self.assertNotIn('direct model XS from reconstructed NCMAT', page)
+
+    def test_invalid_xs_fails_without_rewriting_documentation(self):
+        self._write_xs()
+        doc.generate(self.root)
+        page=self.root/'docs/materials/testium.html'
+        before=page.read_bytes()
+        with tables.open_file(self.path, 'a') as f:
+            f.root.ensemble.cross_sections.selected_sample_ids[0,1] = 1
+        dataset=self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError,'selected original sample IDs'):
+            doc.generate(self.root)
+        self.assertEqual(page.read_bytes(), before)
+        self.assertEqual(self.path.read_bytes(), dataset)
+
     def test_invalid_vdos_fails_without_rewriting_documentation(self):
         self._write_vdos()
         doc.generate(self.root)
