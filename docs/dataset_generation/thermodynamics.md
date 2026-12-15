@@ -127,3 +127,33 @@ in root `metadata_json`. Older schema-6 files may omit the group and flag;
 new solid production requires both. Individual property rows are temporary
 and are not published. Bivariate visualization and nonlinear dependence
 characterization are not currently supplied.
+
+## Thermodynamic coverage selection for XS characterization
+
+The generator's temporary accepted-property matrix can be passed directly to
+`dataset_generation.analysis.kennard_stone.select_xs_sample_ids`. The selector
+returns increasing, unique original stochastic IDs per characterization
+temperature, in the existing temperature order (293.6, 600, 900, 1200 K).
+Row zero of the matrix corresponds to sample ID 1; the independent reference
+is not included. When the requested count exceeds the accepted population,
+all accepted IDs are returned.
+
+At each temperature, the six independent and six applicable dependent
+properties are standardized using the complete accepted population
+(population standard deviation, ddof=0). Constant columns contribute zero
+distance. The initial point is farthest from the standardized centroid,
+and the second is farthest from that point. This deterministic initialization
+approximates the globally farthest pair. Subsequent steps maximize the minimum
+squared Euclidean distance to the selected set, with exact ties resolved by
+the lowest original ID.
+
+This coverage-oriented selection intentionally does not preserve probability
+density; it cannot establish the complete ensemble's XS distribution or
+guarantee that its extrema are captured. Auxiliary memory scales linearly
+with the accepted population: one temperature-specific standardized matrix,
+two one-dimensional distance arrays and one-column standardization
+temporaries. No all-pairs distance matrix is constructed.
+
+XS-D01 provides only the selector. Native XS calculation and persistence are
+introduced separately; no generation output or existing HDF5 contract is
+changed by this step.

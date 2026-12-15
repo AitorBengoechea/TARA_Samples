@@ -15,6 +15,9 @@ MATERIALS_ROOT = DATASET_ROOT / "generated_materials"
 # All selected materials must use the same reference library (set in <material_id>.toml).
 SELECTED_MATERIALS = None
 
+# Approximate thermal-scattering XS coverage per characterization temperature.
+XS_CHARACTERIZATION_SAMPLES = 1000
+
 
 def is_positive_temperature(value) -> bool:
     """Check a finite positive real-valued temperature (excluding booleans)."""

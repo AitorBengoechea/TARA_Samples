@@ -109,12 +109,13 @@ class ProvenanceTests(unittest.TestCase):
                 "dataset_generation/reporting/provenance.py", "dataset_generation/analysis/fixture.py",
                 "tara_samples/__init__.py", "tara_samples/_shared/fixture.py",
                 "tara_samples/local/ui.py")]
+            files.extend(root / name for name in provenance.XS_ADAPTER_SOURCE_PATHS)
             for i, path in enumerate(files):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"# fixture {i}\n")
             with patch.object(provenance, "__file__", str(files[4])):
                 first = provenance._generator_sha256()
-                for path in (files[0], files[1], files[2], files[5], files[6], files[7]):
+                for path in (files[0], files[1], files[2], files[5], files[6], files[7], *files[9:]):
                     path.write_text("# changed executed implementation\n")
                     changed = provenance._generator_sha256()
                     self.assertNotEqual(changed, first)

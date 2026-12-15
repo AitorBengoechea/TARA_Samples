@@ -392,6 +392,50 @@ class StreamingIntegrationTests(unittest.TestCase):
                 self.assertEqual(read_ensemble_thermodynamics(b, accepted_samples=4),
                                  (summarize_ensemble(expected, refs), histogram_ensemble(expected, refs)))
             self.assertFalse(list(root.glob("ensemble_properties_*.bin")))
+            # The new XS stage must see the complete staged compact layout and
+            # the exact accepted, aligned temporary thermodynamic rows.
+            from dataset_generation.analysis import ensemble_cross_sections as xs_analysis
+            from tara_samples._shared.ensemble_cross_sections import read_optional_ensemble_xs
+            from tests.generator_tests.fixtures.cross_sections import xs_summary
+
+            def characterize(dataset, metadata, reconstruction, values, requested, **kwargs):
+                self.assertEqual(metadata["n_samples"], 4)
+                self.assertEqual(json.loads(dataset.root._v_attrs.metadata_json)["n_samples"], 4)
+                np.testing.assert_array_equal(dataset.root.samples.case_000001.block_000000.sample_id[:],
+                                              [1, 2, 3, 4])
+                np.testing.assert_array_equal(values, expected)
+                self.assertFalse(values.flags.writeable)
+                self.assertEqual(requested, 2)
+                return xs_summary(metadata, accepted=4, requested=2)
+
+            xs_meta = dict(meta, temperature_model="fixed_vdos", tara_version="1.1.17", tara_commit="a"*40)
+            xs_meta.pop("temperature_k")
+            self.settings.xs_sample_count = 2
+            xs_path = root / "xs.h5"
+            with patch.object(xs_analysis, "characterize_ensemble_xs", side_effect=characterize) as xs_call:
+                self.storage.write_dataset(self.settings, xs_path, self.reference,
+                                           [_FixtureConfig(), _FixtureConfig()], engines, xs_meta,
+                                           reference_characterization=characterization)
+                xs_call.assert_called_once()
+            with tables.open_file(path) as a, tables.open_file(xs_path) as b:
+                for leaf in a.walk_nodes("/", classname="Leaf"):
+                    np.testing.assert_array_equal(b.get_node(leaf._v_pathname).read(), leaf.read())
+                metadata = json.loads(b.root._v_attrs.metadata_json)
+                summary = read_optional_ensemble_xs(b, metadata, accepted_samples=4, required=True)
+                self.assertTrue(metadata["has_ensemble_cross_sections"])
+                self.assertEqual(summary["selected_sample_ids"].shape, (4, 2))
+            with patch.object(xs_analysis, "characterize_ensemble_xs",
+                              side_effect=RuntimeError("XS failure")):
+                failed_path = root / "failed-xs.h5"
+                with self.assertRaisesRegex(RuntimeError, "XS failure"):
+                    self.storage.write_dataset(self.settings, failed_path, self.reference,
+                                               [_FixtureConfig(), _FixtureConfig()], engines, xs_meta,
+                                               reference_characterization=characterization)
+            with tables.open_file(failed_path) as b:
+                self.assertNotIn("/ensemble/cross_sections", b)
+                self.assertNotIn("has_ensemble_cross_sections", json.loads(b.root._v_attrs.metadata_json))
+            self.assertFalse(list(root.glob("ensemble_properties_*.bin")))
+            del self.settings.xs_sample_count
             # A native or aggregation failure must release the temporary store
             # and prevent the staged file from acquiring final metadata.
             for stage in ("evaluate", "aggregate"):

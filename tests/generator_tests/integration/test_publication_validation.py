@@ -18,6 +18,8 @@ from dataset_generation.analysis.duplicate_descriptors import (
 from dataset_generation.analysis.ensemble_statistics import summarize_ensemble, histogram_ensemble
 from dataset_generation.persistence.ensemble_thermodynamics import write_ensemble_thermodynamics
 from dataset_generation.persistence.ensemble_vdos import write_ensemble_vdos
+from dataset_generation.persistence.ensemble_cross_sections import write_ensemble_xs
+from tests.generator_tests.fixtures.cross_sections import xs_summary
 from dataset_generation.persistence.inspection import inspect_dataset
 from dataset_generation.persistence.json_arrays import decode_json_array, write_json_array
 from dataset_generation.persistence.publication_validation import validate_publication_dataset
@@ -59,7 +61,7 @@ class PublicationValidationTests(unittest.TestCase):
                         tara_python_source_sha256=digest, source_sha256="0" * 64,
                         random_seed=42, sampling_configuration={"type": "default"},
                         has_reference_thermodynamics=True, has_ensemble_thermodynamics=True,
-                        has_ensemble_vdos=True,
+                        has_ensemble_vdos=True, has_ensemble_cross_sections=True,
                         thermodynamic_validation=dict(
                             temperature_k=VALIDATION_TEMPERATURE_K, relative_tolerance=RELATIVE_TOLERANCE,
                             properties=list(PROPERTY_NAMES), msd_mass_amu=MSD_MASS_AMU,
@@ -76,6 +78,7 @@ class PublicationValidationTests(unittest.TestCase):
             x, y = info.root.reference.energy_ev[:], info.root.reference.density_per_ev[:]
             write_ensemble_vdos(info, dict(energy_ev=x, mean_per_ev=y, std_per_ev=np.zeros_like(y),
                                           min_per_ev=y, max_per_ev=y), accepted_samples=4)
+            write_ensemble_xs(info, xs_summary(meta), accepted_samples=4, metadata=meta)
             info.root._v_attrs.metadata_json = json.dumps(meta)
 
     def assert_rejected_read_only(self, pattern):
@@ -130,6 +133,15 @@ class PublicationValidationTests(unittest.TestCase):
         self.metadata(has_ensemble_vdos=False)
         self.assertEqual(inspect_dataset(self.path, "graphite")["n_samples"], 4)
         self.assert_rejected_read_only("Missing required ensemble VDOS group")
+
+    def test_missing_xs_rejected_for_publication_but_legacy_readable(self):
+        self.complete()
+        with tables.open_file(self.path, "a") as info:
+            info.remove_node("/ensemble/cross_sections", recursive=True)
+        self.assert_rejected_read_only("XS metadata flag or group")
+        self.metadata(has_ensemble_cross_sections=False)
+        self.assertEqual(inspect_dataset(self.path, "graphite")["n_samples"], 4)
+        self.assert_rejected_read_only("Missing required ensemble XS group")
 
     def test_population_and_histogram_corruption_rejected(self):
         self.complete()
@@ -325,6 +337,7 @@ class PublicationValidationTests(unittest.TestCase):
                 check_collection(root, base=invalid)
 
     def test_replacement_regenerates_documentation_from_real_stored_values(self):
+        from base64 import b64encode
         from tools import update_material_documentation as documentation
         from tools.update_materials_readme import CATALOGUE_TEMPLATE, render_readme
         from xml.etree import ElementTree
@@ -369,11 +382,25 @@ class PublicationValidationTests(unittest.TestCase):
         self.assertNotIn("No stored physical thermodynamic summaries are available", updated)
         self.assertTrue((root / "docs/materials/graphite.html").is_file())
         figures = root / "docs/materials/figures/graphite"
-        ElementTree.parse(figures / "reference_vdos.svg")
-        self.assertEqual(updated.count("data:image/svg+xml;base64,"), 2)
+        # The complete publication now contains two VDOS and eight XS figures.
+        expected_figures = {"reference_vdos.svg", "ensemble_vdos.svg"}
+        for index, temperature in enumerate((293.6, 600., 900., 1200.)):
+            self.assertIn(f'id="xs-temperature-{index}"', updated)
+            self.assertIn(f"<summary>{temperature:g} K</summary>", updated)
+            for channel in ("total", "inelastic"):
+                expected_figures.add(f"ensemble_xs_{channel}_t_{index:04d}.svg")
+        self.assertIn("Approximate cross-section variability", updated)
+        self.assertEqual(updated.count("data:image/svg+xml;base64,"), 10)
+        self.assertEqual({p.name for p in figures.glob("*.svg")}, expected_figures)
+        for name in sorted(expected_figures):
+            with self.subTest(figure=name):
+                raw = (figures / name).read_bytes()
+                self.assertEqual(ElementTree.fromstring(raw).tag,
+                                 "{http://www.w3.org/2000/svg}svg")
+                self.assertIn("data:image/svg+xml;base64," + b64encode(raw).decode("ascii"),
+                              updated)
         self.assertIn("Energy-resolved VDOS characterization</summary>", updated)
         self.assertIn("not percentile intervals", updated)
-        ElementTree.parse(figures / "ensemble_vdos.svg")
         self.assertNotIn("Distributions at", updated)
         obsolete_figures = ("cv_distribution.svg", "entropy_distribution.svg",
                             "internal_energy_distribution.svg", "msd_distribution.svg",
@@ -386,8 +413,7 @@ class PublicationValidationTests(unittest.TestCase):
         self.assertTrue(all((figures / name).exists() for name in obsolete_figures))
         documentation.generate(root)
         self.assertTrue(all(not (figures / name).exists() for name in obsolete_figures))
-        self.assertEqual({p.name for p in figures.glob("*.svg")},
-                         {"reference_vdos.svg", "ensemble_vdos.svg"})
+        self.assertEqual({p.name for p in figures.glob("*.svg")}, expected_figures)
         documentation.generate(root, check=True)
         catalogue = render_readme(CATALOGUE_TEMPLATE, json.loads(before[1])["materials"])
         self.assertIn("[Graphite](https://aitorbengoechea.github.io/TARA_Samples/materials/graphite.html)", catalogue)

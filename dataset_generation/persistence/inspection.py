@@ -111,6 +111,9 @@ def inspect_dataset(path: Path, material: str, *, for_publication: bool = False)
 
         from tara_samples._shared.ensemble_vdos import read_optional_ensemble_vdos
         read_optional_ensemble_vdos(info, meta, accepted_samples=n_samples)
+        if not for_publication:
+            from tara_samples._shared.ensemble_cross_sections import read_optional_ensemble_xs
+            read_optional_ensemble_xs(info, meta, accepted_samples=n_samples)
         parameters = read_parameters(info)
         reference_format = meta["reference_format"]
         sources = meta["sources"]

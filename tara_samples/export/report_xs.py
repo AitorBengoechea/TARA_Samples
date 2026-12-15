@@ -197,7 +197,26 @@ def calculate(manifest, files, base_endf, njoy_exec, work, *, n_jobs, source_dat
     return summary
 
 
-def _chart(grid, row, name, label):
+def figure_svg(grid, row, name, label, *, standalone=False):
+    """Render stored XS statistics as a static SVG on the existing report grid.
+
+    Parameters
+    ----------
+    grid : sequence of float
+        Incident neutron energy coordinates in eV.
+    row : dict
+        Reference, mean, std, min and max in barns, aligned with grid.
+    name, label : str
+        Curve-ID suffix and figure title.
+    standalone : bool
+        Include intrinsic image dimensions for a standalone SVG asset.
+
+    Returns
+    -------
+    str
+        Complete SVG, without surrounding HTML.
+    """
+    name, label = escape(name, quote=True), escape(label, quote=True)
     ref, mean, sd, lo, hi = (row[k] for k in ("reference", "mean", "std", "min", "max"))
     lower = [max(0., m-s) for m, s in zip(mean, sd, strict=True)]
     upper = [m+s for m, s in zip(mean, sd, strict=True)]
@@ -221,7 +240,8 @@ def _chart(grid, row, name, label):
         polygon = points(upper) + " " + science._points(grid[::-1], lower[::-1], px, py)
         return f'<polygon id="xs-{name}-{identifier}" points="{polygon}" fill="{color}" fill-opacity="{opacity}"/>'
 
-    lines = [f'<svg viewBox="0 0 780 356" role="img" aria-label="{label}: reference and selected variability" xmlns="http://www.w3.org/2000/svg">',
+    dimensions = ' width="780" height="356"' if standalone else ''
+    lines = [f'<svg{dimensions} viewBox="0 0 780 356" role="img" aria-label="{label}: reference and selected variability" xmlns="http://www.w3.org/2000/svg">',
              '<rect width="780" height="356" fill="white"/>',
              '<g font-family="DejaVu Sans,sans-serif" font-size="13" fill="black">',
              f'<text x="427" y="30" font-size="21" text-anchor="middle">{label}</text>']
@@ -243,7 +263,12 @@ def _chart(grid, row, name, label):
               f'<rect x="{left}" y="{top}" width="{right-left}" height="{bottom-top}" fill="none" stroke="black"/>',
               '<text x="427" y="337" font-size="17" text-anchor="middle">Incident neutron energy [eV]</text>',
               '<text transform="translate(24 166) rotate(-90)" font-size="17" text-anchor="middle">Cross section [barn]</text></g></svg>']
-    return '<div class="figure">' + ''.join(lines) + '</div>'
+    return "".join(lines)
+
+
+def _chart(grid, row, name, label):
+    """Preserve the existing report HTML wrapper around the shared SVG."""
+    return '<div class="figure">' + figure_svg(grid, row, name, label) + '</div>'
 
 
 def render_section(manifest, summary):

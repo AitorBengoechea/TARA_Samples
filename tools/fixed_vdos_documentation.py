@@ -11,6 +11,7 @@ import re
 
 from tara_samples._shared.relative_statistics import format_relative_statistics
 from tools import ensemble_vdos_documentation as vdos
+from tools import ensemble_xs_documentation as xs_doc
 
 
 def applies(metadata):
@@ -109,7 +110,8 @@ def thermodynamic_content(ref, stats, values, columns, count):
     return '\n\n'.join(parts)
 
 
-def render_page(path, identifier, name, meta, count, energy, cases, configs, rows, engines, thermo, figures, marker, basis):
+def render_page(path, identifier, name, meta, count, energy, cases, configs, rows, engines, thermo, figures, marker, basis,
+                *, xs_content=None):
     # The existing renderer supplies validated identities, populations and arrays.
     name = unescape(name)
     name = re.sub(r'\\([\\|`*_\[\]~])', r'\1', name)
@@ -165,18 +167,19 @@ def render_page(path, identifier, name, meta, count, energy, cases, configs, row
         figure(f'{name} reference VDOS', f'figures/{identifier}/reference_vdos.svg', 'Unperturbed reference (sample ID 0). Energy in meV, density in inverse meV.'),
         '<h2>2. Thermodynamic properties</h2>', thermo,
         '<h2>3. Thermal neutron scattering</h2>', f'<p>Stored reconstruction metadata: {escape(", ".join({"ncrystal":"NCrystal", "njoy":"NJOY"}.get(e,e) for e in engines))}. <a href="../../README.md#quick-start--local-graphical-application">Generate ENDF evaluations</a>.</p>',
-        '<p><strong>Characterization pending.</strong> No verified processed scattering-law ensemble or cross-section statistics are supplied. Thermodynamic or VDOS spread cannot be interpreted directly as neutron cross-section spread.</p>',
+        (xs_content if xs_content is not None else
+         '<p><strong>Characterization pending.</strong> No verified processed scattering-law ensemble or cross-section statistics are supplied. Thermodynamic or VDOS spread cannot be interpreted directly as neutron cross-section spread.</p>'),
         '<h2>4. Construction of the stochastic ensemble</h2>', f'<p>{count:,} accepted stochastic spectra. Assigned perturbation bounds are not pointwise bounds on final spectral densities; deformation, amplitude transitions and normalization can redistribute density.</p>', *construction,
         '<h2>5. Access and provenance</h2>', f'<p><strong>{download}</strong> — {path.stat().st_size/1_000_000:.2f} MB</p>', versions])
-    return standalone_html(marker, name, fragment, identifier, figures)
+    return standalone_html(marker, name, fragment, identifier, figures, xs_present=xs_content is not None)
 
 
-def standalone_html(marker, name, fragment, identifier, figures):
+def standalone_html(marker, name, fragment, identifier, figures, *, xs_present=False):
     # Inline only SVGs produced by the validated renderer, encoded as image data.
     for filename, svg in figures.items():
         fragment = fragment.replace(f'src="figures/{identifier}/{filename}"',
             'src="data:image/svg+xml;base64,' + b64encode(svg.encode()).decode('ascii') + '"')
-    return marker + '\n<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + escape(name) + '''</title>
+    page = marker + '\n<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + escape(name) + '''</title>
 <style>
 body{font:16px/1.5 system-ui,sans-serif;color:#202b36;background:#fff;margin:0 auto;padding:24px;max-width:980px}h1,h2,h3{line-height:1.25}h2{border-bottom:1px solid #d5dbe0;padding-bottom:8px;margin-top:32px}h3{margin-top:24px}table{width:100%;border-collapse:collapse;font-size:.88rem;margin:14px 0;table-layout:auto}th,td{text-align:left;padding:8px;border:1px solid #d5dbe0;overflow-wrap:anywhere}th{background:#edf1f4}td:not(:first-child){font-variant-numeric:tabular-nums}details{border:1px solid #d5dbe0;border-radius:6px;padding:10px 12px;margin:10px 0}summary{cursor:pointer;font-weight:600}figure{margin:16px 0}img{max-width:100%;height:auto}figcaption{font-size:.85rem;color:#526171}button{font:inherit;padding:8px 14px;background:white;border:1px solid #718192;border-radius:5px;cursor:pointer;margin:4px}button[aria-pressed=true]{background:#263e55;color:white}button:focus-visible{outline:2px solid #3979a9;outline-offset:2px}[hidden]{display:none!important}.enhanced .temperature-panel{padding:0;border:0}.enhanced .temperature-panel>summary{display:none}a{color:#174f83}@media(max-width:600px){body{padding:12px}th,td{padding:4px;font-size:.7rem}button{padding:6px 9px}}
 .temperature-controls{display:flex;flex-flow:row nowrap;gap:8px;overflow-x:auto;padding:4px 2px 6px;margin:8px 0}.temperature-controls button{flex:0 0 auto;white-space:nowrap;margin:0}
@@ -212,3 +215,6 @@ if (container) {
   }
 }
 </script></body></html>\n'''
+    if xs_present:
+        page = page.removesuffix("</body></html>\n") + "\n" + xs_doc.TEMPERATURE_SCRIPT + "\n</body></html>\n"
+    return page

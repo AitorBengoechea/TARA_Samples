@@ -49,6 +49,8 @@ class RunSettings:
 
     # Optional for older callers constructing RunSettings directly.
     sampling_configuration: dict | None = None
+    # Current flat-source production enables XS coverage; legacy low-level callers remain optional.
+    xs_sample_count: int | None = None
 
     @property
     def engine(self) -> str:
