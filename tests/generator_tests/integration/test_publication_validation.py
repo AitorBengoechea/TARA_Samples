@@ -337,6 +337,7 @@ class PublicationValidationTests(unittest.TestCase):
                 check_collection(root, base=invalid)
 
     def test_replacement_regenerates_documentation_from_real_stored_values(self):
+        from base64 import b64encode
         from tools import update_material_documentation as documentation
         from tools.update_materials_readme import CATALOGUE_TEMPLATE, render_readme
         from xml.etree import ElementTree
@@ -381,11 +382,25 @@ class PublicationValidationTests(unittest.TestCase):
         self.assertNotIn("No stored physical thermodynamic summaries are available", updated)
         self.assertTrue((root / "docs/materials/graphite.html").is_file())
         figures = root / "docs/materials/figures/graphite"
-        ElementTree.parse(figures / "reference_vdos.svg")
-        self.assertEqual(updated.count("data:image/svg+xml;base64,"), 2)
+        # The complete publication now contains two VDOS and eight XS figures.
+        expected_figures = {"reference_vdos.svg", "ensemble_vdos.svg"}
+        for index, temperature in enumerate((293.6, 600., 900., 1200.)):
+            self.assertIn(f'id="xs-temperature-{index}"', updated)
+            self.assertIn(f"<summary>{temperature:g} K</summary>", updated)
+            for channel in ("total", "inelastic"):
+                expected_figures.add(f"ensemble_xs_{channel}_t_{index:04d}.svg")
+        self.assertIn("Approximate cross-section variability", updated)
+        self.assertEqual(updated.count("data:image/svg+xml;base64,"), 10)
+        self.assertEqual({p.name for p in figures.glob("*.svg")}, expected_figures)
+        for name in sorted(expected_figures):
+            with self.subTest(figure=name):
+                raw = (figures / name).read_bytes()
+                self.assertEqual(ElementTree.fromstring(raw).tag,
+                                 "{http://www.w3.org/2000/svg}svg")
+                self.assertIn("data:image/svg+xml;base64," + b64encode(raw).decode("ascii"),
+                              updated)
         self.assertIn("Energy-resolved VDOS characterization</summary>", updated)
         self.assertIn("not percentile intervals", updated)
-        ElementTree.parse(figures / "ensemble_vdos.svg")
         self.assertNotIn("Distributions at", updated)
         obsolete_figures = ("cv_distribution.svg", "entropy_distribution.svg",
                             "internal_energy_distribution.svg", "msd_distribution.svg",
@@ -398,8 +413,7 @@ class PublicationValidationTests(unittest.TestCase):
         self.assertTrue(all((figures / name).exists() for name in obsolete_figures))
         documentation.generate(root)
         self.assertTrue(all(not (figures / name).exists() for name in obsolete_figures))
-        self.assertEqual({p.name for p in figures.glob("*.svg")},
-                         {"reference_vdos.svg", "ensemble_vdos.svg"})
+        self.assertEqual({p.name for p in figures.glob("*.svg")}, expected_figures)
         documentation.generate(root, check=True)
         catalogue = render_readme(CATALOGUE_TEMPLATE, json.loads(before[1])["materials"])
         self.assertIn("[Graphite](https://aitorbengoechea.github.io/TARA_Samples/materials/graphite.html)", catalogue)
