@@ -32,8 +32,10 @@ _GRAPHITE_TARA = "d69fd260c010c20092e70913539fa0770c785974"
 class CrossSections:
     """Rows follow source_sample_ids; columns follow the caller's energy array.
 
-    Cross sections are in barns in the native THERMR principal-scatterer
-    convention (NATOM recorded below), not absorption-inclusive totals.
+    Cross sections are in barns, excluding absorption. NJOY uses the native
+    THERMR principal-scatterer convention (NATOM below); direct NCrystal uses
+    the monoatomic material per-atom convention. Model results record NCMAT
+    digests rather than ENDF/base-neutron inputs or THERMR processing limits.
     Reference ID 0, when supplied, is a separate row, not a population member.
     """
     source_sample_ids: tuple[int, ...]
@@ -41,12 +43,13 @@ class CrossSections:
     total_barn: np.ndarray
     inelastic_barn: np.ndarray
     temperature_k: float
-    processing_emax_ev: float
+    processing_emax_ev: float | None
     principal_atom_count: int
     workers: int
-    base_endf_sha256: str
+    base_endf_sha256: str | None
     endf_sha256: tuple[str, ...]
     runtime: dict
+    ncmat_sha256: tuple[str, ...] = ()
 
 
 def report_energy_grid():

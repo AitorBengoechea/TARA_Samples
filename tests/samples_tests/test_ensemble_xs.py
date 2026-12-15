@@ -99,6 +99,23 @@ class EnsembleXSTests(unittest.TestCase):
             self.calculate([5.01])
         self.assertEqual(xs.calculate_cross_sections.call_count, 2)
 
+    def test_njoy_export_remains_exact_with_ncrystal_report(self):
+        p = self.manifest["xs_report"]
+        p.update(engine="ncrystal", input_kind="reconstructed_ncmat", ncmat_set_sha256="1"*64,
+                 njoy_export_runtime=self.runtime.copy(),
+                 runtime={"engine": "ncrystal", "tara_version": "test", "tara_commit": "test-revision",
+                          "ncrystal_version": "test-NC"})
+        for field in ("base_endf_sha256", "nbin", "tolerance"):
+            del p[field]
+        self.save_manifest()
+        result = self.calculate(self.grid)
+        self.assertEqual(result.endf_sha256, self.hashes)
+        self.assertEqual(result.processing_emax_ev, 5.)
+        p["njoy_export_runtime"]["njoy_sha256"] = "wrong"
+        self.save_manifest()
+        with self.assertRaises(ValueError):
+            self.calculate(self.grid)
+
     def test_csv_pair_roundtrip_and_existing_targets(self):
         result = self.calculate(self.grid)
         outputs = self.ensemble.export_xs(self.root, self.grid, base_endf=self.base,
@@ -225,7 +242,7 @@ class EnsembleXSTests(unittest.TestCase):
               patch.object(self.ensemble, "export_xs", return_value={}) as call,
               redirect_stdout(io.StringIO())):
             self.assertEqual(api.main(args), 0)
-            call.assert_called_once_with(self.root, None, base_endf=self.base, njoy_exec=None, n_jobs=-1)
+            call.assert_called_once_with(self.root, None, backend="njoy", base_endf=self.base, njoy_exec=None, n_jobs=-1)
 
 
 if __name__ == "__main__":

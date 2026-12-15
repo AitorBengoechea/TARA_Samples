@@ -525,6 +525,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
     from . import neutron_input
 
     _check_writer(backend, sample_writer, elastic_mode)
+    # The writer's default (one for NCrystal) is not an explicit XS worker request.
+    xs_jobs = -1 if n_jobs is None else n_jobs
     if n_jobs is None:
         n_jobs = -1 if backend == "njoy" else 1
     selection_plan.validate_request_count(count)
@@ -632,7 +634,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
             manifest["ace_validation"]["elapsed_seconds"] = ace_seconds
             for record in manifest["samples"]:
                 record.update(records[record["sample_id"]])
-        xs_summary = report_xs.calculate(manifest, files, base_endf, njoy_exec, work, n_jobs=n_jobs)
+        xs_summary = report_xs.calculate(manifest, files, base_endf, njoy_exec, work,
+                                         n_jobs=xs_jobs, source_dataset=dataset)
         with performance.measure("zip_packaging"):
             options = {"reference": reference_path, "source_dataset": dataset, "xs_summary": xs_summary}
             characterization = selection_plan.report_data(plan)

@@ -22,7 +22,7 @@ def _digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def summarize(manifest, result):
+def summarize(manifest, result, *, endf_sha256=None, njoy_export_runtime=None):
     """Reduce both native matrices in accepted export order; reference is separate."""
     import numpy as np
     from .cross_sections import report_energy_grid
@@ -51,16 +51,60 @@ def summarize(manifest, result):
         return {key: values.tolist() for key, values in (
             ("reference", matrix[0]), ("mean", mean), ("std", std), ("min", lo), ("max", hi))}
 
+    engine = result.runtime.get("engine", "njoy")
+    p = {"engine": engine, "temperature_k": result.temperature_k,
+         "population": "selected_stochastic_samples", "selected_count": len(ids)-1,
+         "std_ddof": 0, "unit": "barn", "principal_atom_count": result.principal_atom_count,
+         "energy_grid": {"spacing": "logarithmic", "min_ev": float(grid[0]),
+                         "max_ev": float(grid[-1]), "points": int(grid.size)},
+         "runtime": result.runtime}
+    if engine == "njoy":
+        p.update(processing_emax_ev=result.processing_emax_ev, nbin=16, tolerance=.001,
+                 base_endf_sha256=result.base_endf_sha256)
+        hashes = result.endf_sha256
+    elif engine == "ncrystal":
+        from .ensemble_xs import ordered_set_digest
+
+        if endf_sha256 is None or njoy_export_runtime is None:
+            raise ValueError("NCrystal report requires separate delivered ENDF and NJOY export bindings.")
+        if (result.processing_emax_ev is not None or result.base_endf_sha256 is not None
+                or result.endf_sha256 or result.principal_atom_count != 1):
+            raise ValueError("Direct NCrystal results cannot claim THERMR inputs or processing limits.")
+        p.update(input_kind="reconstructed_ncmat", ncmat_set_sha256=ordered_set_digest(ids, result.ncmat_sha256),
+                 njoy_export_runtime=njoy_export_runtime)
+        hashes = endf_sha256
+    else:
+        raise ValueError("Unsupported XS report engine.")
     return {"dataset_id": manifest["dataset_id"], "dataset_sha256": manifest["dataset_sha256"],
-            "source_sample_ids": ids, "endf_sha256": list(result.endf_sha256),
+            "source_sample_ids": ids, "endf_sha256": list(hashes),
             "energy_ev": grid.tolist(), "total": moments(total), "inelastic": moments(inelastic),
-            "provenance": {"engine": "njoy", "temperature_k": result.temperature_k,
-                           "population": "selected_stochastic_samples", "selected_count": len(ids)-1,
-                           "std_ddof": 0, "unit": "barn", "principal_atom_count": result.principal_atom_count,
-                           "energy_grid": {"spacing": "logarithmic", "min_ev": float(grid[0]),
-                                           "max_ev": float(grid[-1]), "points": int(grid.size)},
-                           "processing_emax_ev": result.processing_emax_ev, "nbin": 16, "tolerance": .001,
-                           "base_endf_sha256": result.base_endf_sha256, "runtime": result.runtime}}
+            "provenance": p}
+
+
+def _valid_digest(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def validate_model_provenance(manifest, p, ids):
+    """Check model provenance without implying that NCrystal processed ENDF files."""
+    from .ensemble_xs import ordered_set_digest
+
+    runtime = p["runtime"]
+    njoy_runtime = p.get("njoy_export_runtime", {})
+    if (p.get("input_kind") != "reconstructed_ncmat" or not _valid_digest(p.get("ncmat_set_sha256"))
+            or p["principal_atom_count"] != 1 or runtime.get("engine") != "ncrystal"
+            or not runtime.get("ncrystal_version")
+            or any(key in p for key in ("nbin", "tolerance", "processing_emax_ev", "base_endf_sha256"))
+            or any(runtime.get(key) != manifest["runtime"].get(key) for key in ("tara_version", "tara_commit"))
+            or not isinstance(njoy_runtime, dict) or not njoy_runtime.get("endf_parserpy_version")
+            or any(njoy_runtime.get(key) != manifest["runtime"].get(key)
+                   for key in ("tara_version", "tara_commit", "njoy_sha256"))):
+        raise ValueError("NCrystal XS report provenance differs from the accepted model or runtime.")
+    if manifest.get("engine") == "ncrystal":
+        records = [manifest["reference"], *manifest["samples"]]
+        if (p["ncmat_set_sha256"] != ordered_set_digest(ids, [r["ncmat_sha256"] for r in records])
+                or runtime["ncrystal_version"] != manifest["ncrystal"]["ncrystal_version"]):
+            raise ValueError("NCrystal XS model differs from the prepared MF7 generation inputs.")
 
 
 def validate(manifest, summary, files=None):
@@ -71,17 +115,22 @@ def validate(manifest, summary, files=None):
             or summary["dataset_sha256"] != manifest["dataset_sha256"]
             or summary["source_sample_ids"] != ids or p["selected_count"] != len(ids)-1
             or p["temperature_k"] != manifest["temperature_k"]
-            or p["base_endf_sha256"] != manifest["ace_validation"]["base_endf_sha256"]
-            or p["engine"] != "njoy" or p["population"] != "selected_stochastic_samples"
+            or p["population"] != "selected_stochastic_samples"
             or p["std_ddof"] != 0 or p["unit"] != "barn"
-            or p["nbin"] != 16 or p["tolerance"] != .001
-            or type(p["principal_atom_count"]) is not int or p["principal_atom_count"] < 1
-            or p["processing_emax_ev"] not in (1.5, 5.0)):
+            or type(p["principal_atom_count"]) is not int or p["principal_atom_count"] < 1):
         raise ValueError("XS report provenance differs from the accepted evaluation.")
     runtime = p["runtime"]
-    if any(runtime.get(key) != manifest["runtime"].get(key)
-           for key in ("tara_version", "tara_commit", "njoy_sha256")):
-        raise ValueError("XS and ENDF/ACE runtimes differ.")
+    if p["engine"] == "njoy":
+        if (p["base_endf_sha256"] != manifest["ace_validation"]["base_endf_sha256"]
+                or p["nbin"] != 16 or p["tolerance"] != .001
+                or p["processing_emax_ev"] not in (1.5, 5.0)
+                or any(runtime.get(key) != manifest["runtime"].get(key)
+                       for key in ("tara_version", "tara_commit", "njoy_sha256"))):
+            raise ValueError("XS report provenance differs from the accepted NJOY evaluation.")
+    elif p["engine"] == "ncrystal":
+        validate_model_provenance(manifest, p, ids)
+    else:
+        raise ValueError("Unsupported XS report engine.")
     hashes = summary["endf_sha256"]
     if (len(hashes) != len(ids) or any(not isinstance(h, str) or len(h) != 64
                                      or any(c not in "0123456789abcdef" for c in h) for h in hashes)):
@@ -115,19 +164,35 @@ def validate(manifest, summary, files=None):
         raise ValueError("XS report differs from archived provenance.")
 
 
-def calculate(manifest, files, base_endf, njoy_exec, work, *, n_jobs):
-    """Evaluate exact staged ENDF files while the verified base snapshot exists."""
+def calculate(manifest, files, base_endf, njoy_exec, work, *, n_jobs, source_dataset=None):
+    """Prefer the compatible model; otherwise retain the exact delivered-ENDF route."""
     from .cross_sections import calculate_report_cross_sections
 
     ids = _ids(manifest)
     if set(files) != set(ids) or _digest(base_endf) != manifest["ace_validation"]["base_endf_sha256"]:
         raise ValueError("XS report inputs differ from accepted ENDF/ACE inputs.")
+    result = None
+    summary_options = {}
     with performance.measure("xs_report_calculation"):
-        result = calculate_report_cross_sections(
-            {i: files[i][0] for i in ids}, base_endf, manifest["temperature_k"],
-            material=manifest["material"], njoy_exec=njoy_exec, n_jobs=n_jobs, scratch_parent=work)
+        if manifest.get("material_state") == "solid":
+            from . import ncrystal_xs
+
+            # Bind the actual delivered population separately from model inputs.
+            endf_hashes = [_digest(files[i][0]) for i in ids]
+            result = ncrystal_xs.calculate_report(manifest, source_dataset, n_jobs=n_jobs, scratch_parent=work)
+            if result is not None:
+                from importlib.metadata import version
+
+                summary_options = {"endf_sha256": endf_hashes,
+                    "njoy_export_runtime": {**manifest["runtime"], "endf_parserpy_version": version("endf-parserpy")}}
+        if result is None:
+            result = calculate_report_cross_sections(
+                {i: files[i][0] for i in ids}, base_endf, manifest["temperature_k"],
+                material=manifest["material"], njoy_exec=njoy_exec, n_jobs=n_jobs, scratch_parent=work)
+    if _digest(base_endf) != manifest["ace_validation"]["base_endf_sha256"]:
+        raise ValueError("Base neutron ENDF changed during report calculation.")
     with performance.measure("xs_report_statistics"):
-        summary = summarize(manifest, result)
+        summary = summarize(manifest, result, **summary_options)
         validate(manifest, summary, files)
     return summary
 
@@ -187,16 +252,25 @@ def render_section(manifest, summary):
     p = summary["provenance"]
     count = p["selected_count"]
     grid = summary["energy_ev"]
-    access = (' Extract the archive and run <code>bash export_ensemble xs --base-endf /path/to/neutron.endf</code> '
-              'with the recorded runtime and exact neutron input to obtain both full-precision CSV matrices.'
-              if manifest.get("ensemble") and manifest.get("xs_endf_set_sha256") else '')
+    model = p["engine"] == "ncrystal"
+    basis = ("Calculated directly with NCrystal from reconstructed NCMAT models; not a calculation from the delivered ENDF files."
+             if model else "Evaluated from the delivered ENDF files using NJOY THERMR.")
+    units = ("barns per atom in the monoatomic NCrystal material convention" if model else
+             "barns in the native THERMR principal-scatterer convention")
+    access = ''
+    if manifest.get("ensemble") and manifest.get("xs_endf_set_sha256"):
+        access = (' Extract the archive and run <code>bash export_ensemble xs --backend njoy --base-endf /path/to/neutron.endf</code> '
+                  'for delivered-ENDF cross sections using the recorded runtime and exact neutron input.')
+        if "ncmat" in manifest["ensemble"].get("reconstruction_records", []):
+            access += (' Alternatively, <code>bash export_ensemble xs --backend ncrystal</code> calculates model cross sections '
+                       'when the stored NCMAT model and runtime are compatible. The two engines need not agree exactly.')
     return (f'<section class="section science" aria-labelledby="xs-heading"><h2 id="xs-heading">Thermal neutron scattering cross sections at {p["temperature_k"]:g} K</h2>'
             f'<p>Compare the unperturbed reference with the variability of the {count:,} selected stochastic evaluations.</p>'
-            f'<p class="detail">{escape(str(manifest["material"]).capitalize())} · Incident energy: 10⁻⁵–1 eV (1,000 logarithmically spaced points) · Evaluated from the delivered ENDF files using NJOY THERMR.</p>'
+            f'<p class="detail">{escape(str(manifest["material"]).capitalize())} · Incident energy: 10⁻⁵–1 eV (1,000 logarithmically spaced points) · {basis}</p>'
             + science.variability_legend() + '<div class="xs-figures">'
             + _chart(grid, summary["total"], "total", "Total thermal scattering")
             + _chart(grid, summary["inelastic"], "inelastic", "Inelastic scattering") + '</div>'
             f'<p class="figure-caption">Black dashed: reference. Blue line: mean; dark band: mean ± population SD; light band: min–max of all {count:,} selected evaluations.</p>'
-            '<p class="checknote">All selected stochastic evaluations are equally weighted, excluding the reference. Total thermal scattering includes elastic and inelastic scattering, not absorption. Cross sections are in barns in the native THERMR principal-scatterer convention. The lower SD display bound is clipped at zero. Pointwise bands are descriptive, not confidence or experimentally qualified uncertainty intervals.</p>'
+            f'<p class="checknote">All selected stochastic evaluations are equally weighted, excluding the reference. Total thermal scattering includes elastic and inelastic scattering, not absorption. Cross sections are in {units}. The lower SD display bound is clipped at zero. Pointwise bands are descriptive, not confidence or experimentally qualified uncertainty intervals.</p>'
             '<p class="checknote">The report grid is a default for visualization. User-defined incident-energy arrays are supported independently by the XS calculation interface within its qualified domain. Complete numerical XS matrices are not embedded in the report.'
             + access + '</p></section>')

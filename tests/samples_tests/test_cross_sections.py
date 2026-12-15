@@ -258,6 +258,9 @@ class NativeCrossSectionTests(unittest.TestCase):
     def test_native_both_backends_and_parallel_parity(self):
         from tara_samples import Ensemble, dataset
         from tara_samples.export import ensemble_xs, neutron_input, pipeline, report_xs
+        from dataclasses import replace
+        import NCrystal as NC
+        from processing.backends.ncrystal_processor import NcrystalProcessor
         import csv
         import tables
 
@@ -330,7 +333,7 @@ class NativeCrossSectionTests(unittest.TestCase):
                             actual = np.array([[float(v) for v in row] for row in rows[1:]], dtype=np.float64)
                             self.assertEqual(actual[:, 0].tobytes(), custom.tobytes())
                             self.assertEqual(actual[:, 1:].T.tobytes(), matrix.tobytes())
-                        self.assertIn("bash export_ensemble xs --base-endf", html)
+                        self.assertIn("bash export_ensemble xs --backend njoy --base-endf", html)
                         self.assertFalse(list(extracted.glob(".tara-export-*")))
                         print(f"XS_CSV_NATIVE_PARITY={backend} PASS", flush=True)
                         return result
@@ -360,9 +363,60 @@ class NativeCrossSectionTests(unittest.TestCase):
                                      (result.inelastic_barn, control[:, 1, :report_grid.size])):
                             self.assertEqual(a.dtype, b.dtype)
                             self.assertEqual(a.tobytes(), b.tobytes())
-                    summary = report_xs.summarize(manifest, serial)
+                    # The automatic report is a direct model indicator for BOTH
+                    # MF7 generation backends. Retain the independent NJOY controls above.
+                    self.assertEqual(manifest["xs_report"]["engine"], "ncrystal")
+                    model_dir = extracted / "model-xs"
+                    model_dir.mkdir()
+                    models = ensemble.export_ncmat(extracted / "model-inputs")
+                    reference_rows = []
+                    for index in range(len(files)):
+                        NC.clearCaches()
+                        cfg = f"{models / f'sample_{index}.ncmat'};temp=293.6K"
+                        mat = NC.load(cfg)
+                        inelastic, _, _ = NcrystalProcessor._load_scattering_components(cfg)
+                        reference_rows.append(np.stack((mat.scatter.xsect(custom), inelastic.xsect(custom))))
+                    model_control = np.stack(reference_rows)
+                    model_serial = ensemble.cross_sections(custom, backend="ncrystal", n_jobs=1)
+                    captured = []
+                    calculate = ensemble.cross_sections
+                    def record_model(*args, **kwargs):
+                        result = calculate(*args, **kwargs)
+                        captured.append(result)
+                        return result
+                    with patch.object(ensemble, "cross_sections", side_effect=record_model):
+                        outputs = ensemble.export_xs(model_dir, custom, backend="ncrystal", n_jobs=2)
+                    self.assertEqual(len(captured), 1)
+                    model_parallel = captured[0]
+                    self.assertEqual(model_serial.workers, 1)
+                    self.assertEqual(model_parallel.workers, 2)
+                    for model in (model_serial, model_parallel):
+                        self.assertEqual(model.runtime["engine"], "ncrystal")
+                        self.assertEqual(model.source_sample_ids, tuple(files))
+                        np.testing.assert_array_equal(model.energy_ev, custom)
+                        self.assertEqual(model.total_barn.tobytes(), model_control[:, 0].tobytes())
+                        self.assertEqual(model.inelastic_barn.tobytes(), model_control[:, 1].tobytes())
+                        self.assertEqual(model.ncmat_sha256, tuple(xs._digest(models / f"sample_{i}.ncmat")
+                                                                  for i in range(len(files))))
+                    for name, matrix in (("xs_total", model_parallel.total_barn),
+                                         ("xs_inelastic", model_parallel.inelastic_barn)):
+                        with outputs[name].open(newline="", encoding="utf-8") as stream:
+                            rows = list(csv.reader(stream))
+                        self.assertEqual(rows[0], ["energy_ev", "sample_0", "sample_1", "sample_2"])
+                        values = np.asarray([[float(v) for v in row] for row in rows[1:]], dtype=np.float64)
+                        self.assertEqual(values[:, 0].tobytes(), custom.tobytes())
+                        self.assertEqual(values[:, 1:].T.tobytes(), matrix.tobytes())
+                    model_report = replace(model_serial, energy_ev=report_grid,
+                        total_barn=model_serial.total_barn[:, :report_grid.size],
+                        inelastic_barn=model_serial.inelastic_barn[:, :report_grid.size])
+                    summary = report_xs.summarize(manifest, model_report,
+                        endf_sha256=serial.endf_sha256,
+                        njoy_export_runtime=manifest["xs_report"]["njoy_export_runtime"])
                     self.assertEqual(manifest["xs_report"], summary["provenance"])
                     self.assertIn(report_xs.render_section(manifest, summary), html)
+                    self.assertIn("not a calculation from the delivered ENDF files", html)
+                    self.assertIn("bash export_ensemble xs --backend ncrystal", html)
+                    print(f"XS_NCRYSTAL_NATIVE_MODEL_PARITY={backend} PASS", flush=True)
                     self.assertNotIn("data-mode=", html)
                     self.assertNotIn("curves-layer", html)
                     print("XS_NATIVE_PARITY=" + json.dumps({"backend": backend, "source_sample_ids": list(files),

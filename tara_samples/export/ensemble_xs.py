@@ -1,4 +1,4 @@
-"""Verified XS replay from an extracted ENDF bundle, not reconstructed MF7."""
+"""Verified delivered-ENDF and direct model XS replay from an extracted bundle."""
 
 import csv
 import hashlib
@@ -10,13 +10,17 @@ from pathlib import Path
 _RUNTIME_KEYS = ("tara_version", "tara_commit", "njoy_sha256", "endf_parserpy_version")
 
 
-def endf_set_digest(ids, hashes):
-    """Bind every original ID and exact ENDF digest in export-index order."""
+def ordered_set_digest(ids, hashes):
+    """Bind original IDs and exact input digests in export-index order."""
     pairs = list(zip(ids, hashes, strict=True))
     if (not pairs or any(type(i) is not int or not isinstance(h, str) or len(h) != 64
                          or any(c not in "0123456789abcdef" for c in h) for i, h in pairs)):
-        raise ValueError("Invalid ordered ENDF checksum input.")
+        raise ValueError("Invalid ordered input checksum.")
     return hashlib.sha256(json.dumps(pairs, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+# Preserve the existing ENDF identity API. The NCMAT path uses the same encoding.
+endf_set_digest = ordered_set_digest
 
 
 def _digest(path):
@@ -62,16 +66,19 @@ def calculate(manifest, root, source_ids, energy_ev, *, base_endf, njoy_exec, n_
     base = Path(base_endf).expanduser().resolve(strict=True)
     base_hash = manifest["ace_validation"]["base_endf_sha256"]
     provenance = manifest["xs_report"]
-    if (not isinstance(provenance, dict) or provenance["base_endf_sha256"] != base_hash
-            or provenance["temperature_k"] != manifest["temperature_k"]
-            or provenance["selected_count"] != len(source_ids) - 1
-            or provenance["engine"] != "njoy" or provenance["unit"] != "barn"
-            or provenance["population"] != "selected_stochastic_samples"
-            or provenance["nbin"] != 16 or provenance["tolerance"] != .001):
-        raise ValueError("XS report provenance differs from the accepted ensemble.")
+    _check_report_population(manifest, source_ids)
+    if provenance["engine"] == "njoy":
+        if (provenance["base_endf_sha256"] != base_hash
+                or provenance["nbin"] != 16 or provenance["tolerance"] != .001):
+            raise ValueError("XS report provenance differs from the accepted ensemble.")
+        expected = provenance["runtime"]
+    else:
+        from .report_xs import validate_model_provenance
+
+        validate_model_provenance(manifest, provenance, source_ids)
+        expected = provenance["njoy_export_runtime"]
     if not base.is_file() or _digest(base) != base_hash:
         raise ValueError("Base neutron ENDF checksum differs from the archived ACE input.")
-    expected = provenance["runtime"]
     if (not isinstance(expected, dict) or any(expected.get(k) != manifest["runtime"].get(k) for k in _RUNTIME_KEYS[:3])
             or any(not expected.get(k) for k in ("tara_version", "njoy_sha256", "endf_parserpy_version"))):
         raise ValueError("Invalid archived XS runtime provenance.")
@@ -85,7 +92,7 @@ def calculate(manifest, root, source_ids, energy_ev, *, base_endf, njoy_exec, n_
                                          njoy_exec=executable, n_jobs=n_jobs)
     if (result.source_sample_ids != tuple(source_ids) or not np.array_equal(result.energy_ev, grid)
             or result.temperature_k != manifest["temperature_k"] or result.processing_emax_ev != 5.
-            or result.principal_atom_count != provenance["principal_atom_count"]
+            or (provenance["engine"] == "njoy" and result.principal_atom_count != provenance["principal_atom_count"])
             or result.base_endf_sha256 != base_hash or result.endf_sha256 != hashes
             or any(result.runtime.get(k) != expected.get(k) for k in _RUNTIME_KEYS)):
         raise ValueError("XS calculation identity differs from the archived evaluation.")
@@ -93,6 +100,65 @@ def calculate(manifest, root, source_ids, energy_ev, *, base_endf, njoy_exec, n_
         if (matrix.dtype != np.float64 or matrix.shape != (len(source_ids), grid.size)
                 or not np.isfinite(matrix).all() or np.any(matrix < 0)):
             raise ValueError("Invalid native XS matrix for export.")
+    if np.any(result.total_barn < result.inelastic_barn):
+        raise ValueError("Total thermal scattering is smaller than inelastic scattering.")
+    return result
+
+
+def _check_report_population(manifest, source_ids):
+    p = manifest.get("xs_report")
+    if (not 2 <= len(source_ids) <= 1001 or source_ids[0] != 0
+            or list(source_ids) != [r["sample_id"] for r in [manifest["reference"], *manifest["samples"]]]
+            or list(source_ids) != sorted(set(source_ids))
+            or not isinstance(p, dict) or p["temperature_k"] != manifest["temperature_k"]
+            or p["selected_count"] != len(source_ids)-1 or p["engine"] not in ("njoy", "ncrystal")
+            or p["unit"] != "barn" or p["population"] != "selected_stochastic_samples"):
+        raise ValueError("XS report provenance differs from the accepted ensemble.")
+
+
+def calculate_model(data, metadata, manifest, source_ids, energy_ev, *, n_jobs):
+    """Calculate selected native NCMAT models; no neutron/ENDF inputs required."""
+    import numpy as np
+    from . import cross_sections as xs, ncrystal_xs
+
+    if "xs_endf_set_sha256" not in manifest or "xs_report" not in manifest:
+        raise ValueError("XS export requires a bundle with ordered ENDF checksums; older portable exports remain supported.")
+    _check_report_population(manifest, source_ids)
+    p = manifest["xs_report"]
+    parameters = ncrystal_xs.parameters_for(data, metadata)
+    if parameters is None:
+        raise ValueError("NCrystal XS requires compatible monoatomic solid NCMAT reconstruction records.")
+    if not ncrystal_xs.available():
+        raise ValueError("NCrystal XS requires an installed compatible NCrystal runtime.")
+    expected_hash = None
+    expected_version = manifest.get("ncrystal", {}).get("ncrystal_version")
+    if p["engine"] == "ncrystal":
+        from .report_xs import validate_model_provenance
+
+        validate_model_provenance(manifest, p, source_ids)
+        expected_hash = p["ncmat_set_sha256"]
+        expected_version = p["runtime"]["ncrystal_version"]
+    elif manifest.get("engine") == "ncrystal":
+        records = [manifest["reference"], *manifest["samples"]]
+        expected_hash = ordered_set_digest(source_ids, [r["ncmat_sha256"] for r in records])
+    current = ncrystal_xs.runtime()
+    if (any(current.get(k) != manifest["runtime"].get(k) for k in ("tara_version", "tara_commit"))
+            or (expected_version is not None and current["ncrystal_version"] != expected_version)):
+        raise ValueError("Use the recorded TARA and, when available, NCrystal runtime for model XS export.")
+    grid = xs._energy_array(xs.report_energy_grid() if energy_ev is None else energy_ev)
+    result = ncrystal_xs.calculate(data, metadata, parameters, list(range(len(source_ids))),
+                                   source_ids, manifest["temperature_k"], grid, n_jobs=n_jobs)
+    observed_hash = ordered_set_digest(source_ids, result.ncmat_sha256)
+    if (result.runtime != current or result.source_sample_ids != tuple(source_ids)
+            or result.temperature_k != manifest["temperature_k"] or not np.array_equal(result.energy_ev, grid)
+            or result.processing_emax_ev is not None or result.base_endf_sha256 is not None
+            or result.endf_sha256 or result.principal_atom_count != 1
+            or (expected_hash is not None and observed_hash != expected_hash)):
+        raise ValueError("NCrystal XS calculation identity differs from the archived model.")
+    for matrix in (result.total_barn, result.inelastic_barn):
+        if (matrix.dtype != np.float64 or matrix.shape != (len(source_ids), grid.size)
+                or not np.isfinite(matrix).all() or np.any(matrix < 0)):
+            raise ValueError("Invalid native NCrystal XS matrix for export.")
     if np.any(result.total_barn < result.inelastic_barn):
         raise ValueError("Total thermal scattering is smaller than inelastic scattering.")
     return result

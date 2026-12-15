@@ -67,12 +67,14 @@ material dataset, for internal native XS regression. From the repository root:
 The mandatory native XS control compares actual NJOY and NCrystal MF7
 evaluations against independent original 5 eV THERMR processing, including
 the reference, both channels, report optimization, serial/parallel results
-and exact CSV round trips. It also checks the report against the same
-population and energy grid. A successful fast or native regression run
+and exact CSV round trips. Direct NCrystal model XS are independently checked
+against native scattering handles on the same prepared NCMATs, in serial and
+parallel, including the report and both CSV channels. No exact equality between
+NJOY and NCrystal is required. A successful fast or native regression run
 does not by itself establish resource behavior for 1,000 selected samples,
 million-candidate scientific qualification or real HPC execution.
-The report and on-demand export use the same delivered ENDF population,
-with separate processing-range policies.
+The report and both on-demand engines use the same selected sample identities,
+with distinct model and delivered-ENDF calculation inputs.
 
 ## Hosted testing
 

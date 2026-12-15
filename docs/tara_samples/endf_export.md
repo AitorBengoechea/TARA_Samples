@@ -15,7 +15,7 @@ TARA and the observed NJOY executable SHA-256. A matching managed installation
 receipt additionally supplies `njoy_release` and `njoy_commit`; an external or
 hosted binary without a verified build receipt has no inferred release or
 source revision. NCrystal generation records NCrystal and endf-parserpy versions;
-the XS report provenance records the parser version for both generation backends.
+XS provenance identifies the actual report engine and the required NJOY export runtime.
 Native runtime identity is checked before and after
 processing. Nuclear data library releases remain separate from software versions.
 The portable selected HDF5 dataset records TARA replay provenance without the
@@ -38,27 +38,39 @@ and use the numerical exports to produce your own plots.
 
 ## Thermal scattering cross sections
 
-After ENDF validation and the ACE spot check, TARA orchestrates NJOY THERMR
-on the exact staged evaluations, regardless of the MF7 generation backend.
-The total thermal scattering cross section is elastic plus inelastic, without
-absorption. Values are in barns in the native THERMR principal-scatterer
-convention. The requested temperature, exact neutron input, actual software
-identity and accepted source sample IDs are preserved. XS calculations do
-not independently qualify the underlying nuclear data.
+After ENDF validation and the mandatory NJOY ACE spot check, the report
+prefers direct NCrystal scattering from the selected reconstructed NCMAT
+models whenever an installed compatible engine and monoatomic solid records
+are available, regardless of the MF7 generation backend. Without compatible
+records or an installed NCrystal package, it retains the NJOY THERMR route
+from the exact delivered ENDF files. A calculation failure does not silently
+switch engines. The report is a descriptive variability indicator; NCrystal
+model XS are not claimed to be numerically identical to delivered ENDF XS.
+Both channels use barns, excluding absorption; native NCrystal is per atom,
+whereas NJOY follows its native THERMR principal-scatterer convention.
 
 The report uses 1,000 logarithmically spaced incident energies from 10^-5 to
-1 eV. The native processing controls are nbin=16 and tolerance=0.001, with
-a 5 eV THERMR limit except for the specifically qualified graphite 293.6 K
-source/runtime fingerprint, for which the report uses 1.5 eV. This reduced
-range is not a general material or runtime qualification. Bragg-edge detail
-can be under-resolved by the report grid. Explicit numerical exports use
-5 eV processing; the user's positive energy coordinates within native support
-(up to 5 eV) are preserved without sorting or resampling.
+1 eV. For the NJOY fallback, the existing controls (nbin=16, tolerance=0.001)
+and 5 eV limit remain unchanged, except for the previously qualified 1.5 eV
+fingerprint at graphite 293.6 K. The explicit NJOY numerical path retains
+full 5 eV processing. Explicit NCrystal numerical export uses the native
+model. Both accept caller-supplied positive energies up to 5 eV and preserve
+order and repeats. Bragg-edge detail can be under-resolved by the report grid.
 
-The manifest records `xs_report` processing provenance and
-`xs_endf_set_sha256`, a SHA-256 over the compact JSON array of
-[original sample ID, ENDF SHA-256] pairs in export-index order. No individual
-XS matrices or transient summary JSON are added to the archive or HDF5.
+The manifest records the actual engine in `xs_report`, and the ordered
+`xs_endf_set_sha256` binding still identifies the delivered ENDF population.
+For NCrystal reports, `ncmat_set_sha256` separately binds the prepared model
+inputs; `njoy_export_runtime` identifies the recorded runtime required by
+explicit NJOY export, not another executed XS stage. Both set hashes use the
+compact JSON array of [original sample ID, input SHA-256] pairs in export order.
+No individual XS matrices or transient summary JSON are added to the archive
+or HDF5. No scientific equivalence between model and ENDF is asserted.
+
+Both XS paths use the existing bounded TARA worker resolver, with explicit
+positive worker requests preserved subject to CPU/task limits. When the
+NCrystal ENDF writer uses its default one-worker setting, an unspecified
+XS worker request uses the existing automatic allocation instead. No new
+calibration or worker heuristics are introduced.
 See the [on-demand XS export instructions](command_line.md#on-demand-xs-export).
 
 ## Thermodynamic report statistics

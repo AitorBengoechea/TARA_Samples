@@ -84,7 +84,8 @@ class PerformanceTests(unittest.TestCase):
                     "--seed", "42", "--profile", str(profile)]
 
             def run(*args, **kwargs):
-                self.assertEqual(kwargs["n_jobs"], 1)
+                # Preserve the omitted request for independent automatic XS allocation.
+                self.assertIsNone(kwargs["n_jobs"])
                 self.assertIsNotNone(performance.current())
                 with performance.measure("ncrystal_stochastic_conversion"):
                     pass
@@ -93,17 +94,24 @@ class PerformanceTests(unittest.TestCase):
                 generate_sample_endf.main()
             data = json.loads(profile.read_text())
             self.assertEqual(data["allocated_workers"], 1)
+            self.assertEqual(data["request"]["n_jobs"], 1)
             self.assertEqual(data["request"]["backend"], "ncrystal")
             self.assertEqual(data["request"]["sample_writer"], "one_pass")
             self.assertEqual(data["stage_timings"]["ncrystal_stochastic_conversion"]["calls"], 1)
 
-    def test_cli_default_njoy_is_automatic_and_ncrystal_stays_serial(self):
+    def test_cli_preserves_implicit_and_explicit_worker_requests(self):
         args = ['generate_sample_endf.py', 'graphite', '293.6', '1', 'out.zip', '--base-endf', 'base.endf']
         with patch.object(generate_sample_endf, 'generate_bundle') as run:
-            for extra, expected in (([], -1), (['--backend', 'ncrystal'], 1), (['--n-jobs', '6'], 6)):
-                with patch.object(sys, 'argv', args + extra):
+            # None lets the pipeline distinguish an omitted worker request from
+            # an explicit writer count; the pipeline owns generation defaults.
+            cases = (([], None), (['--backend', 'ncrystal'], None),
+                     (['--n-jobs', '-1'], -1), (['--n-jobs', '6'], 6),
+                     (['--backend', 'ncrystal', '--n-jobs', '1'], 1),
+                     (['--backend', 'ncrystal', '--sample-writer', 'one_pass', '--n-jobs', '4'], 4))
+            for extra, expected in cases:
+                with self.subTest(extra=extra), patch.object(sys, 'argv', args + extra):
                     generate_sample_endf.main()
-                self.assertEqual(run.call_args.kwargs['n_jobs'], expected)
+                    self.assertEqual(run.call_args.kwargs['n_jobs'], expected)
 
     def test_failed_scope_clears_active_report(self):
         report = performance.Report(workers=1, request={})

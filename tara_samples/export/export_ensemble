@@ -16,7 +16,7 @@ Usage: bash export_ensemble COMMAND [--output-dir EXISTING_DIRECTORY] [XS option
   leapr           leapr/sample_0.leapr ... sample_N.leapr (NJOY input decks)
   ncmat           ncmat/sample_0.ncmat ... sample_N.ncmat (NCrystal inputs)
   xs              xs_total.csv and xs_inelastic.csv (energy eV, XS barn;
-                  sample_0 to sample_N; exact delivered ENDF evaluations)
+                  sample_0 to sample_N; choose the XS calculation backend)
   all             Export all reconstruction/stored formats; skip absent
                   LEAPR/NCMAT records. XS is calculated separately on demand.
 
@@ -24,25 +24,28 @@ Extract the ZIP first. Keep ensemble.h5 and manifest.json together with this
 script. Outputs default to the directory containing ensemble.h5. Index 0 is
 the unperturbed reference; indices 1 to N match the original ENDF files.
 Existing exports are never overwritten. No original dataset, GUI or
-statistical selection is required. Only xs requires native NJOY processing.
+statistical selection is required. Only NJOY XS requires native NJOY processing.
 
 XS options (xs only):
-  --base-endf FILE    Exact base neutron ENDF used for archived ACE processing
+  --backend ENGINE    njoy (default, delivered ENDF) or ncrystal (direct model)
+  --base-endf FILE    NJOY only: exact base neutron ENDF used for archived ACE
                       (or set TARA_SAMPLES_BASE_ENDF)
   --energy-file FILE  One energy in eV per line, no header; preserves order
                       and duplicates. Default: 1000 log-spaced points 1e-5–1 eV.
-  --njoy-exec FILE    Recorded NJOY binary (or TARA_NJOY_EXEC, then PATH)
+  --njoy-exec FILE    NJOY only: recorded binary (or TARA_NJOY_EXEC, then PATH)
   --n-jobs N          -1 (default) or positive number of workers
-XS requires the original manifest.json and samples/ directory from a bundle
-with ordered ENDF checksums, and the recorded TARA/NJOY/ENDF parser runtime.
-The base ENDF SHA-256 must match the archived ACE input; no automatic download.
-See ace_validation.base_endf_source in manifest.json when source provenance
-is available.
-Native supported energies are positive and at most 5 eV; unsupported inputs
-fail explicitly. Full 5 eV processing is independent of the report policy.
-Total XS is thermal elastic + inelastic (no absorption), in the native THERMR
-principal-scatterer convention. Example:
-  bash export_ensemble xs --base-endf /path/to/neutron.endf --energy-file energies.txt
+Both backends require the original manifest and portable ensemble from an XS
+checksum-enabled bundle. NJOY also requires samples/ and the recorded TARA,
+NJOY and ENDF parser runtime; the base ENDF must match the archived ACE digest.
+NCrystal uses compatible monoatomic solid NCMAT records and the recorded TARA
+and (when recorded) NCrystal version, without neutron or ENDF files.
+No automatic download. Energies are positive and at most 5 eV; unsupported
+coordinates fail explicitly. Total excludes absorption. NJOY uses full 5 eV
+THERMR and its native principal-scatterer convention. NCrystal uses native
+model scattering in barns per atom. The two engines need not agree exactly.
+Use separate output directories for different engines; files are not overwritten.
+  bash export_ensemble xs --backend njoy --base-endf /path/to/neutron.endf
+  bash export_ensemble xs --backend ncrystal --energy-file energies.txt
 
 Requirements: Python 3.13+ and the compatible TARA Samples source/modules.
 For reconstruction, activate the TARA version/revision recorded in the manifest.

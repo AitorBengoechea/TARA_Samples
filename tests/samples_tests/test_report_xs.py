@@ -13,7 +13,7 @@ import re
 from tara_samples.export import report_xs
 
 
-def fixture_report_xs(manifest, files, base_endf, njoy_exec, work, *, n_jobs):
+def fixture_report_xs(manifest, files, base_endf, njoy_exec, work, *, n_jobs, source_dataset=None):
     """Deterministic fake scientific result for stdlib-only orchestration tests."""
     ids = [0, *(r["sample_id"] for r in manifest["samples"])]
     grid = [10.**(-5 + 5*i/999) for i in range(1000)]

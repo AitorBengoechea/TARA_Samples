@@ -57,33 +57,38 @@ The equivalent Python module is `python -m tara_samples.ensemble /path/to/ensemb
 
 ## On-demand XS export
 
-Keep the original `samples/` directory and the adjacent `ensemble.h5` and
-`manifest.json` from an archive containing the ordered ENDF checksum.
-Supply the exact base neutron ENDF used for the archived ACE check (its digest
-is in `ace_validation.base_endf_sha256`). Use the recorded TARA version/revision,
-NJOY executable SHA-256 and endf-parserpy version. No automatic download is
-performed for XS replay. Historical archives lacking the ordered checksum
-remain readable for the existing portable exports, but are not eligible for
-verified XS export.
+Choose the XS backend independently of the MF7 generation and report engines.
+Both options require the original adjacent `ensemble.h5` and `manifest.json`
+from an XS checksum-enabled archive. The default remains NJOY for existing
+callers. NJOY processes the delivered ENDF files: keep `samples/`, provide the
+exact base neutron evaluation, and use the recorded TARA/NJOY/parser runtime.
+NCrystal evaluates compatible monoatomic solid reconstructed NCMAT models
+using the recorded TARA revision and, when recorded, NCrystal version. It
+requires neither the ENDF files nor NJOY/base-neutron inputs. The NCrystal
+result describes the model, not the numerical XS of the delivered ENDF.
+Historical bundles without the ordered checksum retain other portable exports.
 
 ```bash
-bash export_ensemble xs --base-endf /path/to/neutron.endf \
-  --njoy-exec /path/to/njoy
-# Alternatively, on a fresh output directory:
-mkdir xs-custom
-bash export_ensemble xs --base-endf /path/to/neutron.endf \
-  --njoy-exec /path/to/njoy --energy-file energies.txt \
-  --n-jobs 4 --output-dir xs-custom
+mkdir njoy-xs ncrystal-xs
+bash export_ensemble xs --backend njoy --base-endf /path/to/neutron.endf \
+  --njoy-exec /path/to/njoy --output-dir njoy-xs
+bash export_ensemble xs --backend ncrystal --energy-file energies.txt \
+  --n-jobs 4 --output-dir ncrystal-xs
 ```
+
+Keep outputs from different engines in separate directories. The command
+prints the chosen engine; the Python result records its runtime and input
+hashes. The original neutron digest is in `ace_validation.base_endf_sha256`.
+No automatic download occurs for either explicit XS engine.
 
 The default array is 1,000 log-spaced incident energies from 10^-5 to 1 eV.
 The optional energy file contains one energy in eV per line, without a header.
 Custom order and repeated values are preserved. Positive energies must be
-within the qualified native processing support, at most 5 eV. Unsupported
+within the supported request domain, at most 5 eV. Unsupported
 coordinates fail explicitly. The two CSVs, `xs_total.csv` and `xs_inelastic.csv`,
 contain `energy_ev,sample_0,...,sample_N` with cross sections in barns.
 Both are published together, without overwriting existing files.
-The `all` command deliberately excludes XS. For repeated usage set
+The `all` command deliberately excludes XS. For repeated NJOY usage set
 `TARA_SAMPLES_BASE_ENDF` and `TARA_NJOY_EXEC` to the verified local paths.
 
 ```python
@@ -92,13 +97,14 @@ from tara_samples import Ensemble
 
 ensemble = Ensemble("ensemble.h5")
 energy = np.geomspace(1e-5, 5.0, 2000)
-result = ensemble.cross_sections(energy, base_endf="/path/to/neutron.endf",
-                                 njoy_exec="/path/to/njoy", n_jobs=-1)
+result = ensemble.cross_sections(energy, backend="ncrystal", n_jobs=-1)
+# Or choose backend="njoy" and supply base_endf and njoy_exec.
 # result.total_barn and result.inelastic_barn: rows are export indices,
 # columns follow result.energy_ev exactly.
 ```
 
-Use `ensemble.export_xs(directory, energy, base_endf=..., njoy_exec=...)`
+Use `ensemble.export_xs(directory, energy, backend="ncrystal")` or
+`ensemble.export_xs(directory, energy, backend="njoy", base_endf=..., njoy_exec=...)`
 to write the CSV pair directly. The original source dataset and MF7
 regeneration are not needed. See [scientific XS conventions](endf_export.md#thermal-scattering-cross-sections).
 
