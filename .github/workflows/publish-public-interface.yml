@@ -11,6 +11,10 @@ on:
       - 'tara_samples/export/__init__.py'
       - 'tara_samples/export/report_template.html'
       - 'tara_samples/export/report_science.py'
+      - 'tara_samples/export/report_xs.py'
+      - 'tara_samples/export/ensemble_xs.py'
+      - 'tara_samples/execution/__init__.py'
+      - 'tara_samples/execution/performance.py'
       - 'tara_samples/_shared/__init__.py'
       - 'tara_samples/_shared/relative_statistics.py'
       - 'docs/preview/request-backend.mjs'
@@ -35,6 +39,10 @@ on:
       - 'tara_samples/export/__init__.py'
       - 'tara_samples/export/report_template.html'
       - 'tara_samples/export/report_science.py'
+      - 'tara_samples/export/report_xs.py'
+      - 'tara_samples/export/ensemble_xs.py'
+      - 'tara_samples/execution/__init__.py'
+      - 'tara_samples/execution/performance.py'
       - 'tara_samples/_shared/__init__.py'
       - 'tara_samples/_shared/relative_statistics.py'
       - 'docs/preview/request-backend.mjs'
@@ -72,6 +80,10 @@ jobs:
             /tara_samples/export/__init__.py
             /tara_samples/export/report_template.html
             /tara_samples/export/report_science.py
+            /tara_samples/export/report_xs.py
+            /tara_samples/export/ensemble_xs.py
+            /tara_samples/execution/__init__.py
+            /tara_samples/execution/performance.py
             /tara_samples/_shared/__init__.py
             /tara_samples/_shared/relative_statistics.py
             /docs/preview/request-backend.mjs

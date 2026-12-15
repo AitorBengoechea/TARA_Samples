@@ -251,8 +251,8 @@ class PortableEnsembleTests(unittest.TestCase):
         expected = self.characterization["spectra"]
         grid = np.array(expected["energy_ev"])
         reference = SimpleNamespace(energy_grid=grid, density_values=np.array(expected["reference_per_ev"]))
-        spectra = [(p["sample_id"], SimpleNamespace(energy_grid=grid, density_values=np.array(p["density_per_ev"])))
-                   for p in expected["previews"]]
+        spectra = [(i, SimpleNamespace(energy_grid=grid, density_values=np.array([0., 10.-j, 2.*j])))
+                   for j, i in enumerate(self.ids, 1)]
         calculator = Mock()
         calculator.evaluate.side_effect = [row[None, :] for row in self.values]
         module = SimpleNamespace(ThermodynamicBatchCalculator=Mock(return_value=calculator))

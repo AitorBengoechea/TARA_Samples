@@ -24,6 +24,7 @@ from . import setup_local, application_window
 from .. import dataset as dataset_access
 from ..execution import parallel_tasks
 from ..export import hosted_endf as pipeline
+from ..selection.selection_plan import validate_request_count
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGES = ("validate_request", "filter_dataset", "generate_endf", "validate_endf", "publish_results")
@@ -41,9 +42,9 @@ def validate_request(value):
     if not isinstance(value, dict) or set(value) != {"material", "temperature_k", "count"}:
         raise ValueError("Provide material, temperature_k and count.")
     temperature, count = value["temperature_k"], value["count"]
-    if (value["material"] != "graphite" or type(temperature) not in (int, float)
-            or type(count) is not int or count < 1):
-        raise ValueError("Select graphite, a positive finite temperature and a positive whole sample count.")
+    validate_request_count(count)
+    if value["material"] != "graphite" or type(temperature) not in (int, float):
+        raise ValueError("Select graphite and a positive finite temperature.")
     try:
         temperature = float(temperature)
     except OverflowError as error:

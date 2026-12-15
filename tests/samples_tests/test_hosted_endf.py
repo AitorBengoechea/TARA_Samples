@@ -16,6 +16,7 @@ from tara_samples.export import pipeline as export
 from tara_samples.export import hosted_endf as hosted
 from tara_samples.selection import selection_plan, statistical_selection, thermodynamic_scan
 from .test_portable_ensemble import write_ensemble_fixture
+from .test_report_xs import fixture_report_xs
 
 
 class HostedEndfTests(unittest.TestCase):
@@ -45,6 +46,7 @@ class HostedEndfTests(unittest.TestCase):
                      patch.object(export, "_dataset_path", return_value=self.dataset),
                      patch.object(dataset, "_dataset_path", return_value=self.dataset),
                      patch.object(export, "_runtime_provenance", return_value=self.runtime),
+                     patch.object(export.report_xs, "calculate", side_effect=fixture_report_xs),
                      patch.object(export.portable_ensemble, "write_ensemble", side_effect=write_ensemble_fixture)):
             mock.start()
             self.addCleanup(mock.stop)
@@ -167,7 +169,10 @@ class HostedEndfTests(unittest.TestCase):
             html = archive.read("report.html").decode()
             self.assertIn('<h2 id="spectra">Vibrational spectra</h2>', html)
             self.assertIn('<h2 id="thermo">Thermodynamic properties at 293.6 K</h2>', html)
-            self.assertIn("sample_4 (dataset ID 90)", html)
+            self.assertNotIn("sample_4 (dataset ID 90)", html)
+            self.assertIn('<h2 id="xs-heading">Thermal neutron scattering cross sections at 293.6 K</h2>', html)
+            self.assertEqual(manifest["xs_report"]["selected_count"], 4)
+            self.assertNotIn("report-xs.json", archive.namelist())
             self.assertIn("Physical thermodynamic characterization is unavailable", html)
             self.assertNotIn("report_characterization", manifest)
         self.assertEqual([entry["sample_id"] for entry in manifest["samples"]], [2, 3, 7, 90])
@@ -378,6 +383,16 @@ class HostedEndfTests(unittest.TestCase):
         receipt["manifest"]["engine_roles"]["ace_validation"] = "ncrystal"
         output = self.root / "not-published.zip"
         with self.assertRaisesRegex(ValueError, "executed engine roles"):
+            hosted.publish(self.plan, self.work, receipt, output)
+        self.assertFalse(output.exists())
+
+    def test_changed_xs_summary_prevents_publication(self):
+        self.generate_fixture()
+        receipt, _ = self.receipt()
+        summary = self.work / "report-xs.json"
+        summary.write_bytes(summary.read_bytes() + b" ")
+        output = self.root / "bad-xs.zip"
+        with self.assertRaisesRegex(ValueError, "XS report checksum"):
             hosted.publish(self.plan, self.work, receipt, output)
         self.assertFalse(output.exists())
 

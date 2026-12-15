@@ -44,7 +44,7 @@ class SelectedVDOSTests(unittest.TestCase):
             for key, expected in zip(('mean_per_ev', 'std_per_ev', 'min_per_ev', 'max_per_ev'),
                                      (self.matrix.mean(0), self.matrix.std(0), self.matrix.min(0), self.matrix.max(0))):
                 np.testing.assert_allclose(summary[key], expected, rtol=1e-14, atol=1e-14)
-            self.assertEqual(summary['previews'][0]['density_per_ev'], [0., 20.])
+            self.assertNotIn('previews', summary)
         self.assertEqual(before, [(s.energy_grid.tobytes(), s.density_values.tobytes()) for _, s in self.rows])
 
     def test_recycled_arrays_are_owned_until_reduction(self):
@@ -114,7 +114,8 @@ class SelectedVDOSTests(unittest.TestCase):
         html = render_sections(manifest, char)
         self.assertIn('min–max of all 3 selected spectra', html)
         self.assertNotIn('id="thermo"', html)
-        self.assertIn('sample_3 (dataset ID 9)', html)
+        self.assertNotIn('sample_3 (dataset ID 9)', html)
+        self.assertNotIn('data-mode=', html)
         svg = ET.fromstring(re.search(r'<svg .*?</svg>', html, re.DOTALL).group())
         ns = {'s': 'http://www.w3.org/2000/svg'}
         def coords(identifier):

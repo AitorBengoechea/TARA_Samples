@@ -8,7 +8,7 @@ The [root README](../README.md#quick-start--local-graphical-application) gives t
 
 The local GUI and CLI perform real calculations. The [public interface preview](https://aitorbengoechea.github.io/TARA_Samples/) is simulation only. The hosted workflow is a separate testing facility. Local and HPC command-line utilization do not depend on Slurm or GitHub Actions.
 
-For an export of N stochastic samples the ZIP includes the reference, N validated stochastic ENDF tapes, the scientific report, the identity/provenance manifest and the portable selected ensemble (`ensemble.h5` and `export_ensemble`). Requested counts are limited by the actual eligible ensemble. Current public datasets are exploratory; native and full-scale qualification remain separate.
+For an export of N stochastic samples the ZIP includes the reference, N validated stochastic ENDF tapes, the scientific report, the identity/provenance manifest and the portable selected ensemble (`ensemble.h5` and `export_ensemble`). Local requests are limited to 1–1,000 stochastic samples and by the actual eligible ensemble. [On-demand XS export](tara_samples/command_line.md#on-demand-xs-export) calculates individual total and inelastic thermal scattering cross sections using the selected engine: NCrystal for compatible reconstructed models or NJOY for the delivered tapes. The report prefers NCrystal when compatible; its variability indicators identify their actual calculation basis. Current public datasets are exploratory; native and full-scale qualification remain separate.
 
 ## Detailed guides
 

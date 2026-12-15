@@ -7,9 +7,19 @@ import random
 from ..execution import performance
 
 
+MAX_SELECTED_SAMPLES = 1000
+
+
+def validate_request_count(count):
+    """Bound utilization requests, not the original candidate population."""
+    if type(count) is not int or not 1 <= count <= MAX_SELECTED_SAMPLES:
+        raise ValueError(f"Stochastic sample count must be an integer from 1 to {MAX_SELECTED_SAMPLES}.")
+
+
 def select_seeded_ids(count: int, available: int, seed: int) -> list[int]:
     """Select distinct positive sample IDs in reproducible sorted order."""
-    if not 1 <= count <= available:
+    validate_request_count(count)
+    if count > available:
         raise ValueError(f"Sample count must be between 1 and {available}.")
     return sorted(random.Random(seed).sample(range(1, available + 1), count))
 
@@ -21,6 +31,7 @@ def build_seeded_plan(material, temperature, count, seed, *, backend):
     selection. The direct exporter performs its own checks within its existing
     file lifetime and uses the same ID selection function.
     """
+    validate_request_count(count)
     import tables
 
     from .. import dataset as published
@@ -100,6 +111,7 @@ def build_statistical_plan(material, temperature, count, seed, *, backend, n_job
     dict
         JSON-compatible selection plan with the dataset checksum and policy.
     """
+    validate_request_count(count)
     import tables
 
     from .. import dataset as published
@@ -152,7 +164,8 @@ def validate_statistical_plan(plan, dataset_id, available):
     """
     ids = plan["sample_ids"]
     count = plan.get("count")
-    if (type(count) is not int or count < 1 or not isinstance(ids, list)
+    validate_request_count(count)
+    if (not isinstance(ids, list)
             or len(ids) != count or any(type(sample) is not int or not 1 <= sample <= available for sample in ids)
             or ids != sorted(set(ids))):
         raise ValueError("Invalid statistical selection plan sample IDs or count.")

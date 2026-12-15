@@ -11,8 +11,8 @@ export const STAGES = Object.freeze(STAGE_DETAILS.map(([id]) => id));
 
 export function validateRequest({material, temperature_k, count}) {
   if (material !== 'graphite' || !Number.isFinite(temperature_k) || temperature_k <= 0 ||
-      !Number.isSafeInteger(count) || count < 1) {
-    throw new Error('Select graphite, enter a positive finite temperature and a positive whole sample count.');
+      !Number.isSafeInteger(count) || count < 1 || count > 1000) {
+    throw new Error('Select graphite, enter a positive finite temperature and a whole sample count from 1 to 1000.');
   }
   return {material, temperature_k, count};
 }

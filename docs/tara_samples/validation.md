@@ -4,14 +4,14 @@
 
 ## Thermodynamic replay qualification
 
-Run the opt-in test from the repository root with the current verified TARA runtime and
-the published development dataset at `materials/graphite.h5`. Use
+Run internal opt-in tests from the repository root with the verified private
+generated graphite fixture, never the published development dataset. Use
 `.tara-local/venv/bin/python` for a managed runtime or the Python interpreter
 from an active scientific environment on the compute node. The same test runs
 on a laptop and within a scheduler allocation on one HPC compute node.
 
 ```bash
-TARA_SAMPLES_NATIVE_THERMO=1 NUMBA_NUM_THREADS=2 python -m unittest \
+TARA_SAMPLES_NATIVE_THERMO=1 NUMBA_NUM_THREADS=2 python -m tools.generate_test_fixture --run -m unittest \
   discover -s tests/samples_tests -t . -p test_thermodynamic_replay.py -v
 ```
 
@@ -24,21 +24,21 @@ effective temperature, entropy, and zero-point energy in TARA's native units.
 
 ## Thermodynamic scan and statistical selection
 
-The opt-in native scan test compares stored IDs across a topology boundary at different worker counts, batch sizes and temperatures. The statistical selection test checks reproducibility. Use the same verified scientific runtime and current published fixture; report skips and missing inputs separately.
+The opt-in native scan test compares stored IDs across a topology boundary at different worker counts, batch sizes and temperatures. The statistical selection test checks reproducibility. Use the same verified scientific runtime and generated fixture; report skips and missing inputs separately.
 
 ```bash
-TARA_SAMPLES_NATIVE_THERMO=1 python -m unittest discover -s tests/samples_tests -t . \
+TARA_SAMPLES_NATIVE_THERMO=1 python -m tools.generate_test_fixture --run -m unittest discover -s tests/samples_tests -t . \
   -p test_thermodynamic_scan.py -v
-TARA_SAMPLES_NATIVE_THERMO=1 python -m unittest discover -s tests/samples_tests -t . \
+TARA_SAMPLES_NATIVE_THERMO=1 python -m tools.generate_test_fixture --run -m unittest discover -s tests/samples_tests -t . \
   -p test_statistical_selection.py -v
 ```
 
 ## NCrystal writer comparison
 
-With the qualified dependencies and published graphite dataset available, run:
+With the qualified dependencies and verified generated graphite fixture available, run:
 
 ```bash
-TARA_SAMPLES_NATIVE_MF7=1 python -m unittest discover -s tests/samples_tests -t . -p test_ncrystal_mf7.py -v
+TARA_SAMPLES_NATIVE_MF7=1 python -m tools.generate_test_fixture --run -m unittest discover -s tests/samples_tests -t . -p test_ncrystal_mf7.py -v
 ```
 
 This compares complete stochastic ENDF files generated from identical prepared inputs at 293.6 K and 600 K. Pair files on the same prepared NCMAT path because separate runs can record different input paths in the ENDF description.
@@ -48,11 +48,33 @@ This compares complete stochastic ENDF files generated from identical prepared i
 Verify selected-ID mapping, checksum and thermodynamic conventions, and replay using the recorded runtime. The dedicated native tests are opt-in:
 
 ```bash
-TARA_SAMPLES_NATIVE_ENSEMBLE=1 python -m unittest discover -s tests/samples_tests -t . \
+TARA_SAMPLES_NATIVE_ENSEMBLE=1 python -m tools.generate_test_fixture --run -m unittest discover -s tests/samples_tests -t . \
   -p test_portable_ensemble.py -v
 ```
 
 A successful selected-subset export must not alter source HDF5 bytes or existing ENDF identity. Failure to build a required portable subset blocks archive publication.
+
+## Thermal scattering cross sections
+
+Use the verified, private production graphite fixture, not the public
+material dataset, for internal native XS regression. From the repository root:
+
+```bash
+.tara-local/venv/bin/python -m tools.generate_test_fixture --check
+.tara-local/venv/bin/python -m tools.generate_test_fixture --test
+```
+
+The mandatory native XS control compares actual NJOY and NCrystal MF7
+evaluations against independent original 5 eV THERMR processing, including
+the reference, both channels, report optimization, serial/parallel results
+and exact CSV round trips. Direct NCrystal model XS are independently checked
+against native scattering handles on the same prepared NCMATs, in serial and
+parallel, including the report and both CSV channels. No exact equality between
+NJOY and NCrystal is required. A successful fast or native regression run
+does not by itself establish resource behavior for 1,000 selected samples,
+million-candidate scientific qualification or real HPC execution.
+The report and both on-demand engines use the same selected sample identities,
+with distinct model and delivered-ENDF calculation inputs.
 
 ## Hosted testing
 

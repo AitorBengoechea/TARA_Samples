@@ -29,7 +29,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("material", help="Material ID in materials/manifest.json")
     parser.add_argument("temperature", type=float, help="ENDF calculation temperature in kelvin")
-    parser.add_argument("count", type=int, help="Number of stochastic samples")
+    parser.add_argument("count", type=int, help="Number of stochastic samples (1–1000)")
     parser.add_argument("output", type=Path, help="Path to a new ZIP file")
     parser.add_argument("--base-endf", type=Path,
                         help="Local neutron ENDF override (otherwise use dataset source provenance)")
@@ -43,6 +43,7 @@ def main() -> None:
     parser.add_argument("--elastic-mode", choices=("mixed", "greater", "scaled"),
                         help="NCrystal elastic mode (default: mixed)")
     args = parser.parse_args()
+    requested_jobs = args.n_jobs
     if args.n_jobs is None:
         args.n_jobs = -1 if args.backend == "njoy" else 1
     seed = secrets.randbits(64) if args.seed is None else args.seed
@@ -52,10 +53,11 @@ def main() -> None:
             args.material, args.temperature, args.count, args.output, seed=seed,
             base_endf=args.base_endf, njoy_exec=args.njoy,
             backend=args.backend, sample_writer=args.sample_writer, elastic_mode=args.elastic_mode,
-            n_jobs=args.n_jobs, statistical=True,
+            n_jobs=requested_jobs, statistical=True,
         )
 
     try:
+        selection_plan.validate_request_count(args.count)
         if args.profile is None:
             run()
         else:

@@ -58,7 +58,7 @@ class CharacterizationTests(unittest.TestCase):
         np.testing.assert_allclose([normal[k] for k in keys], expected, rtol=1e-14, atol=1e-14)
         np.testing.assert_allclose([incremental[k] for k in keys], expected, rtol=1e-14, atol=1e-14)
         self.assertEqual(normal['source_sample_ids'], ids)
-        self.assertEqual(normal['previews'][-1]['density_per_ev'], [0., 20.])
+        self.assertNotIn('previews', normal)
         self.assertEqual(normal['reference_per_ev'], [0., 10., 0.])
         with self.assertRaisesRegex(ValueError, 'share the reference energy grid'):
             science.summarize_spectra(reference, iter([(3, _spectrum([0., .12], [0., 1.]))]), [3])
@@ -67,16 +67,14 @@ class CharacterizationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             science.summarize_spectra(reference, iter(spectra[:1]), ids)
 
-    def test_preview_budget_preserves_all_selected_moments(self):
+    def test_summary_has_no_individual_previews_and_preserves_all_selected_moments(self):
         import numpy as np
         from tara_samples.selection import characterization as science
 
         ids = list(range(1, 1001))
         reference = _spectrum([0., .1, .2], [0., 10., 0.])
         summary = science.summarize_spectra(reference, ((i, _spectrum([0., .1, .2], [0., i, 0.])) for i in ids), ids)
-        self.assertEqual(len(summary['previews']), 12)
-        self.assertEqual(summary['previews'][0]['sample_id'], 1)
-        self.assertEqual(summary['previews'][-1]['sample_id'], 1000)
+        self.assertNotIn('previews', summary)
         np.testing.assert_allclose([summary[k][1] for k in ('mean_per_ev', 'std_per_ev', 'min_per_ev', 'max_per_ev')],
                                    [np.mean(ids), np.std(ids), min(ids), max(ids)], rtol=1e-14)
 
@@ -187,7 +185,9 @@ class CharacterizationTests(unittest.TestCase):
                                 '<h2 id="validation">Verification</h2>',
                                 '<h2 id="provenance">Scientific and software provenance</h2>'):
                     self.assertIn(heading, html)
-                self.assertIn('sample_2 (dataset ID 5)', html)
+                self.assertNotIn('sample_2 (dataset ID 5)', html)
+                self.assertNotIn('curves-layer', html)
+                self.assertNotIn('data-mode=', html)
                 self.assertIn('mean ± population SD', html)
                 self.assertIn('min–max of all 2 selected spectra', html)
                 self.assertIn('id="vdos-range-band"', html)
@@ -209,8 +209,8 @@ class CharacterizationTests(unittest.TestCase):
                 self.assertNotIn('report_characterization', json.loads(archive.read('manifest.json')))
                 self.assertEqual(html, report.render_report(manifest, characterization=summary))
             bad = copy.deepcopy(summary)
-            bad['spectra']['previews'][0]['sample_id'] = 3
-            with self.assertRaisesRegex(ValueError, 'preview does not match'):
+            bad['spectra']['source_sample_ids'][0] = 3
+            with self.assertRaisesRegex(ValueError, 'population differs'):
                 pipeline._publish_zip(root/'bad.zip', root/'bad-stage.zip', files, manifest, characterization=bad)
             self.assertFalse((root/'bad.zip').exists())
 
@@ -232,7 +232,7 @@ class NativeReportTests(unittest.TestCase):
             self.assertEqual(summary['tara_version'], version('tara'))
             self.assertIsNotNone(summary['thermodynamics'])
             self.assertEqual(summary['spectra']['selected_count'], 1000)
-            self.assertEqual(len(summary['spectra']['previews']), 12)
+            self.assertNotIn('previews', summary['spectra'])
             self.assertEqual(summary['thermodynamics']['candidate_count'], plan['selection_policy']['candidate_count'])
             self.assertEqual(plan['dataset_sha256'], dataset._sha256(dataset._dataset_path('graphite')))
             # In-memory serialization fixture only: never publish an unvalidated report.
