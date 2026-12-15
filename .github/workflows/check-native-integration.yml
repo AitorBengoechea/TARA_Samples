@@ -9,7 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  graphite:
+  graphite_shards:
+    name: graphite (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, writer, xs-njoy, xs-ncrystal]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -90,7 +95,7 @@ jobs:
             exit 1
           fi
       - name: Save reusable runtime only (never fixture data)
-        if: steps.runtime.outputs.cache-hit != 'true'
+        if: steps.runtime.outputs.cache-hit != 'true' && matrix.shard == 'core'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -107,10 +112,25 @@ jobs:
       - name: Run required native integration tests
         run: |
           set -euo pipefail
-          time .tara-local/venv/bin/python -m tools.generate_test_fixture --workspace "$RUNNER_TEMP/monoatomic-solid-fixture" --test
+          time .tara-local/venv/bin/python -m tools.generate_test_fixture --workspace "$RUNNER_TEMP/monoatomic-solid-fixture" --test "${{ matrix.shard }}"
       - name: Protect published scientific files
         if: always()
         run: |
           set -euo pipefail
           git diff --exit-code HEAD -- materials/ source_materials/
           test -z "$(git status --porcelain --untracked-files=all -- materials/ source_materials/)"
+
+  graphite:
+    # Preserve the stable required check; matrix failures or cancellation fail it.
+    name: graphite
+    needs: graphite_shards
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all native shards to pass
+        env:
+          NATIVE_RESULT: ${{ needs.graphite_shards.result }}
+        run: |
+          set -euo pipefail
+          test "$NATIVE_RESULT" = success

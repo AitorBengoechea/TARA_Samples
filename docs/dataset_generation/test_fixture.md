@@ -64,17 +64,26 @@ the Python environment, executable and installation receipts. Cache hits
 are verified offline before use. Source acquisition uses the production
 registry/digest validation; neither acquired input evaluations nor generated
 HDF5, report outputs or test evidence are added to the runtime cache.
-Every workflow execution generates a new fixture, regardless of cache hit.
+The workflow runs four independent native shards (core, NCrystal writer,
+NJOY-generated XS, NCrystal-generated XS) in parallel on separate runners.
+Each generates a new verified fixture, regardless of cache hit. Only the core
+shard saves a cold runtime cache; all shards retain the same strict runtime
+verification. The aggregate `graphite` check succeeds only when every shard
+succeeds. The default local `--test` still runs the entire suite; use
+`--test core`, `--test writer`, `--test xs-njoy` or `--test xs-ncrystal`
+for a targeted native shard against a verified fixture.
 
 The native suite runs the existing native generator tests and all current
 native real-graphite utilization tests, including maximum-size portable replay
 and small real exports through NJOY and NCrystal. Add future native integration
-classes to `tests/native_fixture_suite.py`. The batch-density replay check requires exact grids, physical lengths and zero
+classes to `tests/native_fixture_suite.py`. Newly discovered tests default to
+the core shard unless explicitly assigned; duplicate test IDs and empty shards
+are rejected. The batch-density replay check requires exact grids, physical lengths and zero
 patterns, finite nonnegative float64 values, and at most one ULP of difference
 for nonzero density values across batch sizes. This narrowly bounded numerical
 criterion covers the observed single-ULP roundoff on fresh graphite. Scalar
 thermodynamic tolerances and exact thread-count and portable replay checks
 remain unchanged. No test may silently skip in this suite. The existing fast CI and public scientific collection checks remain
-independent. Require the new `graphite` job through repository branch rules
+independent. Require the aggregate `graphite` job through repository branch rules
 after the first successful cold and warm workflow qualification. No fixture
 or restricted input is committed, published or uploaded as a CI artifact.

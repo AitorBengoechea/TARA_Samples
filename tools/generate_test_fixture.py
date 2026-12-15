@@ -217,12 +217,15 @@ def verify(workspace, njoy):
 
 
 def main(argv=None):
+    from tests.native_fixture_suite import SHARD_NAMES
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path, default=DEFAULT_WORKSPACE)
     parser.add_argument('--njoy', help='Use an already installed NJOY executable')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--check', action='store_true', help='Verify an existing fixture')
-    action.add_argument('--test', action='store_true', help='Run mandatory native tests against the verified fixture')
+    action.add_argument('--test', nargs='?', const='all', choices=('all', *SHARD_NAMES),
+                        help='Run all mandatory native tests (default with --test), or one shard')
     action.add_argument('--run', nargs=argparse.REMAINDER, help='Run a Python script or -m module against the verified fixture')
     args = parser.parse_args(argv)
     try:
@@ -234,7 +237,7 @@ def main(argv=None):
             return
         if args.check:
             return
-        command = ['-m', 'tests.native_fixture_suite'] if args.test else args.run
+        command = ['-m', 'tests.native_fixture_suite', '--shard', args.test] if args.test else args.run
         if not command:
             raise ValueError('--run requires a Python script or module.')
         env = {**os.environ, FIXTURE_ENV: str(materials), 'TARA_NJOY_EXEC': str(njoy)}
