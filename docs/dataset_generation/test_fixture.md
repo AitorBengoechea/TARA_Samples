@@ -33,8 +33,8 @@ installs packages, updates TARA or builds NJOY.
 ```
 
 The default workspace is `.tara-local/monoatomic-solid-fixture` (graphite).
-The reserved names for future fixture types are `poliatomic-solid-fixture`
-(polyethylene) and `liquid-fixture` (liquid water); neither is implemented here.
+The separate CAT-00c polyethylene fixture uses `poliatomic-solid-fixture`
+(see below). The reserved `liquid-fixture` (liquid water) is not implemented.
 Select a different ignored private subdirectory or external workspace with `--workspace PATH`
 (before `--run`). Use `--njoy PATH` if the executing NJOY is not the managed
 binary or selected by `TARA_NJOY_EXEC`. For a script with its own NJOY option,
@@ -117,3 +117,40 @@ remain unchanged. No test may silently skip in this suite. The existing fast CI 
 independent. Require the aggregate `graphite` job through repository branch rules
 after the first successful cold and warm workflow qualification. No fixture
 or restricted input is committed, published or uploaded as a CI artifact.
+
+## CAT-00c private polyethylene fixture
+
+Use an isolated scientific Python environment with TARA candidate revision
+`88ec3b8fe4c1bc018dff58ff27e2fec69e4d0c1e` and the existing qualified NJOY
+binary. The runner does not install or update TARA. Pass the exact checkout
+of this TARA revision; the runner snapshots the committed PE NCMAT and H1/C12
+neutron files from its tests/fixtures directory, checking and recording their
+SHA-256 identities. It never writes to that checkout or the public material
+definitions/catalogue.
+
+```bash
+python -m tools.generate_test_fixture --fixture polyatomic-solid --tara-checkout /path/to/TARA
+python -m tools.generate_test_fixture --fixture polyatomic-solid --check
+python -m tools.generate_test_fixture --fixture polyatomic-solid --test
+```
+
+All commands accept the existing `--workspace` and `--njoy` options.
+The private run contains separate NCMAT-only polyethylene_h and polyethylene_c
+definitions, candidate counts 8 and 4 (two H origin cases and one C case),
+seed 42, fixed topology and a common requested XS count of two at each
+of 293.6, 600, 900 and 1200 K. Duplicate rejection, compact storage, normal
+publication acceptance, and the unchanged Kennard–Stone selection policy
+apply; actual accepted counts are reported. The diagnostic sampling bounds
+are not a scientific uncertainty calibration.
+
+The generator uses the selected natural H/C component's MF7 from the full
+reconstructed NCMAT, paired with the matching neutron evaluation using
+TARA's validator. THERMR uses the existing 5 eV processing domain;
+the 1000-point 1e-5–1 eV curves are per selected principal atom (NATOM=1),
+not compound-averaged XS. Only selected IDs, summaries, input hashes and
+both engine identities are persisted. The `--test` control independently
+regenerates the selected native MF7 and runs the verbose TARA THERMR deck
+from disposable source-free HDF5 copies with only the matching neutron
+inputs. It checks all four temperatures for each material against the
+stored summaries with exact array comparisons. No native test is skipped.
+No utilization/export feature or public material is authorized by this fixture.

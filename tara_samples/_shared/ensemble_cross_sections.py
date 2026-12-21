@@ -108,7 +108,22 @@ def _provenance(summary, metadata):
                 or not _digest(p.get("input_set_sha256"))):
             raise ValueError("Invalid ensemble XS engine or input provenance.")
         engines.add(engine)
-        identities.append((runtime, natom))
+        mixed_keys = {"mf7_generation_engine", "mf7_generation_runtime", "selected_component", "xs_basis"}
+        mixed = mixed_keys & set(p)
+        if mixed:
+            generation = p.get("mf7_generation_runtime")
+            component = p.get("selected_component")
+            if (mixed != mixed_keys or engine != "njoy" or natom != 1
+                    or p.get("mf7_generation_engine") != "ncrystal"
+                    or p.get("xs_basis") != "selected_principal_atom"
+                    or component not in ("H", "C")
+                    or not isinstance(generation, dict)
+                    or set(generation) != {"ncrystal_version"}
+                    or not isinstance(generation["ncrystal_version"], str)
+                    or not generation["ncrystal_version"]
+                    or (metadata is not None and component != metadata.get("atom_label"))):
+                raise ValueError("Invalid selected-component MF7/THERMR provenance.")
+        identities.append((runtime, natom, {key: p[key] for key in mixed}))
         # Dataset identity is checked at read/acceptance. Leave independent
         # writer test fixtures free to construct the metadata before writing.
         if metadata is not None and any(runtime.get(k) != metadata.get(k)
@@ -206,7 +221,8 @@ def read_ensemble_xs(dataset, *, accepted_samples, metadata=None):
             summary[channel] = {name: _array(group, name, np.float64, "barn")
                                 for name in STATISTICS}
         validate_summary(summary, accepted_samples=accepted_samples, metadata=metadata)
-        engine = summary["provenance"][0]["engine"]
+        record = summary["provenance"][0]
+        engine = record.get("mf7_generation_engine", record["engine"])
         if f"/reconstruction/{engine}/parameters_json" not in dataset:
             raise ValueError("Stored ensemble XS engine lacks reconstruction parameters.")
     except (tables.NoSuchNodeError, AttributeError, KeyError, TypeError) as error:

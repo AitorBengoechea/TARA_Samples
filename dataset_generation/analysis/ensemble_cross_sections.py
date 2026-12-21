@@ -12,6 +12,9 @@ from dataset_generation.analysis.thermodynamic_definitions import TEMPERATURES_K
 from tara_samples._shared import ensemble_cross_sections as contract
 
 
+NATIVE_SOLID_ROUTE = "ncrystal_mf7_njoy"
+
+
 def choose_engine(reconstruction, base_endf):
     """Select the existing direct NCrystal model, else the verified NJOY path.
 
@@ -25,9 +28,41 @@ def choose_engine(reconstruction, base_endf):
         ncrystal_mf7._template(parameters)
         if ncrystal_xs.available():
             return "ncrystal"
-    if "njoy" not in reconstruction or base_endf is None or not Path(base_endf).is_file():
-        raise ValueError("Ensemble XS requires compatible NCrystal records or NJOY with a verified neutron source.")
-    return "njoy"
+    if base_endf is not None and Path(base_endf).is_file():
+        if "njoy" in reconstruction:
+            return "njoy"
+        # CAT-00c: NCMAT-only compound solids, natural H or C target.
+        # This is selected-component MF7 + THERMR, not direct compound XS.
+        if (parameters is not None and not parameters["liquid"]
+                and len(parameters["fractions"]) > 1
+                and parameters["atom_label"] in ("H", "C")
+                and parameters["atom_label"] in parameters["fractions"]):
+            return NATIVE_SOLID_ROUTE
+    raise ValueError("Ensemble XS requires compatible NCrystal records or NJOY with a verified neutron source.")
+
+
+def check_native_solid_readiness(reference, parameters, atom, base_endf):
+    """Exercise the selected-component export and TARA pairing before sampling."""
+    from inspect import signature
+    from processing.backends.njoy_executable import resolve_njoy_executable
+    from processing.core.config import AceGenerationConfig
+    from dataset_generation.backends.tara import generate_endf
+
+    if "expected_component" not in signature(AceGenerationConfig.from_endf).parameters:
+        raise RuntimeError("The installed TARA revision lacks selected-component neutron pairing.")
+    resolve_njoy_executable(os.environ.get("TARA_NJOY_EXEC") or "njoy")
+    temperature = TEMPERATURES_K[0]
+    with TemporaryDirectory(prefix="native-solid-preflight-") as directory:
+        path = generate_endf(engine="ncrystal", parameters=parameters,
+            metadata={"state": "solid", "temperature_model": "fixed_vdos", "atom_label": atom},
+            energy_ev=reference.energy_grid, density_per_ev=reference.density_values,
+            original_starts_at_zero=bool(reference.original_starts_at_zero),
+            temperature_k=temperature, workdir=Path(directory))
+        config = AceGenerationConfig.from_endf(base_endf_path=str(base_endf),
+            tsl_endf_files={"0": str(path)}, temperature=temperature, emax=5.0,
+            nbin=16, tol=.001, mti=221, expected_component=atom)
+        if config.natom != 1:
+            raise ValueError("Selected-component MF7 must represent exactly one principal atom.")
 
 
 def _summarize(matrix):
@@ -53,7 +88,7 @@ def _summarize(matrix):
 
 
 def _generate_njoy_sample(sample_id, energy, density, origin, parameters, metadata,
-                          temperature, workdir, dedicated):
+                          temperature, workdir, dedicated, mf7_engine="njoy"):
     """Generate a transient MF7 from one stored spectrum using TARA."""
     from tara_samples.execution import parallel_tasks
 
@@ -65,11 +100,12 @@ def _generate_njoy_sample(sample_id, energy, density, origin, parameters, metada
     with threadpool_limits(limits=1):
         if dedicated:
             parallel_tasks.limit_loaded_python_pools()
-        path = generate_endf(engine="njoy", parameters=parameters, metadata=metadata,
+        path = generate_endf(engine=mf7_engine, parameters=parameters, metadata=metadata,
                              energy_ev=energy, density_per_ev=density,
                              original_starts_at_zero=origin, temperature_k=temperature,
                              workdir=workdir, runtime_report=identity.append)
-    if len(identity) != 1 or not identity[0].get("njoy_sha256"):
+    runtime_key = "ncrystal_version" if mf7_engine == "ncrystal" else "njoy_sha256"
+    if len(identity) != 1 or not identity[0].get(runtime_key):
         raise ValueError("Missing native MF7 generation runtime identity.")
     path = Path(path).resolve(strict=True)
     if not path.is_file() or not path.is_relative_to(workdir.resolve()):
@@ -77,7 +113,7 @@ def _generate_njoy_sample(sample_id, energy, density, origin, parameters, metada
     return sample_id, path, identity[0]
 
 
-def _njoy_xs(dataset, metadata, parameters, ids, temperature, grid, base_endf, scratch):
+def _njoy_xs(dataset, metadata, parameters, ids, temperature, grid, base_endf, scratch, *, mf7_engine="njoy"):
     """Produce temporary MF7 files and use the existing full-5-eV XS adapter.
 
     Only selected IDs plus reference are replayed. At most one temperature's
@@ -100,9 +136,10 @@ def _njoy_xs(dataset, metadata, parameters, ids, temperature, grid, base_endf, s
                 spectrum = reference if i == 0 else read_sample(dataset, i)
                 workdir = root / f"sample-{i}"
                 workdir.mkdir()
-                yield (i, spectrum.energy_grid, spectrum.density_values,
-                       bool(spectrum.original_starts_at_zero), parameters, metadata,
-                       temperature, workdir, workers > 1)
+                args = (i, spectrum.energy_grid, spectrum.density_values,
+                        bool(spectrum.original_starts_at_zero), parameters, metadata,
+                        temperature, workdir, workers > 1)
+                yield args if mf7_engine == "njoy" else (*args, mf7_engine)
 
         files, runtimes = {}, {}
         for i, path, identity in parallel_tasks.completed_calls(_generate_njoy_sample, calls(), workers,
@@ -113,9 +150,16 @@ def _njoy_xs(dataset, metadata, parameters, ids, temperature, grid, base_endf, s
             runtimes[i] = identity
         if set(files) != set(ids):
             raise ValueError("Missing generated XS MF7 evaluation.")
+        component = {"expected_component": metadata["atom_label"]} if mf7_engine == "ncrystal" else {}
         result = xs.calculate_cross_sections({i: files[i] for i in ids}, base_endf,
             temperature, grid, njoy_exec=os.environ.get("TARA_NJOY_EXEC") or "njoy",
-            n_jobs=-1, scratch_parent=root)
+            n_jobs=-1, scratch_parent=root, **component)
+        if mf7_engine == "ncrystal":
+            identity = runtimes[ids[0]]
+            if (not identity.get("ncrystal_version") or any(r != identity for r in runtimes.values())
+                    or result.principal_atom_count != 1):
+                raise ValueError("Selected-component XS requires one scatterer and one NCrystal runtime.")
+            return result, identity
         if any(not identity.get("njoy_sha256") or
                any(result.runtime.get(key) != value for key, value in identity.items())
                for identity in runtimes.values()):
@@ -205,10 +249,18 @@ def characterize_ensemble_xs(dataset, metadata, reconstruction, properties, requ
         if engine == "ncrystal":
             result = ncrystal_xs.calculate(dataset, metadata, reconstruction["ncrystal"],
                 ids, ids, temperature, grid, n_jobs=-1, scratch_parent=scratch_parent)
+        elif engine == NATIVE_SOLID_ROUTE:
+            result, mf7_runtime = _njoy_xs(dataset, metadata, reconstruction["ncrystal"], ids,
+                temperature, grid, base_endf, scratch_parent, mf7_engine="ncrystal")
         else:
             result = _njoy_xs(dataset, metadata, reconstruction["njoy"], ids,
                               temperature, grid, base_endf, scratch_parent)
-        summary["provenance"].append(_native_provenance(result, ids, engine, temperature, grid, metadata))
+        processing = "njoy" if engine == NATIVE_SOLID_ROUTE else engine
+        record = _native_provenance(result, ids, processing, temperature, grid, metadata)
+        if engine == NATIVE_SOLID_ROUTE:
+            record.update(mf7_generation_engine="ncrystal", mf7_generation_runtime=mf7_runtime,
+                          selected_component=metadata["atom_label"], xs_basis="selected_principal_atom")
+        summary["provenance"].append(record)
         for channel, matrix in (("total", result.total_barn), ("inelastic", result.inelastic_barn)):
             for key, values in _summarize(matrix).items():
                 summary[channel][key].append(values)

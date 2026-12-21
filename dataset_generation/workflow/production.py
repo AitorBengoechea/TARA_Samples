@@ -77,8 +77,11 @@ def _check_generation_readiness(settings: RunSettings, templates: dict[str, Path
     reconstruction = extract_parameters(settings, templates)
     resolve_reference_mass(settings, source.read_bytes(), reconstruction)
     if settings.xs_sample_count is not None:
-        from dataset_generation.analysis.ensemble_cross_sections import choose_engine
-        choose_engine(reconstruction, _xs_neutron_source(templates))
+        from dataset_generation.analysis.ensemble_cross_sections import (
+            NATIVE_SOLID_ROUTE, choose_engine, check_native_solid_readiness)
+        base = _xs_neutron_source(templates)
+        if choose_engine(reconstruction, base) == NATIVE_SOLID_ROUTE:
+            check_native_solid_readiness(reference, reconstruction["ncrystal"], settings.atom_label, base)
     for case in sampling_cases(settings, reference):
         check_batch_matrix_limit(settings, reference, case)
 

@@ -44,7 +44,7 @@ def workspace_path(path):
         raise ValueError('Use an ignored .tara-local subdirectory or an external workspace.')
     if resolved == ROOT / '.tara-local':
         raise ValueError('Fixture workspace must be separate from the installed runtime.')
-    for reserved in ('venv', 'njoy-build', 'njoy-source'):
+    for reserved in ('venv', 'venv-cat00c', 'njoy-build', 'njoy-source'):
         if resolved.is_relative_to(ROOT / '.tara-local' / reserved):
             raise ValueError('Fixture workspace must be separate from the installed runtime.')
     return resolved
@@ -227,7 +227,9 @@ def main(argv=None):
     from tests.native_fixture_suite import SHARD_NAMES
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--workspace', type=Path, default=DEFAULT_WORKSPACE)
+    parser.add_argument('--fixture', choices=('graphite', 'polyatomic-solid'), default='graphite')
+    parser.add_argument('--workspace', type=Path)
+    parser.add_argument('--tara-checkout', type=Path, help='Exact TARA candidate checkout for the private polyatomic inputs')
     parser.add_argument('--njoy', help='Use an already installed NJOY executable')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--check', action='store_true', help='Verify an existing fixture')
@@ -237,6 +239,24 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         njoy = _njoy_path(args.njoy)
+        if args.fixture == 'polyatomic-solid':
+            from tools import polyatomic_fixture as polyatomic
+            workspace = args.workspace or polyatomic.DEFAULT_WORKSPACE
+            if args.run is not None or (args.test and args.test != 'all'):
+                raise ValueError('CAT-00c supports generation, --check and the complete --test only.')
+            if args.check or args.test:
+                run = polyatomic.verify(workspace, njoy)
+                if args.test:
+                    polyatomic.qualify(run, njoy)
+                    polyatomic.verify(workspace, njoy)
+            else:
+                if args.tara_checkout is None:
+                    raise ValueError('--tara-checkout is required for fresh polyatomic generation.')
+                polyatomic.generate(workspace, njoy, args.tara_checkout)
+            return
+        if args.tara_checkout is not None:
+            raise ValueError('--tara-checkout is only for the polyatomic fixture.')
+        args.workspace = args.workspace or DEFAULT_WORKSPACE
         if args.check or args.test or args.run is not None:
             materials = verify(args.workspace, njoy)
         else:
