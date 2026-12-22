@@ -58,6 +58,8 @@ def summarize(manifest, result, *, endf_sha256=None, njoy_export_runtime=None):
          "energy_grid": {"spacing": "logarithmic", "min_ev": float(grid[0]),
                          "max_ev": float(grid[-1]), "points": int(grid.size)},
          "runtime": result.runtime}
+    if manifest.get("selected_component") is not None:
+        p.update(selected_component=manifest["selected_component"], xs_basis=manifest["xs_basis"])
     if engine == "njoy":
         p.update(processing_emax_ev=result.processing_emax_ev, nbin=16, tolerance=.001,
                  base_endf_sha256=result.base_endf_sha256)
@@ -119,6 +121,14 @@ def validate(manifest, summary, files=None):
             or p["std_ddof"] != 0 or p["unit"] != "barn"
             or type(p["principal_atom_count"]) is not int or p["principal_atom_count"] < 1):
         raise ValueError("XS report provenance differs from the accepted evaluation.")
+    component = manifest.get("selected_component")
+    if component is not None and (
+            component not in ("H", "C") or manifest.get("xs_basis") != "selected_principal_atom"
+            or p.get("selected_component") != component or p.get("xs_basis") != manifest["xs_basis"]
+            or p["engine"] != "njoy" or p["principal_atom_count"] != 1
+            or p.get("processing_emax_ev") != 5.0
+            or any(r.get("selected_component") != component for r in [manifest["reference"], *manifest["samples"]])):
+        raise ValueError("XS report differs from the selected principal-atom evaluation.")
     runtime = p["runtime"]
     if p["engine"] == "njoy":
         if (p["base_endf_sha256"] != manifest["ace_validation"]["base_endf_sha256"]
@@ -174,7 +184,15 @@ def calculate(manifest, files, base_endf, njoy_exec, work, *, n_jobs, source_dat
     result = None
     summary_options = {}
     with performance.measure("xs_report_calculation"):
-        if manifest.get("material_state") == "solid":
+        component = manifest.get("selected_component")
+        if component is not None:
+            from .cross_sections import calculate_cross_sections, report_energy_grid
+
+            result = calculate_cross_sections(
+                {i: files[i][0] for i in ids}, base_endf, manifest["temperature_k"],
+                report_energy_grid(), njoy_exec=njoy_exec, n_jobs=n_jobs,
+                scratch_parent=work, expected_component=component)
+        elif manifest.get("material_state") == "solid":
             from . import ncrystal_xs
 
             # Bind the actual delivered population separately from model inputs.
@@ -282,11 +300,13 @@ def render_section(manifest, summary):
              if model else "Evaluated from the delivered ENDF files using NJOY THERMR.")
     units = ("barns per atom in the monoatomic NCrystal material convention" if model else
              "barns in the native THERMR principal-scatterer convention")
+    if manifest.get("selected_component") is not None:
+        units = f'barns per selected {escape(manifest["selected_component"])} principal atom, not a compound average'
     access = ''
     if manifest.get("ensemble") and manifest.get("xs_endf_set_sha256"):
         access = (' Extract the archive and run <code>bash export_ensemble xs --backend njoy --base-endf /path/to/neutron.endf</code> '
                   'for delivered-ENDF cross sections using the recorded runtime and exact neutron input.')
-        if "ncmat" in manifest["ensemble"].get("reconstruction_records", []):
+        if not manifest.get("selected_component") and "ncmat" in manifest["ensemble"].get("reconstruction_records", []):
             access += (' Alternatively, <code>bash export_ensemble xs --backend ncrystal</code> calculates model cross sections '
                        'when the stored NCMAT model and runtime are compatible. The two engines need not agree exactly.')
     return (f'<section class="section science" aria-labelledby="xs-heading"><h2 id="xs-heading">Thermal neutron scattering cross sections at {p["temperature_k"]:g} K</h2>'

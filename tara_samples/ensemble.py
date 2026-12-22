@@ -124,6 +124,12 @@ class Ensemble:
                 raise ValueError("Invalid portable sample mapping.")
             source_ids = ids.tolist()
             provenance = published._read_json(data.root.provenance.source_json)
+            component = provenance.get("selected_component")
+            if component is not None and (
+                    component not in ("H", "C") or metadata["atom_label"] != component
+                    or provenance.get("xs_basis") != "selected_principal_atom"):
+                raise ValueError("Invalid portable selected component.")
+            self._selected_component = component
             temperature = provenance["temperature_k"]
             published._validate_temperature(metadata, temperature)
             if (metadata["material"] != provenance["material"] or ids[-1] > provenance["dataset_sample_count"]
@@ -304,7 +310,14 @@ class Ensemble:
         from .export.ncrystal_mf7 import _template, _prepare_ncmat
 
         parameters = published._read_json(data.root.reconstruction.ncrystal.parameters_json)
-        section = _template(parameters)
+        if self._selected_component is not None:
+            from .export.ncrystal_mf7 import selected_component
+
+            if selected_component(parameters) != self._selected_component:
+                raise ValueError("Portable NCMAT component differs from source provenance.")
+            section = _template(parameters, allow_polyatomic=True)
+        else:
+            section = _template(parameters)
         target.mkdir()
         for index, spectrum in self._spectra(data, list(range(self._info["stochastic_count"] + 1))):
             _prepare_ncmat(spectrum, parameters, section, target / f"sample_{index}.ncmat")

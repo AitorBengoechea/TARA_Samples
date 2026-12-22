@@ -69,6 +69,9 @@ def render_report(manifest, *, characterization=None, xs_summary=None):
                            f'{_text(source["nuclear_data_library"])} · <code>{_text(source["filename"])}</code>'
                            f' · {_text(source["acquisition"])} acquisition. '
                            'Exact SHA-256 and source provenance are recorded in the manifest.</p>')
+    if component := manifest.get("selected_component"):
+        base_evaluation += (f'<p class="checknote">Selected principal atom: {_text(component)}. '
+                            'The delivered MF7 evaluates that component of the intact solid, not a compound average.</p>')
     writer_check = ""
     if backend == "njoy":
         njoy_role = "ENDF generation and ACE processing."

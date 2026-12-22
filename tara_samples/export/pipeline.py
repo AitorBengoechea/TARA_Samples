@@ -519,7 +519,7 @@ def _bundle_manifest(material, dataset_id, dataset_sha256, metadata, temperature
 
 def generate_bundle(material, temperature, count, output, *, seed, base_endf=None, njoy_exec,
                     backend="njoy", sample_writer="native", elastic_mode=None, n_jobs=None,
-                    statistical=False):
+                    statistical=False, progress=None):
     """Publish a new ZIP only after all ENDF files and the ACE spot check pass."""
     from contextlib import ExitStack
     from . import neutron_input
@@ -548,9 +548,12 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
     with TemporaryDirectory(dir=output.parent) as directory, ExitStack() as source_stack:
         work = Path(directory)
         reference = None
+        component = None
         ace_results = []
         early_ace = None
         plan = None
+        if progress is not None:
+            progress("filter_dataset")
         if statistical:
             with performance.measure("statistical_selection"):
                 plan = selection_plan.build_statistical_plan(
@@ -574,6 +577,8 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
                 base_endf = resolved.path
             with performance.measure("runtime_and_base_checksum"):
                 runtime = _runtime_provenance(njoy_exec)
+            if progress is not None:
+                progress("generate_endf", 0)
             if backend == "njoy":
                 # Preserve the first stochastic ID for early ACE. The reference
                 # joins the same bounded generation/validation worker pool.
@@ -588,7 +593,17 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
                 with performance.measure("ncrystal_reference_reconstruction"):
                     parameters = _read_json(data.get_node(parameters_path))
                     spectrum = _read_reference(data, metadata)
+                # Monoatomic graphite retains its original optimized route.
+                component = ncrystal_mf7.selected_component(parameters)
+                if component is not None and metadata["atom_label"] != component:
+                    raise ValueError("Selected NCMAT component differs from dataset metadata.")
                 callbacks = {"workers": workers} if workers > 1 else {}
+                if progress is not None:
+                    completed = []
+                    def on_sample(sample_id, path):
+                        completed.append(sample_id)
+                        progress("generate_endf", 100 * len(completed) / len(sample_ids), "file_validation")
+                    callbacks["on_sample"] = on_sample
                 if _can_overlap_ncrystal_ace(sample_writer, count):
                     from concurrent.futures import ThreadPoolExecutor
 
@@ -602,6 +617,17 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
                     )
                 reference_path, ref_record = reference
                 files[0] = (reference_path, ref_record["encoded_temperature_k"])
+        if progress is not None:
+            progress("validate_endf", None, "ace")
+        if component is not None:
+            from processing.core.config import AceGenerationConfig
+
+            config = AceGenerationConfig.from_endf(
+                base_endf_path=str(base_endf),
+                tsl_endf_files={str(i): str(path) for i, (path, _) in files.items()},
+                temperature=temperature, expected_component=component)
+            if config.natom != 1:
+                raise ValueError("Selected solid component must have one principal atom.")
         ace_id = sample_ids[0]
         ace_start = perf_counter()
         if early_ace is not None:
@@ -634,8 +660,12 @@ def generate_bundle(material, temperature, count, output, *, seed, base_endf=Non
             manifest["ace_validation"]["elapsed_seconds"] = ace_seconds
             for record in manifest["samples"]:
                 record.update(records[record["sample_id"]])
+        if component is not None:
+            manifest.update(selected_component=component, xs_basis="selected_principal_atom")
         xs_summary = report_xs.calculate(manifest, files, base_endf, njoy_exec, work,
                                          n_jobs=xs_jobs, source_dataset=dataset)
+        if progress is not None:
+            progress("publish_results")
         with performance.measure("zip_packaging"):
             options = {"reference": reference_path, "source_dataset": dataset, "xs_summary": xs_summary}
             characterization = selection_plan.report_data(plan)

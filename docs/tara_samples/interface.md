@@ -38,8 +38,41 @@ inside the selected request. Add `--check` to the appropriate launch command to
 check prerequisites without starting a server or calculation.
 
 Missing prerequisites produce actionable errors and a nonzero exit code. Prepare
-or update TARA from official `main` before launching. The check does not install dependencies,
+the required compatible TARA revision before launching. The check does not install dependencies,
 run NJOY, qualify the dataset, or establish native numerical compatibility.
+
+For an explicitly configured private NCMAT-only H/C solid dataset, the
+candidate-runtime launcher supports `--material polyethylene_h` or
+`--material polyethylene_c` with its matching `--base-endf`, the native
+serial writer and mixed elastic mode. Use the verified fixture runner and
+`--active-env --n-jobs 1` as described in the
+[private fixture procedure](../dataset_generation/test_fixture.md#export-and-local-interface).
+The original single-dataset launch remains supported. The interface displays
+Material, Atom, Temperature (K) and Stochastic samples, and a centred request
+summary with physical state, display dataset identifier, temperature and count.
+Display identifiers use `graphite_C` or `polyethylene_H` conventions; stored
+keys, scientific requests, filenames and manifests retain their existing IDs.
+The atom is resolved from the selected dataset, not a new sampling parameter.
+
+To select several local datasets in one session, provide an explicit JSON
+launch catalogue using `--catalogue /path/to/launch.json` instead of
+`--material` and `--base-endf`. For example (private fixture paths are local):
+
+```json
+[
+  {"dataset": "polyethylene_h", "material": "polyethylene", "base_endf": "inputs/n_1-H-001g.jeff"},
+  {"dataset": "polyethylene_c", "material": "polyethylene", "base_endf": "inputs/n_6-C-012g.jeff"}
+]
+```
+
+Paths are relative to the JSON file; `null` retains declaration-based neutron
+resolution. Each entry must already exist in the active dataset catalogue and
+pass local prerequisite checks. Material/atom pairs must be unique. For the
+selected-solid fixture use `--active-env --n-jobs 1` with the verified runner.
+The backend keeps each dataset bound to its own neutron input and rejects keys
+outside the launch catalogue. This does not add any material to the public
+frontend, change the graphite default, or enable unqualified liquids. The native HTTP tests and `--check` do not
+replace manual graphical interaction on the laptop.
 
 The launcher binds to `127.0.0.1` on a free port, prints its URL and attempts
 to open Chrome, Edge or Chromium in a dedicated application window with a

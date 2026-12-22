@@ -88,7 +88,34 @@ portable ensemble, or the evaluated ENDF files.
 
 ## NCrystal MF7 export
 
-The command-line workflow also accepts `--backend ncrystal` for solid monoatomic datasets with stored NCrystal reconstruction parameters. It uses TARA to reconstruct the published sample IDs and prepare their VDOS for NCrystal. The command continues to use native NJOY by default. The hosted pilot uses NJOY.
+The command-line workflow accepts `--backend ncrystal` for solid monoatomic datasets with stored NCrystal reconstruction parameters. Explicitly selected H/C components of NCMAT-only solid datasets are supported by the native development route described below. It uses TARA to reconstruct the published sample IDs and prepare their VDOS for NCrystal. The command continues to use native NJOY by default. The hosted pilot uses NJOY.
+
+### Selected polyatomic component (development route)
+
+For the private polyethylene H/C cases, reconstruct the complete NCMAT model
+and perturb only its explicitly selected dynamical element. TARA selects and
+validates that element's native MF7 tape and its pairing with the compatible
+neutron evaluation; companion component output is not delivered as part of
+the selected-element bundle. Each selected ID, including reference ID 0,
+produces one tape with its actual encoded temperature and SHA-256. The
+first stochastic tape must pass the native NJOY ACE spot check before
+publication.
+
+Use `--backend ncrystal --sample-writer native --elastic-mode mixed --n-jobs 1`
+in the candidate runtime. The manifest identifies `selected_component` and
+`xs_basis: selected_principal_atom`. Report and on-demand NJOY XS use the
+delivered ENDF and matching base neutron evaluation, with NATOM=1 and the
+full 5 eV THERMR processing domain. They are in barns per selected principal
+atom, not compound averages. The existing monoatomic direct-model and
+optimized graphite routes are unchanged. The portable ensemble retains the
+intact NCMAT reconstruction and does not require the original material
+source. No one-pass writer, alternate elastic mode, direct NCrystal model
+XS, LEAPR generation for NCMAT-only records, or hosted polyethylene route
+is supported here.
+
+See the [private fixture and qualification procedure](../dataset_generation/test_fixture.md#export-and-local-interface).
+This development capability does not publish an evaluated polyethylene
+dataset or change the project's managed TARA dependency.
 
 ## Export graphite
 

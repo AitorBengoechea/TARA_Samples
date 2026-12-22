@@ -240,7 +240,9 @@ class NeutronInputTests(unittest.TestCase):
 
         with ExitStack() as stack:
             self.routes(stack)
-            stack.enter_context(patch.object(pipeline, "_read_json", return_value={}))
+            stack.enter_context(patch.object(pipeline, "_read_json", return_value={
+                "liquid": False, "fractions": {"C": 1.0}, "atom_label": "C",
+            }))
             stack.enter_context(patch.object(pipeline, "_read_reference"))
             stack.enter_context(patch.object(pipeline, "_reconstruct"))
             stack.enter_context(patch.object(pipeline.ncrystal_mf7, "export_samples", side_effect=generate))

@@ -242,13 +242,21 @@ def main(argv=None):
         if args.fixture == 'polyatomic-solid':
             from tools import polyatomic_fixture as polyatomic
             workspace = args.workspace or polyatomic.DEFAULT_WORKSPACE
-            if args.run is not None or (args.test and args.test != 'all'):
-                raise ValueError('CAT-00c supports generation, --check and the complete --test only.')
-            if args.check or args.test:
+            if args.test and args.test != 'all':
+                raise ValueError('Polyatomic qualification supports the complete --test only.')
+            if args.check or args.test or args.run is not None:
                 run = polyatomic.verify(workspace, njoy)
                 if args.test:
+                    from tools import polyatomic_utilization
+
                     polyatomic.qualify(run, njoy)
-                    polyatomic.verify(workspace, njoy)
+                    polyatomic_utilization.qualify(run, njoy)
+                elif args.run is not None:
+                    if not args.run:
+                        raise ValueError('--run requires a Python script or module.')
+                    env = {**os.environ, FIXTURE_ENV: str(run / "materials"), 'TARA_NJOY_EXEC': str(njoy)}
+                    subprocess.run([sys.executable, *args.run], cwd=ROOT, env=env, check=True)
+                polyatomic.verify(workspace, njoy)
             else:
                 if args.tara_checkout is None:
                     raise ValueError('--tara-checkout is required for fresh polyatomic generation.')

@@ -76,6 +76,19 @@ million-candidate scientific qualification or real HPC execution.
 The report and both on-demand engines use the same selected sample identities,
 with distinct model and delivered-ENDF calculation inputs.
 
+## Selected polyatomic solid qualification
+
+The [private polyethylene fixture](../dataset_generation/test_fixture.md#private-polyethylene-fixture-cat-00ccat-00e)
+uses the exact candidate TARA revision and real compatible NJOY binary. Its
+complete `--test` runs the source-free generator/THERMR controls at four
+temperatures and matching CLI/local HTTP selected-component controls at
+293.6 K. Keep the fixture receipt and validation log with actual accepted
+counts, ordered selected IDs, source/runtime digests and native check
+results; require all native controls to pass without skips. A successful
+fixture or fast-suite run on one runtime does not qualify a different
+runtime, a graphical browser, an untested compute-node allocation, the
+hosted pilot, or any liquid/joint-species capability.
+
 ## Hosted testing
 
 The [Generate ENDF ZIP workflow](../../.github/workflows/generate-endf.yml) is an independent hosted NJOY testing facility for the graphite pilot (1–10 stochastic samples), not the local application's backend. Its [runtime contract](../../.github/runtime/README.md) records the exact TARA revision and native processing provenance. It must not be used as evidence for statistical-selection performance or for real HPC qualification.
