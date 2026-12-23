@@ -70,6 +70,149 @@ class MaterialDocumentationTests(unittest.TestCase):
         self.assertEqual(outputs,doc.generate(self.root,check=True))
         self.assertEqual(digest,hashlib.sha256(self.path.read_bytes()).hexdigest())
 
+    def _compound(self, atom):
+        """Use a minimal stored compound identity with the existing synthetic arrays.
+
+        Parameters
+        ----------
+        atom : str
+            Selected H or C dynamical species.
+        """
+        import shutil
+        identifier = 'polyethylene_' + atom.lower()
+        original = self.root / 'materials/testium.h5'
+        self.path = self.root / 'materials' / (identifier + '.h5')
+        shutil.copyfile(original, self.path)
+        self.metadata.update(material=identifier, atom_label=atom, has_ensemble_vdos=False)
+        self.metadata.pop('has_ensemble_cross_sections', None)
+        self.entry.update(material_id=identifier, atom_label=atom)
+        params = dict(atom_label=atom, liquid=False, fractions={'H': 2/3, 'C': 1/3},
+                      sections=[dict(tag='DYNINFO', records=[['element', species]],
+                                     sampled_vdos=species == atom) for species in ('H', 'C')])
+        with tables.open_file(self.path, 'a') as f:
+            f.create_array(f.root.reconstruction.ncrystal, 'parameters_json',
+                           np.frombuffer(json.dumps(params).encode(), dtype=np.uint8))
+            f.root._v_attrs.metadata_json = json.dumps(self.metadata)
+        self.manifest.write_text(json.dumps({'materials': [self.entry]}))
+
+    def _write_component_thermo(self):
+        """Store synthetic selected-species thermodynamic data using existing writers."""
+        from dataset_generation.analysis.thermodynamic_definitions import (
+            INDEPENDENT_PROPERTIES, DEPENDENT_PROPERTIES, TEMPERATURES_K)
+        from dataset_generation.analysis.ensemble_statistics import summarize_ensemble, histogram_ensemble
+        from dataset_generation.persistence.reference_thermodynamics import write_reference_thermodynamics
+        from dataset_generation.persistence.ensemble_thermodynamics import write_ensemble_thermodynamics
+        atom = self.metadata['atom_label']
+        result = dict(sample_id=0, atom_label=atom, mass_amu=1.125 if atom == 'H' else 12.125,
+                      tara_version='1.1.20', model='harmonic_fixed_vdos',
+                      vdos_basis='unit_normalized_direction_averaged_sampled_atomic_species',
+                      molar_basis='mole_of_sampled_atoms', msd_convention='one_dimensional',
+                      debye_continuation_applied=False, integration_area_before_normalization=1.,
+                      mass_source='ncmat_resolved_atomdata', reference_format='ncmat',
+                      temperatures_k=list(TEMPERATURES_K))
+        for name, properties, values in (
+                ('temperature_independent', INDEPENDENT_PROPERTIES, np.arange(1., 7.)),
+                ('temperature_dependent', DEPENDENT_PROPERTIES, np.arange(7., 31.).reshape(4, 6))):
+            result[name] = dict(properties=[p[0] for p in properties], units=[p[1] for p in properties],
+                                values=values.tolist())
+        reference = np.arange(1., 31.)
+        samples = np.stack([reference * .8, reference, reference * 1.2])
+        with tables.open_file(self.path, 'a') as f:
+            write_reference_thermodynamics(f, result)
+            write_ensemble_thermodynamics(f, summarize_ensemble(samples, reference),
+                                          histogram_ensemble(samples, reference), accepted_samples=3)
+            self.metadata.update(has_reference_thermodynamics=True, has_ensemble_thermodynamics=True)
+            f.root._v_attrs.metadata_json = json.dumps(self.metadata)
+
+    def _write_component_xs(self):
+        """Store synthetic native MF7/THERMR coverage with selected-atom provenance."""
+        from dataset_generation.persistence.ensemble_cross_sections import write_ensemble_xs
+        from tests.generator_tests.fixtures.cross_sections import xs_summary
+        atom = self.metadata['atom_label']
+        self.metadata.update(tara_version='1.1.20', tara_commit='a'*40, has_ensemble_cross_sections=True,
+                             external_sources={'sources': {'neutron_endf': {'sha256': 'b'*64,
+                                               'filename': atom + '.endf', 'nuclear_data_library': 'Test-neutron'}}})
+        summary = xs_summary(self.metadata, accepted=3, requested=2)
+        for record in summary['provenance']:
+            record.update(engine='njoy', input_kind='generated_mf7_endf', base_endf_sha256='b'*64,
+                          processing_emax_ev=5., nbin=16, tolerance=.001, mf7_generation_engine='ncrystal',
+                          mf7_generation_runtime={'ncrystal_version': '4.4.6'}, selected_component=atom,
+                          xs_basis='selected_principal_atom', runtime={'engine': 'njoy',
+                          'tara_version': '1.1.20', 'tara_commit': 'a'*40, 'njoy_sha256': 'c'*64,
+                          'endf_parserpy_version': '0.19.0', 'njoy_release': '2016.78'})
+        with tables.open_file(self.path, 'a') as f:
+            write_ensemble_xs(f, summary, accepted_samples=3, metadata=self.metadata)
+            f.root._v_attrs.metadata_json = json.dumps(self.metadata)
+
+    def test_polyatomic_pages_use_stored_component_and_native_xs(self):
+        """Both selections use real HDF5 readers but synthetic test arrays."""
+        for atom, companion in [('H', 'C'), ('C', 'H')]:
+            with self.subTest(atom=atom):
+                self._compound(atom)
+                self._write_vdos()
+                self._write_component_thermo()
+                self._write_component_xs()
+                before = self.path.read_bytes(), self.manifest.read_bytes()
+                outputs = doc.generate(self.root)
+                page = (self.root / 'docs/materials' / (self.path.stem + '.html')).read_text()
+                self.assertIn(f'<h1>Polyethylene — {atom}</h1>', page)
+                self.assertIn(f'Dataset: <strong>polyethylene_{atom}</strong>', page)
+                self.assertIn(f'Fixed companion species: {companion}.', page)
+                self.assertIn(f'Cross sections in barns per selected principal {atom} atom', page)
+                self.assertIn('NCrystal 4.4.6: native MF7 generation from the intact compound', page)
+                self.assertIn('NJOY 2016.78: THERMR', page)
+                self.assertIn('Not whole-compound cross sections.', page)
+                self.assertNotIn('direct model XS from reconstructed NCMAT', page)
+                self.assertIn(hashlib.sha256(before[0]).hexdigest(), page)
+                self.assertIn(f'href="../../materials/polyethylene_{atom.lower()}.h5"', page)
+                self.assertEqual(page.count('data:image/svg+xml;base64,'), 10)
+                self.assertEqual(page.count('<h2>'), 5)
+                self.assertEqual(page.count('class="temperature-panel"'), 8)
+                self.assertIn(f'Selected {atom} atom basis', page)
+                self.assertIn('1.125' if atom == 'H' else '12.125', page)
+                self.assertIn('id="temperature-tables"', page)
+                self.assertIn('SD [%]', page)
+                self.assertEqual(outputs, doc.generate(self.root, check=True))
+                self.assertEqual((self.path.read_bytes(), self.manifest.read_bytes()), before)
+
+    def test_polyatomic_pending_and_ambiguous_xs(self):
+        """Missing coverage stays pending; unattributed coverage cannot be relabeled."""
+        self._compound('H')
+        doc.generate(self.root)
+        page = self.root / 'docs/materials/polyethylene_h.html'
+        before = page.read_bytes()
+        self.assertIn(b'Characterization pending', before)
+        self.assertNotIn(b'xs-temperature-panels', before)
+        self._write_component_xs()
+        with tables.open_file(self.path, 'a') as f:
+            node = f.root.ensemble.cross_sections
+            records = json.loads(node._v_attrs.provenance_json)
+            for record in records:
+                for key in ('mf7_generation_engine', 'mf7_generation_runtime', 'selected_component', 'xs_basis'):
+                    del record[key]
+            # Keep valid NJOY storage provenance, but without a selected basis.
+            f.create_group(f.root.reconstruction, 'njoy')
+            f.create_array(f.root.reconstruction.njoy, 'parameters_json', np.frombuffer(b'{}', dtype=np.uint8))
+            node._v_attrs.provenance_json = json.dumps(records)
+        self.entry['available_engines'] = ['ncrystal', 'njoy']
+        self.manifest.write_text(json.dumps({'materials': [self.entry]}))
+        with self.assertRaisesRegex(ValueError, 'selected principal atom'):
+            doc.generate(self.root)
+        self.assertEqual(page.read_bytes(), before)
+
+    def test_compound_identity_mismatch_is_rejected(self):
+        """Reject incorrect selected records without guessing from the filename."""
+        self._compound('C')
+        with tables.open_file(self.path, 'a') as f:
+            node = f.root.reconstruction.ncrystal.parameters_json
+            record = json.loads(node.read().tobytes())
+            record['atom_label'] = 'H'
+            node.remove()
+            f.create_array(f.root.reconstruction.ncrystal, 'parameters_json',
+                           np.frombuffer(json.dumps(record).encode(), dtype=np.uint8))
+        with self.assertRaisesRegex(ValueError, 'component identity'):
+            doc.generate(self.root)
+
     def test_pdos_style_and_display_units(self):
         energy = np.array([0., .01, .02])
         density = np.array([0., 100., 0.])

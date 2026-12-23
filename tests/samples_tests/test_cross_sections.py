@@ -135,6 +135,23 @@ class CrossSectionTests(unittest.TestCase):
                   patch.object(xs, "_analysis_deck", return_value="deck")):
                 yield files, base, executable
 
+    def test_native_solid_component_is_bound_before_processing(self):
+        for atom in ("H", "C"):
+            with self._controlled_inputs() as (files, base, executable):
+                config = SimpleNamespace(natom=1, mte=222)
+                factory = sys.modules["processing.core.config"].AceGenerationConfig
+                with (patch.object(factory, "from_endf", return_value=config) as pairing,
+                      patch.object(xs, "_worker", side_effect=lambda i, *args: (i, np.ones((2, 1))))):
+                    result = xs.calculate_cross_sections(files, base, 293.6, [.1],
+                        njoy_exec=executable, n_jobs=1, expected_component=atom)
+                    self.assertEqual(result.principal_atom_count, 1)
+                    self.assertEqual(pairing.call_args.kwargs["expected_component"], atom)
+                    self.assertEqual(pairing.call_args.kwargs["emax"], 5.)
+                    config.natom = 2
+                    with self.assertRaisesRegex(ValueError, "one principal atom"):
+                        xs.calculate_cross_sections(files, base, 293.6, [.1],
+                            njoy_exec=executable, n_jobs=1, expected_component=atom)
+
     def test_invalid_input_id_mapping(self):
         with self._controlled_inputs() as (files, base, executable):
             for mapping in ({}, {-1: base}, {True: base}, {0: base, 1: base},

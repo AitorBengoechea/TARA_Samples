@@ -210,3 +210,41 @@ test('report browser view adapts only the relative manifest link', () => {
   assert.throws(() => reportViewHTML(html,'https://evil.example'));
   assert.throws(() => reportViewHTML(html,'blob:bad"onclick="evil'));
 });
+
+test('local selected material is launch-bound and public simulation remains graphite', async () => {
+  const {createLocalBackend} = await import('../../docs/preview/request-backend.mjs');
+  const selected = {...input, material: 'polyethylene_h', count: 1};
+  assert.throws(() => validateRequest(selected));
+  assert.deepEqual(validateRequest(selected, selected.material), selected);
+  assert.throws(() => archiveFilename(selected));
+  assert.equal(archiveFilename(selected, selected.material), 'polyethylene_h_293.6K_1_samples.zip');
+  await assert.rejects(createSimulationBackend().submit(selected));
+  const adapter = createLocalBackend('test-token', {material: selected.material,
+    fetcher: async (_, options) => {
+      assert.deepEqual(JSON.parse(options.body), selected);
+      return {ok: true, json: async () => ({id: 'selected'})};
+    }});
+  await assert.rejects(adapter.submit(input));
+  assert.deepEqual(await adapter.submit(selected), {id: 'selected'});
+});
+
+
+test('material and atom resolve existing keys and presentation names without changing requests', async () => {
+  const {materialGroups, resolveMaterial, datasetDisplay, createLocalBackend} = await import('../../docs/preview/request-backend.mjs');
+  const catalogue = [{dataset:'graphite', material:'graphite', atom:'C', state:'solid'},
+    {dataset:'polyethylene_h', material:'polyethylene', atom:'H', state:'solid'},
+    {dataset:'polyethylene_c', material:'polyethylene', atom:'C', state:'solid'}];
+  assert.deepEqual(materialGroups(catalogue), ['graphite', 'polyethylene']);
+  assert.equal(datasetDisplay(resolveMaterial(catalogue, 'graphite', 'C')), 'graphite_C');
+  assert.equal(datasetDisplay(resolveMaterial(catalogue, 'polyethylene', 'H')), 'polyethylene_H');
+  assert.throws(() => resolveMaterial(catalogue, 'graphite', 'H'));
+  const allowed = catalogue.map(row => row.dataset);
+  const sent = [];
+  const backend = createLocalBackend('token', {material: allowed, fetcher: async (_, options) => {
+    sent.push(JSON.parse(options.body)); return {ok: true, json: async () => ({id:'request'})};
+  }});
+  for (const row of catalogue) await backend.submit({...input, material:row.dataset});
+  assert.deepEqual(sent.map(row => row.material), allowed);
+  await assert.rejects(backend.submit({...input, material:'polyethylene_H'}));
+  await assert.rejects(backend.submit({...input, material:'water_h'}));
+});

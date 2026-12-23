@@ -6,6 +6,7 @@ import json
 import math
 import os
 import platform
+import re
 import secrets
 import shutil
 import subprocess
@@ -28,6 +29,7 @@ from ..selection.selection_plan import validate_request_count
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGES = ("validate_request", "filter_dataset", "generate_endf", "validate_endf", "publish_results")
+CATALOGUE_MARKER = '<meta name="tara-local-catalogue" content="">'
 TOKEN_MARKER = '<meta name="tara-local-token" content="">'
 ASSETS = {
     "/request-backend.mjs": (ROOT / "docs/preview/request-backend.mjs", "text/javascript; charset=utf-8"),
@@ -37,21 +39,21 @@ ASSETS = {
 }
 
 
-def validate_request(value):
+def validate_request(value, *, material="graphite"):
     """Validate local request inputs before the shared selector checks availability."""
     if not isinstance(value, dict) or set(value) != {"material", "temperature_k", "count"}:
         raise ValueError("Provide material, temperature_k and count.")
     temperature, count = value["temperature_k"], value["count"]
     validate_request_count(count)
-    if value["material"] != "graphite" or type(temperature) not in (int, float):
-        raise ValueError("Select graphite and a positive finite temperature.")
+    if value["material"] != material or type(temperature) not in (int, float):
+        raise ValueError(f"Select {material} and a positive finite temperature.")
     try:
         temperature = float(temperature)
     except OverflowError as error:
         raise ValueError("Enter a positive finite temperature in kelvin.") from error
     if not math.isfinite(temperature) or temperature <= 0:
         raise ValueError("Enter a positive finite temperature in kelvin.")
-    return {"material": "graphite", "temperature_k": temperature, "count": count}
+    return {"material": material, "temperature_k": temperature, "count": count}
 
 
 # Required public entry points used by the existing NJOY pipeline. Checking the
@@ -72,7 +74,28 @@ TARA_APIS = (
 )
 
 
-def check_environment(base_endf, njoy_exec):
+def _native_component(material):
+    """Check the launch-bound local dataset, never a request-supplied backend."""
+    import tables
+    from ..export import ncrystal_mf7
+    from inspect import signature
+    from processing.backends.ncrystal_processor import select_solid_endf_component
+    from processing.core.config import AceGenerationConfig
+
+    with tables.open_file(dataset_access._dataset_path(material), mode="r") as data:
+        metadata, _ = dataset_access._dataset_metadata(data, material, 293.6, "ncrystal")
+        parameters = dataset_access._read_json(data.root.reconstruction.ncrystal.parameters_json)
+        component = ncrystal_mf7.selected_component(parameters)
+        ncrystal_mf7._template(parameters, allow_polyatomic=True)
+        if component is None or metadata["atom_label"] != component or "/reconstruction/njoy/parameters_json" in data:
+            raise ValueError("Select an NCMAT-only solid dataset with a selected H/C component.")
+    if not callable(select_solid_endf_component) or "expected_component" not in signature(AceGenerationConfig.from_endf).parameters:
+        raise ValueError("TARA lacks the selected-component native APIs.")
+    ncrystal_mf7.writer_runtime("native")
+    return metadata
+
+
+def check_environment(base_endf, njoy_exec, *, material="graphite"):
     """Check local prerequisites without modifying or running scientific software.
 
     Return a list of actionable errors. A successful check is not a native
@@ -115,17 +138,20 @@ def check_environment(base_endf, njoy_exec):
 
     metadata = None
     try:
-        dataset = dataset_access._dataset_path("graphite")
+        dataset = dataset_access._dataset_path(material)
         with dataset.open("rb") as source:
             if not source.read(1):
                 raise ValueError("File is empty")
         if "tables" in dependencies:
-            with dependencies["tables"].open_file(dataset, mode="r") as data:
-                if base_endf is None:
-                    metadata = json.loads(data.root._v_attrs.metadata_json)
+            if material != "graphite":
+                metadata = _native_component(material)
+            else:
+                with dependencies["tables"].open_file(dataset, mode="r") as data:
+                    if base_endf is None:
+                        metadata = json.loads(data.root._v_attrs.metadata_json)
     except Exception as error:
-        errors.append(f"Cannot open the graphite HDF5 dataset: {error}. "
-                      "Obtain the published development dataset at materials/graphite.h5.")
+        errors.append(f"Cannot open the {material} HDF5 dataset: {error}. "
+                      f"Obtain the compatible development dataset at materials/{material}.h5.")
 
     if base_endf is None and metadata is not None:
         try:
@@ -146,12 +172,12 @@ def check_environment(base_endf, njoy_exec):
     return errors
 
 
-def run_pipeline(request, directory, update, *, base_endf=None, njoy_exec, n_jobs=-1, seed=None):
+def run_pipeline(request, directory, update, *, base_endf=None, njoy_exec, n_jobs=-1, seed=None, material="graphite"):
     """Run the existing staged NJOY pipeline in a single local workspace."""
     from ..export import neutron_input
 
     update(STAGES[0])
-    request = validate_request(request)
+    request = validate_request(request, material=material)
     if base_endf is not None and not base_endf.is_file():
         raise ValueError(f"Base neutron ENDF file not found: {base_endf}. Launch with --base-endf.")
     dataset = dataset_access._dataset_path(request["material"])
@@ -159,6 +185,17 @@ def run_pipeline(request, directory, update, *, base_endf=None, njoy_exec, n_job
         raise ValueError(f"Material dataset not found: {dataset}. Obtain the development HDF5 dataset first.")
     update(STAGES[1])
     seed = secrets.randbits(64) if seed is None else seed
+    if material != "graphite":
+        from ..export import pipeline as native_pipeline
+
+        _native_component(material)
+        if n_jobs not in (-1, 1):
+            raise ValueError("Selected solid components require one native writer.")
+        native_pipeline.generate_bundle(
+            material, request["temperature_k"], request["count"], directory / "endf-samples.zip",
+            seed=seed, base_endf=base_endf, njoy_exec=njoy_exec, backend="ncrystal",
+            sample_writer="native", elastic_mode="mixed", n_jobs=1, statistical=True, progress=update)
+        return
     plan = pipeline.select(request["material"], request["temperature_k"], request["count"], seed,
                            statistical=True, n_jobs=n_jobs)
     with (neutron_input.resolve_for_plan(plan, base_endf, parent=directory) as resolved,
@@ -216,7 +253,107 @@ def thermal_scattering_summary(archive):
         "dataset_id": manifest["dataset_id"],
         "ace_sample_id": manifest["ace_validation"]["sample_id"],
         "archive_bytes": archive.stat().st_size,
+        **({"selected_component": manifest["selected_component"]} if "selected_component" in manifest else {}),
     }
+
+
+def material_presentation(dataset, group=None):
+    """Resolve display identity from the installed dataset catalogue.
+
+    Parameters
+    ----------
+    dataset : str
+        Existing dataset key, unchanged in scientific requests.
+    group : str or None
+        Explicit compound slug for grouping independent component datasets.
+
+    Returns
+    -------
+    dict
+        Public display fields only, without paths or source declarations.
+    """
+    if dataset == "graphite" and group is None:
+        return dict(dataset=dataset, material="graphite", atom="C", state="solid")
+    path = dataset_access._dataset_path(dataset)
+    entries = json.loads((path.parent / "manifest.json").read_text(encoding="utf-8"))["materials"]
+    entry = next(item for item in entries if item["material_id"] == dataset)
+    atom, state = entry["atom_label"], entry["material_state"]
+    import tables
+
+    with tables.open_file(path, mode="r") as data:
+        metadata = json.loads(data.root._v_attrs.metadata_json)
+    if (metadata.get("material") != dataset or metadata.get("atom_label") != atom
+            or metadata.get("state") != state):
+        raise ValueError(f"Catalogue and HDF5 presentation identities differ: {dataset}")
+    if not isinstance(atom, str) or not re.fullmatch(r"[A-Z][a-z]?", atom) or state != "solid":
+        raise ValueError(f"Unsupported local presentation identity: {dataset}")
+    if group is None:
+        suffix = "_" + atom.lower()
+        group = dataset[:-len(suffix)] if dataset.lower().endswith(suffix) else dataset
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", group):
+        raise ValueError(f"Invalid material group: {group}")
+    return dict(dataset=dataset, material=group, atom=atom, state=state)
+
+
+def load_launch_catalogue(path):
+    """Load explicit local dataset/base-neutron associations.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        JSON file containing a nonempty array of entries; base paths are relative
+        to this file unless absolute. A null base uses the existing declaration.
+
+    Returns
+    -------
+    tuple
+        Immutable sequence of presentation entries and per-dataset base paths.
+    """
+    values = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(values, list) or not values:
+        raise ValueError("The launch catalogue must be a nonempty JSON array.")
+    entries, bases, pairs = [], {}, set()
+    for value in values:
+        if (not isinstance(value, dict) or set(value) != {"dataset", "material", "base_endf"}
+                or not isinstance(value["dataset"], str) or not isinstance(value["material"], str)
+                or (value["base_endf"] is not None and not isinstance(value["base_endf"], str))):
+            raise ValueError("Each entry requires dataset, material and base_endf (path or null).")
+        data = material_presentation(value["dataset"], value["material"])
+        pair = data["material"], data["atom"]
+        if data["dataset"] in bases or pair in pairs:
+            raise ValueError("Duplicate dataset or material/atom pair in launch catalogue.")
+        base = value["base_endf"]
+        if base == "":
+            raise ValueError("Use a nonempty base_endf path or null.")
+        bases[data["dataset"]] = None if base is None else (path.parent / Path(base).expanduser()).resolve()
+        entries.append(data)
+        pairs.add(pair)
+    return tuple(entries), bases
+
+
+def run_catalogue_request(request, directory, update, *, bases, njoy_exec, n_jobs):
+    """Dispatch only to the base neutron file associated with the selected dataset.
+
+    Parameters
+    ----------
+    request : dict
+        Validated scientific request with the existing dataset key.
+    directory : pathlib.Path
+        Isolated request output directory.
+    update : callable
+        Existing progress callback.
+    bases : dict
+        Allowlisted dataset keys and corresponding validated input paths.
+    njoy_exec : str
+        NJOY executable.
+    n_jobs : int
+        Existing worker policy.
+    """
+    material = request["material"]
+    if material not in bases:
+        raise ValueError("Dataset is outside the launch catalogue.")
+    run_pipeline(request, directory, update, base_endf=bases[material],
+                 njoy_exec=njoy_exec, n_jobs=n_jobs, material=material)
 
 
 class BusyError(Exception):
@@ -226,16 +363,22 @@ class BusyError(Exception):
 class LocalRequests:
     """Manage one active calculation and retain completed ZIPs on local disk."""
 
-    def __init__(self, output, runner):
+    def __init__(self, output, runner, *, material="graphite", catalogue=None):
         self.output = Path(output).resolve()
         self.runner = runner
+        self.catalogue = tuple(catalogue) if catalogue is not None else (material_presentation(material),)
+        self.material = self.catalogue[0]["dataset"]
+        self.allowed_materials = frozenset(entry["dataset"] for entry in self.catalogue)
         self.lock = threading.Lock()
         self.current = None
         self.worker = None
         self.closing = False
 
     def submit(self, value):
-        request = validate_request(value)
+        material = value.get("material") if isinstance(value, dict) else None
+        if not isinstance(material, str) or material not in self.allowed_materials:
+            raise ValueError("Select a dataset from the launch catalogue.")
+        request = validate_request(value, material=material)
         with self.lock:
             if self.closing:
                 raise BusyError("The local application is closing.")
@@ -384,6 +527,23 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self._json(500, {"error": "Local interface configuration missing."})
                 return
             html = html.replace(TOKEN_MARKER, f'<meta name="tara-local-token" content="{self.server.token}">')
+            from html import escape
+
+            catalogue = self.server.requests.catalogue
+            if isinstance(catalogue, tuple):
+                if html.count(CATALOGUE_MARKER) != 1:
+                    self._json(500, {"error": "Local catalogue configuration missing."})
+                    return
+                encoded = escape(json.dumps(catalogue), quote=True)
+                html = html.replace(CATALOGUE_MARKER, f'<meta name="tara-local-catalogue" content="{encoded}">')
+            if isinstance(self.server.requests.material, str) and self.server.requests.material != "graphite":
+
+                material = escape(self.server.requests.material, quote=True)
+                option = '<option value="graphite">Graphite</option>'
+                if html.count(option) != 1:
+                    self._json(500, {"error": "Local material configuration missing."})
+                    return
+                html = html.replace(option, f'<option value="{material}">{material}</option>')
             self._bytes(200, html.encode(), "text/html; charset=utf-8")
             return
         if self.path in ASSETS:
@@ -521,6 +681,10 @@ def _serve_with_browser(server, url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--material", default="graphite",
+                        help="Launch for graphite or an explicitly configured local NCMAT-only H/C solid dataset")
+    parser.add_argument("--catalogue", type=Path,
+                        help="Explicit JSON catalogue of local datasets and per-dataset neutron inputs")
     parser.add_argument("--base-endf", type=Path,
                         help="Local neutron ENDF override (required for historical/local-only sources)")
     parser.add_argument("--n-jobs", type=int, default=-1,
@@ -556,7 +720,21 @@ def main():
     if Path(njoy_exec).expanduser().is_file():
         njoy_exec = str(Path(njoy_exec).expanduser().resolve())
     print(f"Checking local runtime (Python {platform.python_version()}, {sys.executable})...", flush=True)
-    errors = check_environment(base_endf, njoy_exec)
+    material_options = {} if args.material == "graphite" else {"material": args.material}
+    catalogue, bases = None, None
+    if args.catalogue is None:
+        errors = check_environment(base_endf, njoy_exec, **material_options)
+    else:
+        if args.material != "graphite" or base_endf is not None:
+            parser.error("--catalogue cannot be combined with --material or --base-endf.")
+        try:
+            catalogue, bases = load_launch_catalogue(args.catalogue.expanduser().absolute())
+        except (OSError, ValueError, KeyError, TypeError, StopIteration, ImportError) as error:
+            parser.error(f"Invalid launch catalogue: {error}")
+        errors = [f"{material}: {error}" for material, base in bases.items()
+                  for error in check_environment(base, njoy_exec, material=material)]
+    if (args.material != "graphite" or (bases is not None and any(m != "graphite" for m in bases))) and args.n_jobs not in (-1, 1):
+        errors.append("Selected solid components require --n-jobs 1 (or the default automatic setting).")
     try:
         parallel_tasks.worker_count(args.n_jobs, 1)
         if args.n_jobs != 1:
@@ -577,10 +755,16 @@ def main():
           flush=True)
     if args.check:
         return
-    requests = LocalRequests(args.output.expanduser(),
-                             lambda request, directory, update: run_pipeline(
-                                 request, directory, update, base_endf=base_endf, njoy_exec=njoy_exec,
-                                 n_jobs=args.n_jobs))
+    if catalogue is None:
+        requests = LocalRequests(args.output.expanduser(),
+                                 lambda request, directory, update: run_pipeline(
+                                     request, directory, update, base_endf=base_endf, njoy_exec=njoy_exec,
+                                     n_jobs=args.n_jobs, **material_options), **material_options)
+    else:
+        requests = LocalRequests(args.output.expanduser(),
+                                 lambda request, directory, update: run_catalogue_request(
+                                     request, directory, update, bases=bases, njoy_exec=njoy_exec,
+                                     n_jobs=args.n_jobs), catalogue=catalogue)
     with LocalServer(args.port, requests) as server:
         url = server.origin + "/"
         print(f"TARA_Samples local interface: {url}", flush=True)

@@ -33,6 +33,43 @@ class NCrystalWriterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Select --sample-writer native"):
                 mf7.writer_runtime("one_pass")
 
+    def test_selected_component_is_native_mixed_only(self):
+        parameters = {**PARAMETERS, "fractions": {"H": 2/3, "C": 1/3}}
+        self.assertEqual(mf7.selected_component(parameters), "C")
+        with self.assertRaisesRegex(ValueError, "monoatomic solid"):
+            mf7._template(parameters)
+        self.assertIs(mf7._template(parameters, allow_polyatomic=True), parameters["sections"][0])
+        for writer, mode in (("one_pass", "mixed"), ("native", "scaled"), ("native", "greater")):
+            with self.assertRaisesRegex(ValueError, "native mixed-elastic"):
+                mf7.export_samples(parameters, None, [], [1], 293.6, None, writer, mode)
+        with self.assertRaisesRegex(ValueError, "selected H or C"):
+            mf7.selected_component({**parameters, "atom_label": "O"})
+
+    def test_native_component_conversion_delegates_to_tara_and_fails_closed(self):
+        from unittest.mock import Mock
+        options = {"outdir": "/private", "ncmat_cfg": "intact.ncmat;temp=293.6K"}
+        summary = {"files": ["opaque native receipt"]}
+        tape = Path("/private/chosen.endf")
+        converter = Mock(return_value=summary)
+        select = Mock(return_value=(tape, 6000))
+        validator = Mock()
+        validator.validate_sab_tape.return_value = True
+        modules = {
+            "NCrystal": SimpleNamespace(ncmat2endf=SimpleNamespace(ncmat2endf=converter)),
+            "processing.backends.ncrystal_processor": SimpleNamespace(select_solid_endf_component=select),
+            "processing.validators.endf_validator": SimpleNamespace(EndfValidator=lambda: validator),
+        }
+        with patch.dict(sys.modules, modules):
+            self.assertEqual(mf7._convert(options, writer="native", expected_component="C"), tape)
+            select.assert_called_once_with(summary, Path("/private"), options["ncmat_cfg"], "C")
+            validator.validate_sab_tape.assert_called_once_with(str(tape), expected_za=6000)
+            validator.validate_sab_tape.return_value = False
+            with self.assertRaisesRegex(ValueError, "Invalid native MF7"):
+                mf7._convert(options, writer="native", expected_component="C")
+            select.side_effect = ValueError("ambiguous receipt")
+            with self.assertRaisesRegex(ValueError, "ambiguous receipt"):
+                mf7._convert(options, writer="native", expected_component="H")
+
     def test_failed_control_blocks_later_samples(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

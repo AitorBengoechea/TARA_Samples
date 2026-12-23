@@ -17,6 +17,7 @@ if __package__ in (None, ""):
 from tools import fixed_vdos_documentation as fixed
 from tools import ensemble_vdos_documentation as vdos
 from tools import ensemble_xs_documentation as xs_doc
+from tools import material_components
 from tools.ensemble_vdos_documentation import pdos_ticks as _pdos_ticks
 from tara_samples._shared.ensemble_vdos import read_optional_ensemble_vdos
 from tara_samples._shared.ensemble_cross_sections import read_optional_ensemble_xs
@@ -256,6 +257,12 @@ def render_material(path, entry):
         engines = sorted(info.root.reconstruction._v_groups)
         if engines != sorted(entry['available_engines']):
             raise ValueError(f'{identifier}: inconsistent reconstruction engines.')
+        component = None
+        if fixed.applies(meta) and '/reconstruction/ncrystal/parameters_json' in info:
+            parameters = json.loads(info.root.reconstruction.ncrystal.parameters_json.read().tobytes())
+            component = material_components.describe(meta, parameters)
+            if component is not None:
+                name = component['title']
         figures = {'reference_vdos.svg': reference_figure(name, energy, density)}
         summary = read_optional_ensemble_vdos(info, meta, accepted_samples=count)
         if summary is not None:
@@ -264,6 +271,8 @@ def render_material(path, entry):
         figures.update(extra)
         xs_summary = read_optional_ensemble_xs(info, meta, accepted_samples=count)
         xs_content = None
+        if fixed.applies(meta):
+            material_components.check_xs(component, xs_summary)
         if xs_summary is not None:
             xs_content, xs_figures = xs_doc.render(name, fdir, xs_summary, count, SVG_MARKER)
             figures.update(xs_figures)
@@ -272,7 +281,7 @@ def render_material(path, entry):
     if fixed.applies(meta):
         return fixed.render_page(path, identifier, name, meta, count, energy, cases, configs,
                                  rows, engines, thermo, figures, MARKER, basis,
-                                 xs_content=xs_content), figures
+                                 xs_content=xs_content, component=component, dataset_id=dataset_id), figures
     if vdos.FILENAME in figures:
         vdos_content = (f'{vdos.description(count)}\n\n'
                         f'![{name} ensemble VDOS variability]({fdir}/{vdos.FILENAME})\n\n'

@@ -9,10 +9,10 @@ export const STAGE_DETAILS = Object.freeze([
 ].map(Object.freeze));
 export const STAGES = Object.freeze(STAGE_DETAILS.map(([id]) => id));
 
-export function validateRequest({material, temperature_k, count}) {
-  if (material !== 'graphite' || !Number.isFinite(temperature_k) || temperature_k <= 0 ||
+export function validateRequest({material, temperature_k, count}, allowedMaterial = 'graphite') {
+  if (!(Array.isArray(allowedMaterial) ? allowedMaterial.includes(material) : material === allowedMaterial) || !Number.isFinite(temperature_k) || temperature_k <= 0 ||
       !Number.isSafeInteger(count) || count < 1 || count > 1000) {
-    throw new Error('Select graphite, enter a positive finite temperature and a whole sample count from 1 to 1000.');
+    throw new Error(`Select ${allowedMaterial}, enter a positive finite temperature and a whole sample count from 1 to 1000.`);
   }
   return {material, temperature_k, count};
 }
@@ -30,8 +30,23 @@ export function formatArchiveSize(bytes) {
 }
 
 // The GUI saves a descriptive copy; the local server retains its stable internal filename.
-export function archiveFilename(input) {
-  const request = validateRequest(input);
+// Group presentation entries; only the underlying key enters scientific requests.
+export function materialGroups(catalogue) {
+  return [...new Set(catalogue.map(entry => entry.material))];
+}
+
+export function resolveMaterial(catalogue, material, atom) {
+  const entry = catalogue.find(row => row.material === material && row.atom === atom);
+  if (!entry) throw new Error('Select an available material and atom.');
+  return entry;
+}
+
+export function datasetDisplay(entry) {
+  return `${entry.material}_${entry.atom}`;
+}
+
+export function archiveFilename(input, material = 'graphite') {
+  const request = validateRequest(input, material);
   return `${request.material}_${request.temperature_k}K_${request.count}_samples.zip`;
 }
 
@@ -62,6 +77,7 @@ export function renderArchiveTree(container, count) {
 export function thermalScatteringRows(data) {
   return [
     ['Material', data.material],
+    ...(data.selected_component ? [['Selected principal atom', data.selected_component]] : []),
     ['Requested temperature', `${data.temperature_k} K`],
     ...(data.material_state === 'liquid'
       ? [['Encoded temperature(s)', `${data.encoded_temperatures_k.join(', ')} K`]] : []),
@@ -158,7 +174,7 @@ export function createSimulationBackend({now = () => performance.now()} = {}) {
 
 // The local launcher injects a per-session token into its own loopback page.
 // Static GitHub Pages builds contain no token and never use this adapter.
-export function createLocalBackend(token, {fetcher = globalThis.fetch.bind(globalThis),
+export function createLocalBackend(token, {material = 'graphite', fetcher = globalThis.fetch.bind(globalThis),
     makeDownloadURL = blob => URL.createObjectURL(blob)} = {}) {
   if (!token) throw new Error('Missing local session. Reload the interface.');
   async function send(path, options = {}) {
@@ -174,7 +190,7 @@ export function createLocalBackend(token, {fetcher = globalThis.fetch.bind(globa
   const requestPath = id => `/api/requests/${encodeURIComponent(id)}`;
   return {
     async submit(input) {
-      const request = validateRequest(input);
+      const request = validateRequest(input, material);
       return (await send('/api/requests', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(request)})).json();
     },

@@ -206,7 +206,7 @@ def _worker(sample_id, path, base, temperature, deck, mte, executable, scratch, 
     return sample_id, rows
 
 
-def _calculate(evaluations, base_endf, temperature, grid, *, njoy_exec, n_jobs, report_material=None, scratch_parent=None):
+def _calculate(evaluations, base_endf, temperature, grid, *, njoy_exec, n_jobs, report_material=None, scratch_parent=None, expected_component=None):
     if isinstance(temperature, (bool, np.bool_)):
         raise ValueError("Temperature must be finite and positive in kelvin.")
     temperature = float(temperature)
@@ -231,9 +231,12 @@ def _calculate(evaluations, base_endf, temperature, grid, *, njoy_exec, n_jobs, 
             raise ValueError("Requested energy exceeds the native THERMR processing limit.")
         for sample_id, path in zip(ids, paths, strict=True):
             validate_tsl_temperature(str(path), temperature, sample_id=str(sample_id))
+        pairing = {} if expected_component is None else {"expected_component": expected_component}
         config = AceGenerationConfig.from_endf(
             base_endf_path=str(base), tsl_endf_files={str(i): str(p) for i, p in zip(ids, paths, strict=True)},
-            temperature=temperature, emax=emax, nbin=16, tol=.001, mti=221)
+            temperature=temperature, emax=emax, nbin=16, tol=.001, mti=221, **pairing)
+        if expected_component is not None and config.natom != 1:
+            raise ValueError("Selected-component MF7 must represent one principal atom.")
         deck = _analysis_deck(config, base, paths[0])
     positions = {i: index for index, i in enumerate(ids)}
     matrix = np.empty((len(ids), 2, grid.size), dtype=np.float64)
@@ -257,7 +260,7 @@ def _calculate(evaluations, base_endf, temperature, grid, *, njoy_exec, n_jobs, 
                          config.natom, workers, base_hash, hashes, runtime)
 
 
-def calculate_cross_sections(evaluations, base_endf, temperature, energy_ev, *, njoy_exec, n_jobs=-1, scratch_parent=None):
+def calculate_cross_sections(evaluations, base_endf, temperature, energy_ev, *, njoy_exec, n_jobs=-1, scratch_parent=None, expected_component=None):
     """Calculate selected thermal-scattering XS on the caller's energy array.
 
     ``evaluations`` maps original sample IDs to actual ENDF files, in desired
@@ -268,9 +271,12 @@ def calculate_cross_sections(evaluations, base_endf, temperature, energy_ev, *, 
     energies outside the established processing domain/native table support raise an error.
     ``scratch_parent`` optionally selects an existing directory for transient
     isolated NJOY tapes; no XS data or tapes persist after completion.
+    Optional expected_component binds native solid MF7 to the selected H/C
+    neutron evaluation through TARA's own pairing validator.
     """
+    pairing = {} if expected_component is None else {"expected_component": expected_component}
     return _calculate(evaluations, base_endf, temperature, _energy_array(energy_ev),
-                      njoy_exec=njoy_exec, n_jobs=n_jobs, scratch_parent=scratch_parent)
+                      njoy_exec=njoy_exec, n_jobs=n_jobs, scratch_parent=scratch_parent, **pairing)
 
 
 def calculate_report_cross_sections(evaluations, base_endf, temperature, *, material, njoy_exec, n_jobs=-1, scratch_parent=None):

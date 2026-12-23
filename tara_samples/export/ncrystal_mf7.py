@@ -386,13 +386,24 @@ def _persistent_main():
         return _serve_persistent(stream)
 
 
-def _convert(options, *, writer, reference=None, worker=None):
-    """Convert one prepared material and return its sole staged ENDF tape."""
+def _convert(options, *, writer, reference=None, worker=None, expected_component=None):
+    """Return the sole monoatomic tape or the explicitly validated native component."""
+    if expected_component is not None and writer != "native":
+        raise ValueError("Selected solid components require native export.")
     if writer == "native":
         from NCrystal import ncmat2endf
 
         with performance.measure("ncrystal_native_conversion"):
-            ncmat2endf.ncmat2endf(**options)
+            summary = ncmat2endf.ncmat2endf(**options)
+        if expected_component is not None:
+            from processing.backends.ncrystal_processor import select_solid_endf_component
+            from processing.validators.endf_validator import EndfValidator
+
+            path, za = select_solid_endf_component(
+                summary, Path(options["outdir"]), options["ncmat_cfg"], expected_component)
+            if not EndfValidator().validate_sab_tape(str(path), expected_za=za):
+                raise ValueError(f"Invalid native MF7 tape for {expected_component}.")
+            return path
     else:
         if reference is None:
             raise ValueError("one_pass requires a native reference template.")
@@ -463,9 +474,24 @@ def _validate_tape(path, requested):
     return encoded
 
 
-def _template(parameters):
+def selected_component(parameters):
+    """Return the explicitly selected H/C principal atom of a supported compound."""
+    if parameters["liquid"]:
+        raise ValueError("NCrystal export currently requires a solid VDOS dataset.")
+    atom = parameters["atom_label"]
+    fractions = parameters["fractions"]
+    if set(fractions) == {atom}:
+        return None
+    if len(fractions) < 2 or atom not in ("H", "C") or atom not in fractions:
+        raise ValueError("Native polyatomic export requires a selected H or C component.")
+    return atom
+
+
+def _template(parameters, *, allow_polyatomic=False):
     """Check that the stored NCMAT structure contains one supported solid VDOS."""
-    if parameters["liquid"] or set(parameters["fractions"]) != {parameters["atom_label"]}:
+    if allow_polyatomic:
+        selected_component(parameters)
+    elif parameters["liquid"] or set(parameters["fractions"]) != {parameters["atom_label"]}:
         raise ValueError("NCrystal export currently requires a monoatomic solid VDOS dataset.")
     sections = parameters["sections"]
     marked = [section for section in sections if section["sampled_vdos"]]
@@ -530,13 +556,14 @@ def _validated_record(sample_id, temperature, source, candidate, writer, ncmat_s
 
 
 def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *,
-                   control=False, reference=None, worker=None):
+                   control=False, reference=None, worker=None, expected_component=None):
     """Convert one stable NCMAT input and require complete byte equality for the control."""
     started = perf_counter()
     options = _conversion_options(sample_id, temperature, elastic_mode, source, work)
     ncmat_sha256 = _digest(source)
     with performance.measure("ncrystal_reference_conversion" if sample_id == 0 else "ncrystal_stochastic_conversion"):
-        candidate = _convert(options, writer=writer, reference=reference, worker=worker)
+        component_options = {} if expected_component is None else {"expected_component": expected_component}
+        candidate = _convert(options, writer=writer, reference=reference, worker=worker, **component_options)
     digest = _digest(candidate)
     comparison = None
     if control:
@@ -550,6 +577,8 @@ def _export_sample(sample_id, temperature, elastic_mode, source, work, writer, *
                           "one_pass_sha256": digest}
     record = _validated_record(sample_id, temperature, source, candidate, writer,
                                ncmat_sha256, digest, started)
+    if expected_component is not None:
+        record["selected_component"] = expected_component
     return candidate, record, comparison
 
 
@@ -612,8 +641,11 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
     if workers < 1 or (workers > 1 and writer != "one_pass"):
         raise ValueError("Invalid NCrystal writer allocation.")
     sample_ids = tuple(sample_ids)
+    component = selected_component(parameters)
+    if component is not None and (writer != "native" or elastic_mode != "mixed"):
+        raise ValueError("Selected solid components require native mixed-elastic export.")
     runtime = writer_runtime(writer)
-    sampled_section = _template(parameters)
+    sampled_section = _template(parameters, allow_polyatomic=True) if component else _template(parameters)
     work = work.resolve()
     if ";" in str(work):
         raise ValueError("NCrystal workspace paths must not contain semicolons.")
@@ -634,10 +666,15 @@ def export_samples(parameters, reference, spectra, sample_ids, temperature, work
         candidate, record, comparison = _export_sample(
             sample_id, temperature, elastic_mode, source, stage, mode,
             control=control, reference=template, worker=worker,
+            **({"expected_component": component} if component else {}),
         )
         record["prepare_seconds"] = preparation_seconds
         target = work / source.with_suffix(".endf").name
-        candidate.rename(target)
+        if component:
+            target.hardlink_to(candidate)
+            candidate.unlink()
+        else:
+            candidate.rename(target)
         return target, record, comparison
 
     ref_path, ref_record, _ = export_one(0, reference, "native")

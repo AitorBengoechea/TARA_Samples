@@ -88,8 +88,17 @@ def calculate(manifest, root, source_ids, energy_ev, *, base_endf, njoy_exec, n_
     runtime = xs._runtime(executable)
     if any(runtime.get(k) != expected.get(k) for k in _RUNTIME_KEYS):
         raise ValueError("Use the recorded TARA, NJOY and ENDF parser runtime for XS export.")
+    component = manifest.get("selected_component")
+    options = {}
+    if component is not None:
+        if (component not in ("H", "C") or manifest.get("xs_basis") != "selected_principal_atom"
+                or provenance.get("selected_component") != component or provenance.get("xs_basis") != manifest["xs_basis"]
+                or provenance["engine"] != "njoy" or provenance["principal_atom_count"] != 1
+                or provenance.get("processing_emax_ev") != 5.0):
+            raise ValueError("Invalid selected principal-atom XS provenance.")
+        options["expected_component"] = component
     result = xs.calculate_cross_sections(files, base, manifest["temperature_k"], grid,
-                                         njoy_exec=executable, n_jobs=n_jobs)
+                                         njoy_exec=executable, n_jobs=n_jobs, **options)
     if (result.source_sample_ids != tuple(source_ids) or not np.array_equal(result.energy_ev, grid)
             or result.temperature_k != manifest["temperature_k"] or result.processing_emax_ev != 5.
             or (provenance["engine"] == "njoy" and result.principal_atom_count != provenance["principal_atom_count"])
@@ -125,6 +134,8 @@ def calculate_model(data, metadata, manifest, source_ids, energy_ev, *, n_jobs):
         raise ValueError("XS export requires a bundle with ordered ENDF checksums; older portable exports remain supported.")
     _check_report_population(manifest, source_ids)
     p = manifest["xs_report"]
+    if manifest.get("selected_component") is not None:
+        raise ValueError("Direct NCrystal model XS are not qualified for selected compound components.")
     parameters = ncrystal_xs.parameters_for(data, metadata)
     if parameters is None:
         raise ValueError("NCrystal XS requires compatible monoatomic solid NCMAT reconstruction records.")

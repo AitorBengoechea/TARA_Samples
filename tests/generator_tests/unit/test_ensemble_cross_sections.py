@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 import tempfile
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -134,6 +135,133 @@ class CharacterizationTests(unittest.TestCase):
             self.assertTrue(all(not path.exists() for path in made))
             self.assertTrue(source.is_file())
 
+    def test_native_solid_route_preserves_legacy_and_requires_matching_base(self):
+        for atom in ("H", "C"):
+            compound = {"ncrystal": dict(liquid=False, fractions={"H": 2/3, "C": 1/3},
+                                         atom_label=atom)}
+            with tempfile.TemporaryDirectory() as directory:
+                base = Path(directory) / "neutron.endf"
+                base.write_text("verified synthetic input")
+                self.assertEqual(characterization.choose_engine(compound, base),
+                                 characterization.NATIVE_SOLID_ROUTE)
+                self.assertEqual(characterization.choose_engine(dict(compound, njoy={}), base), "njoy")
+                with self.assertRaises(ValueError):
+                    characterization.choose_engine(compound, None)
+                for invalid in (dict(compound["ncrystal"], liquid=True),
+                                dict(compound["ncrystal"], atom_label="O"),
+                                dict(compound["ncrystal"], fractions={"C": 1.0}, atom_label="H")):
+                    with self.assertRaises(ValueError):
+                        characterization.choose_engine({"ncrystal": invalid}, base)
+
+    def test_native_solid_preflight_uses_explicit_pairing_and_cleans_up(self):
+        spectrum = SimpleNamespace(energy_grid=np.array([0., 1.]), density_values=np.array([0., 2.]),
+                                   original_starts_at_zero=True)
+        config = SimpleNamespace(natom=1)
+        requests = []
+        def pairing(*, expected_component, **kwargs):
+            requests.append((expected_component, kwargs))
+            return config
+        def generate(**kwargs):
+            self.assertEqual(kwargs["engine"], "ncrystal")
+            self.assertEqual(kwargs["metadata"]["atom_label"], "H")
+            target = kwargs["workdir"] / "selected.endf"
+            target.write_bytes(b"synthetic")
+            return target
+        modules = {
+            "processing.backends.njoy_executable": SimpleNamespace(resolve_njoy_executable=lambda p: p),
+            "processing.core.config": SimpleNamespace(AceGenerationConfig=SimpleNamespace(from_endf=pairing)),
+            "dataset_generation.backends.tara": SimpleNamespace(generate_endf=generate),
+        }
+        with patch.dict(sys.modules, modules):
+            characterization.check_native_solid_readiness(spectrum, {}, "H", Path("base.endf"))
+            atom, kwargs = requests[0]
+            self.assertEqual(atom, "H")
+            self.assertEqual(kwargs["emax"], 5.)
+            self.assertFalse(Path(kwargs["tsl_endf_files"]["0"]).exists())
+            config.natom = 2
+            with self.assertRaisesRegex(ValueError, "exactly one principal atom"):
+                characterization.check_native_solid_readiness(spectrum, {}, "H", Path("base.endf"))
+            modules["processing.core.config"].AceGenerationConfig.from_endf = lambda **kw: config
+            with self.assertRaisesRegex(RuntimeError, "lacks selected-component"):
+                characterization.check_native_solid_readiness(spectrum, {}, "H", Path("base.endf"))
+
+    def test_mixed_route_passes_component_and_checks_generation_runtime(self):
+        from dataset_generation.persistence import replay
+        from tara_samples._shared import replay as shared_replay
+        from tara_samples.execution import parallel_tasks
+
+        spectrum = SimpleNamespace(energy_grid=np.array([0., 1.]),
+                                   density_values=np.array([0., 2.]),
+                                   original_starts_at_zero=True)
+        reference = SimpleNamespace(_v_attrs=SimpleNamespace(original_starts_at_zero=True))
+        data = SimpleNamespace(root=SimpleNamespace(reference=reference))
+        ids = [0, 2, 5]
+        grid = native.report_energy_grid()
+        template = dict(META, atom_label="H", auto_normalize_reference=True)
+        identity = {"ncrystal_version": "4.4.6"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = root / "neutron.endf"
+            base.write_text("synthetic")
+            calls_seen = []
+            def complete(worker, calls, workers, **kwargs):
+                for args in reversed(list(calls)):
+                    self.assertEqual(args[-1], "ncrystal")
+                    path = args[-3] / "sample.endf"
+                    path.write_text(str(args[0]))
+                    calls_seen.append(path)
+                    yield args[0], path, identity
+            def calculate(files, neutron, temperature, energy, **kwargs):
+                self.assertEqual(list(files), ids)
+                self.assertEqual([p.read_text() for p in files.values()], list(map(str, ids)))
+                self.assertEqual(kwargs["expected_component"], "H")
+                return self._result(ids, temperature, energy, "njoy")
+            with (patch.object(shared_replay, "restore_reference", return_value=spectrum),
+                  patch.object(replay, "read_sample", return_value=spectrum),
+                  patch.object(parallel_tasks, "worker_count", return_value=2),
+                  patch.object(parallel_tasks, "completed_calls", side_effect=complete),
+                  patch.object(native, "calculate_cross_sections", side_effect=calculate)):
+                result, observed = characterization._njoy_xs(
+                    data, template, {}, ids, 293.6, grid, base, root, mf7_engine="ncrystal")
+                self.assertEqual(result.source_sample_ids, tuple(ids))
+                self.assertEqual(observed, identity)
+                self.assertTrue(all(not path.exists() for path in calls_seen))
+                identity.clear()
+                with self.assertRaisesRegex(ValueError, "one NCrystal runtime"):
+                    characterization._njoy_xs(data, template, {}, ids, 293.6, grid, base, root,
+                                              mf7_engine="ncrystal")
+
+    def test_mixed_route_records_distinct_mf7_and_processing_engines(self):
+        compound = {"ncrystal": dict(liquid=False, fractions={"H": 2/3, "C": 1/3},
+                                     atom_label="C")}
+        meta = dict(META, atom_label="C")
+        properties = np.ones((5, 30))
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "neutron.endf"
+            base.write_text("verified synthetic input")
+            def calculate(data, metadata, parameters, ids, t, grid, *rest, **kwargs):
+                self.assertEqual(kwargs, {"mf7_engine": "ncrystal"})
+                self.assertEqual(parameters, compound["ncrystal"])
+                return self._result(ids, t, grid, "njoy"), {"ncrystal_version": "4.4.6"}
+            with (patch.object(characterization, "_njoy_xs", side_effect=calculate) as run,
+                  patch.object(ncrystal_xs, "calculate") as direct):
+                summary = characterization.characterize_ensemble_xs(None, meta, compound, properties, 2,
+                                                                     base_endf=base)
+            self.assertEqual(run.call_count, 4)
+            direct.assert_not_called()
+            for record in summary["provenance"]:
+                self.assertEqual(record["engine"], "njoy")
+                self.assertEqual(record["mf7_generation_engine"], "ncrystal")
+                self.assertEqual(record["selected_component"], "C")
+                self.assertEqual(record["xs_basis"], "selected_principal_atom")
+            for mutation in ({"selected_component": "H"}, {"principal_atom_count": 2},
+                             {"mf7_generation_runtime": {"ncrystal_version": "other"}},
+                             {"xs_basis": "compound"}):
+                changed = deepcopy(summary)
+                changed["provenance"][0].update(mutation)
+                with self.assertRaises(ValueError):
+                    contract.validate_summary(changed, accepted_samples=5, metadata=meta)
+
     def test_native_misaligned_sample_identity_rejected(self):
         properties = np.ones((5, 30), dtype=np.float64)
         with (patch.object(ncrystal_mf7, "_template"),
@@ -173,6 +301,25 @@ class StorageTests(unittest.TestCase):
             for channel in contract.CHANNELS:
                 for key in contract.STATISTICS:
                     self.assertEqual(observed[channel][key].tobytes(), self.summary[channel][key].tobytes())
+
+    def test_mixed_provenance_uses_ncrystal_reconstruction(self):
+        self.metadata["atom_label"] = "H"
+        for record in self.summary["provenance"]:
+            record.update(engine="njoy", input_kind="generated_mf7_endf",
+                          base_endf_sha256="b" * 64, processing_emax_ev=5.0, nbin=16, tolerance=.001,
+                          selected_component="H", mf7_generation_engine="ncrystal",
+                          mf7_generation_runtime={"ncrystal_version": "4.4.6"},
+                          xs_basis="selected_principal_atom")
+            record["runtime"] = dict(engine="njoy", tara_version=META["tara_version"],
+                                     tara_commit=META["tara_commit"], njoy_sha256="d" * 64,
+                                     endf_parserpy_version="0.19")
+        with self._file() as data:
+            write_ensemble_xs(data, self.summary, accepted_samples=5, metadata=self.metadata)
+            actual = contract.read_optional_ensemble_xs(data, self.metadata, accepted_samples=5, required=True)
+            self.assertEqual(actual["provenance"], self.summary["provenance"])
+            data.remove_node("/reconstruction/ncrystal", recursive=True)
+            with self.assertRaisesRegex(ValueError, "lacks reconstruction"):
+                contract.read_ensemble_xs(data, accepted_samples=5, metadata=self.metadata)
 
     def test_historical_omission_and_inconsistent_flag(self):
         with self._file() as data:

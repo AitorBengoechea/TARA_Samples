@@ -20,6 +20,83 @@ REQUEST = {"material": "graphite", "temperature_k": 293.6, "count": 2}
 REPORT = b'<!doctype html><title>Fixture report</title><a href="manifest.json">Manifest</a>'
 
 
+class CatalogueLaunchTests(unittest.TestCase):
+    """Verify grouping and per-dataset input binding without native processing."""
+
+    def test_explicit_catalogue_reads_actual_metadata_and_rejects_duplicates(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            entries = [{"material_id": f"polyethylene_{atom.lower()}", "atom_label": atom,
+                        "material_state": "solid"} for atom in ("H", "C")]
+            (root / "manifest.json").write_text(json.dumps({"materials": entries}))
+            config = root / "launch.json"
+            values = [{"dataset": entry["material_id"], "material": "polyethylene",
+                       "base_endf": f"{entry['atom_label']}.endf"} for entry in entries]
+            config.write_text(json.dumps(values))
+
+            def open_file(path, **kwargs):
+                entry = next(item for item in entries if item["material_id"] == path.stem)
+                attrs = SimpleNamespace(metadata_json=json.dumps({"material": path.stem,
+                    "atom_label": entry["atom_label"], "state": "solid"}))
+                return nullcontext(SimpleNamespace(root=SimpleNamespace(_v_attrs=attrs)))
+
+            with (patch.object(launch.dataset_access, "_dataset_path", side_effect=lambda key: root / f"{key}.h5"),
+                  patch.dict(launch.sys.modules, {"tables": SimpleNamespace(open_file=open_file)})):
+                catalogue, bases = launch.load_launch_catalogue(config)
+                self.assertEqual([entry["atom"] for entry in catalogue], ["H", "C"])
+                self.assertEqual(bases["polyethylene_h"], root / "H.endf")
+                self.assertEqual(bases["polyethylene_c"], root / "C.endf")
+                config.write_text(json.dumps([values[0], values[0]]))
+                with self.assertRaisesRegex(ValueError, "Duplicate"):
+                    launch.load_launch_catalogue(config)
+                entries[0]["material_state"] = "liquid"
+                (root / "manifest.json").write_text(json.dumps({"materials": entries}))
+                config.write_text(json.dumps(values))
+                with self.assertRaises(ValueError):
+                    launch.load_launch_catalogue(config)
+
+    def test_catalogue_dispatch_binds_base_eval(self):
+        bases = {"polyethylene_h": Path("H.endf"), "polyethylene_c": Path("C.endf")}
+        with patch.object(launch, "run_pipeline") as run:
+            for dataset, base in bases.items():
+                request = {**REQUEST, "material": dataset}
+                launch.run_catalogue_request(request, Path("out"), None, bases=bases, njoy_exec="njoy", n_jobs=1)
+                run.assert_called_with(request, Path("out"), None, base_endf=base, njoy_exec="njoy", n_jobs=1, material=dataset)
+            with self.assertRaises(ValueError):
+                launch.run_catalogue_request(REQUEST, Path("out"), None, bases=bases, njoy_exec="njoy", n_jobs=1)
+
+    def test_catalogue_page_and_request_allowlist(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            entries = tuple(dict(dataset=f"polyethylene_{atom.lower()}", material="polyethylene", atom=atom,
+                                 state="solid") for atom in ("H", "C"))
+            requests = launch.LocalRequests(Path(temporary), Mock(), catalogue=entries)
+            with launch.LocalServer(0, requests) as server:
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    connection.request("GET", "/")
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    html = response.read().decode()
+                    connection.close()
+                    self.assertIn("polyethylene_h", html)
+                    self.assertIn("polyethylene_c", html)
+                    self.assertIn('id="atom"', html)
+                    self.assertIn('justify-content:center;flex-wrap:wrap', html)
+                    for dataset in ("graphite", "../polyethylene_h", "polyethylene_H"):
+                        with self.assertRaises(ValueError):
+                            requests.submit({**REQUEST, "material": dataset})
+                    for entry in entries:
+                        with patch.object(launch.threading, "Thread") as worker:
+                            worker.return_value.is_alive.return_value = False
+                            requests.submit({**REQUEST, "material": entry["dataset"]})
+                            self.assertEqual(requests.current["request"]["material"], entry["dataset"])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+
 class LocalLaunchTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -264,6 +341,30 @@ class LocalLaunchTests(unittest.TestCase):
         self.assertIsNone(status["summary"])
         self.assertTrue(status["download_available"])
         self.assertEqual(self.http("GET", f"/api/requests/{identifier}/download")[0], 200)
+
+    def test_selected_launch_uses_native_pipeline_only(self):
+        from tara_samples.export import pipeline as native
+
+        material = "polyethylene_h"
+        request = {**REQUEST, "material": material}
+        source = self.root / "private.h5"
+        source.touch()
+        update = Mock()
+        with (patch.object(launch.dataset_access, "_dataset_path", return_value=source),
+              patch.object(launch, "_native_component") as capability,
+              patch.object(native, "generate_bundle") as generate,
+              patch.object(launch.pipeline, "select") as hosted):
+            launch.run_pipeline(request, self.root, update, njoy_exec="njoy",
+                                material=material, n_jobs=1, seed=42)
+            capability.assert_called_once_with(material)
+            generate.assert_called_once_with(material, 293.6, 2, self.root / "endf-samples.zip",
+                seed=42, base_endf=None, njoy_exec="njoy", backend="ncrystal", sample_writer="native",
+                elastic_mode="mixed", n_jobs=1, statistical=True, progress=update)
+            hosted.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "Select polyethylene_h"):
+                launch.run_pipeline(REQUEST, self.root, update, njoy_exec="njoy", material=material)
+            with self.assertRaisesRegex(ValueError, "one native writer"):
+                launch.run_pipeline(request, self.root, update, njoy_exec="njoy", material=material, n_jobs=2)
 
     def test_pipeline_wiring_and_cleanup(self):
         dataset = self.root / "graphite.h5"

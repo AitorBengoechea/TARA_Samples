@@ -6,6 +6,7 @@ No thermodynamic calculation or backend invocation is performed here.
 """
 from base64 import b64encode
 from html import escape, unescape
+from hashlib import file_digest
 import json
 import re
 
@@ -110,8 +111,56 @@ def thermodynamic_content(ref, stats, values, columns, count):
     return '\n\n'.join(parts)
 
 
+def component_sections(component, meta, path, dataset_id):
+    """Build compound-only additions to the existing five-section page.
+
+    Parameters
+    ----------
+    component : dict
+        Validated selected and fixed species and stored atomic fractions.
+    meta : dict
+        Recorded dataset metadata, including historical source identifiers.
+    path : pathlib.Path
+        Read-only dataset file used for the checksum.
+    dataset_id : str
+        Stored HDF5 dataset identity.
+
+    Returns
+    -------
+    dict of str
+        HTML fragments keyed by the existing page sections.
+    """
+    atom = escape(component['atom'])
+    fixed_atoms = escape(', '.join(component['fixed']))
+    composition = ' · '.join(f'{escape(a)} {f:.6g}' for a, f in sorted(component['fractions'].items()))
+    header = ('<p style="text-align:center;background:#f4f7f8;border-left:3px solid #226b68;padding:12px">'
+              f'Physical state: <strong>Solid</strong> · Dataset: <strong>{escape(component["display"])}</strong>'
+              f' · Composition (atomic fractions): <strong>{composition}</strong></p>')
+    reference = (f'<p>The reference VDOS describes {atom} in the intact compound. Only its vibrational '
+                 f'spectrum is selected for stochastic perturbation. Fixed companion species: {fixed_atoms}.</p>'
+                 + table(['Atomic species', 'Role', 'Atomic fraction'],
+                         [(a, 'Selected' if a == component['atom'] else 'Fixed', f'{v:.8g}')
+                          for a, v in sorted(component['fractions'].items())]))
+    scope = (f'<p>Selected-component evaluation: <strong>{atom}</strong>. The intact compound is retained '
+             'in native conversion. A selected-component evaluation alone is not a complete-material transport library.</p>')
+    source = meta.get('external_sources', {}).get('sources', {}).get('neutron_endf')
+    if source:
+        scope += table(['Neutron evaluation characteristic', 'Recorded value'],
+                       [('Source library', source.get('nuclear_data_library')),
+                        ('Source filename', source.get('filename')), ('SHA-256', source.get('sha256'))])
+    with path.open('rb') as stream:
+        checksum = file_digest(stream, 'sha256').hexdigest()
+    provenance = table(['Dataset characteristic', 'Recorded value'], [
+        ('Dataset ID', dataset_id), ('HDF5 schema', '6'), ('Reference sample ID', '0'),
+        ('Generator commit', meta.get('generator_commit')), ('TARA generation commit', meta.get('tara_commit')),
+        ('File size [bytes]', f'{path.stat().st_size:,}'), ('SHA-256', checksum)])
+    return dict(header=header, reference=reference, xs=scope, provenance=provenance,
+                thermo=f'<p>Selected {atom} atom basis; these are not bulk compound thermodynamic properties.</p>',
+                construction=f'<p>Only {atom} vibrational dynamics are perturbed. Fixed companion species: {fixed_atoms}.</p>')
+
+
 def render_page(path, identifier, name, meta, count, energy, cases, configs, rows, engines, thermo, figures, marker, basis,
-                *, xs_content=None):
+                *, xs_content=None, component=None, dataset_id=None):
     # The existing renderer supplies validated identities, populations and arrays.
     name = unescape(name)
     name = re.sub(r'\\([\\|`*_\[\]~])', r'\1', name)
@@ -160,17 +209,19 @@ def render_page(path, identifier, name, meta, count, energy, cases, configs, row
                                     f'<p>{escape(vdos.PENDING)}</p>'))
     download = f'<a href="../../materials/{identifier}.h5">Download {identifier}.h5</a>'
     versions = table(['Software','Recorded version at generation'], [(label, meta.get(key) or 'Not reported') for label,key in [('Dataset generator','generator_version'),('TARA','tara_version')]])
-    fragment = '\n\n'.join([
+    extra = component_sections(component, meta, path, dataset_id) if component else {}
+    fragment = '\n\n'.join(part for part in [
         f'<h1>{escape(name)}</h1>', f'<p>{escape(meta["nuclear_data_library"])} reference · {count:,} stochastic spectra</p>',
+        extra.get('header'),
         '<p><strong>Exploratory dataset — not an experimentally qualified uncertainty distribution.</strong></p>',
-        '<h2>1. Reference evaluation</h2>', ref, ref_detail,
+        '<h2>1. Reference evaluation</h2>', extra.get('reference'), ref, ref_detail,
         figure(f'{name} reference VDOS', f'figures/{identifier}/reference_vdos.svg', 'Unperturbed reference (sample ID 0). Energy in meV, density in inverse meV.'),
-        '<h2>2. Thermodynamic properties</h2>', thermo,
-        '<h2>3. Thermal neutron scattering</h2>', f'<p>Stored reconstruction metadata: {escape(", ".join({"ncrystal":"NCrystal", "njoy":"NJOY"}.get(e,e) for e in engines))}. <a href="../../README.md#quick-start--local-graphical-application">Generate ENDF evaluations</a>.</p>',
+        '<h2>2. Thermodynamic properties</h2>', extra.get('thermo'), thermo,
+        '<h2>3. Thermal neutron scattering</h2>', extra.get('xs'), f'<p>Stored reconstruction metadata: {escape(", ".join({"ncrystal":"NCrystal", "njoy":"NJOY"}.get(e,e) for e in engines))}. <a href="../../README.md#quick-start--local-graphical-application">Generate ENDF evaluations</a>.</p>',
         (xs_content if xs_content is not None else
          '<p><strong>Characterization pending.</strong> No verified processed scattering-law ensemble or cross-section statistics are supplied. Thermodynamic or VDOS spread cannot be interpreted directly as neutron cross-section spread.</p>'),
-        '<h2>4. Construction of the stochastic ensemble</h2>', f'<p>{count:,} accepted stochastic spectra. Assigned perturbation bounds are not pointwise bounds on final spectral densities; deformation, amplitude transitions and normalization can redistribute density.</p>', *construction,
-        '<h2>5. Access and provenance</h2>', f'<p><strong>{download}</strong> — {path.stat().st_size/1_000_000:.2f} MB</p>', versions])
+        '<h2>4. Construction of the stochastic ensemble</h2>', extra.get('construction'), f'<p>{count:,} accepted stochastic spectra. Assigned perturbation bounds are not pointwise bounds on final spectral densities; deformation, amplitude transitions and normalization can redistribute density.</p>', *construction,
+        '<h2>5. Access and provenance</h2>', f'<p><strong>{download}</strong> — {path.stat().st_size/1_000_000:.2f} MB</p>', versions, extra.get('provenance')] if part is not None)
     return standalone_html(marker, name, fragment, identifier, figures, xs_present=xs_content is not None)
 
 

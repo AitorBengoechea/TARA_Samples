@@ -47,6 +47,10 @@ def _source_provenance(manifest):
     provenance["runtime"] = {key: runtime[key] for key in ("tara_version", "tara_commit")
                              if key in runtime}
     provenance["selection"] = manifest.get("selection")
+    if "selected_component" in manifest:
+        if manifest["selected_component"] not in ("H", "C") or manifest.get("xs_basis") != "selected_principal_atom":
+            raise ValueError("Invalid selected component provenance.")
+        provenance.update(selected_component=manifest["selected_component"], xs_basis=manifest["xs_basis"])
     return provenance
 
 
@@ -304,6 +308,8 @@ def write_ensemble(source_path, destination, manifest, *, characterization=None,
                     or ids[-1] > metadata["n_samples"] or metadata["state"] != manifest["material_state"]
                     or source.root.reference._v_attrs.sample_id != 0):
                 raise ValueError("Portable ensemble source does not match the accepted evaluation.")
+            if provenance.get("selected_component") is not None and metadata["atom_label"] != provenance["selected_component"]:
+                raise ValueError("Portable selected component differs from dataset metadata.")
             portable_metadata = {key: metadata[key] for key in _METADATA_FIELDS if key in metadata}
             portable_metadata.update(n_samples=len(ids) - 1, dataset_kind="selected_ensemble",
                                      has_selected_vdos=True)
