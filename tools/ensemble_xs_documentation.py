@@ -15,7 +15,15 @@ def _description(summary, accepted_count):
     selected = summary["selected_sample_ids"].shape[1]
     p = summary["provenance"][0]
     runtime = p["runtime"]
-    if p["engine"] == "ncrystal":
+    if p.get("xs_basis") == "selected_principal_atom":
+        generation = p["mf7_generation_runtime"]["ncrystal_version"]
+        release = runtime.get("njoy_release")
+        backend = (f'NCrystal {generation}: native MF7 generation from the intact compound; '
+                   + "NJOY" + (f" {release}" if release else "")
+                   + f": THERMR with the verified neutron evaluation, full {p['processing_emax_ev']:g} eV processing. "
+                   + f"Cross sections in barns per selected principal {p['selected_component']} atom "
+                   + f"(NATOM = {p['principal_atom_count']}). Not whole-compound cross sections.")
+    elif p["engine"] == "ncrystal":
         backend = (f'NCrystal {runtime["ncrystal_version"]}: direct model XS from reconstructed NCMAT, '
                    'not calculated from delivered ENDF files. Cross sections in barns per atom.')
     else:
@@ -44,6 +52,10 @@ def _temperature_panel(summary, index, figure_dir, marker):
     temperature = float(summary["temperatures_k"][index])
     figures = {}
     body = []
+    record = summary["provenance"][index]
+    caption = CAPTION
+    if record.get("xs_basis") == "selected_principal_atom":
+        caption = f"Cross sections in barns per selected principal {record['selected_component']} atom. " + caption
     for channel, label in CHANNEL_LABELS.items():
         filename = f"ensemble_xs_{channel}_t_{index:04d}.svg"
         title = f"{label} — {temperature:g} K"
@@ -52,7 +64,7 @@ def _temperature_panel(summary, index, figure_dir, marker):
         figures[filename] = marker + "\n" + svg + "\n"
         body.append(f'<figure><img src="{escape(figure_dir + "/" + filename, quote=True)}" '
                     f'alt="{escape(title, quote=True)}: reference and selected XS variability">'
-                    f'<figcaption>{escape(title)}. {escape(CAPTION)}</figcaption></figure>')
+                    f'<figcaption>{escape(title)}. {escape(caption)}</figcaption></figure>')
     opened = " open" if index == 0 else ""
     panel = (f'<details id="xs-temperature-{index}" class="temperature-panel"{opened}>'
              f'<summary>{temperature:g} K</summary>\n' + "\n".join(body) + "\n</details>")
